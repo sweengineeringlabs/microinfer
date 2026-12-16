@@ -244,8 +244,9 @@ def prompt_dropdown(
     options: list[tuple[str, str]],
     default_idx: int = 0,
     page_size: int = 10,
-) -> int:
-    """Interactive arrow-key dropdown with pagination (←/→) and live search (/) on POSIX TTYs."""
+    allow_back: bool = False,
+) -> int | None:
+    """Interactive arrow-key dropdown with pagination (←/→), search (/), and optional Esc back."""
     if not options:
         return 0
     default_idx = max(0, min(default_idx, len(options) - 1))
@@ -325,9 +326,10 @@ def prompt_dropdown(
                     )[: max(10, max_vis - 2)]
                     footer = f"  {CYAN if searching else DIM}{raw_foot}{RESET}"
                 else:
+                    back_hint = "  Esc back" if allow_back else ""
                     raw_foot = (
                         f"Page {page + 1}/{total_pages} ({len(options)} items)"
-                        f" | ↑/↓ move  ←/→ page  / search  Enter select"
+                        f" | ↑/↓ move  ←/→ page  / search{back_hint}  Enter select"
                     )[: max(10, max_vis - 2)]
                     footer = f"  {DIM}{raw_foot}{RESET}"
                 rows.append(footer)
@@ -374,6 +376,8 @@ def prompt_dropdown(
                                 query = ""
                                 searching = False
                                 _apply_filter(keep)
+                            elif allow_back:
+                                return None
                     elif searching:
                         if ch in ("\x7f", "\x08"):
                             if query:
@@ -387,6 +391,8 @@ def prompt_dropdown(
                     else:
                         if ch == "/":
                             searching = True
+                        elif ch in ("b", "B") and allow_back:
+                            return None
                         elif ch in ("k", "K") and filtered:
                             cursor = (cursor - 1) % len(filtered)
                         elif ch in ("j", "J") and filtered:
@@ -406,7 +412,10 @@ def prompt_dropdown(
     for i, (label, detail) in enumerate(options, 1):
         det = f"  {DIM}{detail}{RESET}" if detail else ""
         print(f"  {CYAN}{i}){RESET} {label}{det}")
-    sel = input(f"\n{CYAN}choice [1-{len(options)}, default={default_idx + 1}]>{RESET} ").strip()
+    back_opt = ", b=back" if allow_back else ""
+    sel = input(f"\n{CYAN}choice [1-{len(options)}, default={default_idx + 1}{back_opt}]>{RESET} ").strip()
+    if allow_back and sel.lower() in ("b", "back"):
+        return None
     if sel.isdigit() and 1 <= int(sel) <= len(options):
         return int(sel) - 1
     return default_idx
@@ -439,7 +448,7 @@ def _pick_backend_list(count: int) -> list[str]:
     return picked
 
 
-def _select_task_suite(args) -> str:
+def _select_task_suite(args, allow_back: bool = False) -> str | None:
     if getattr(args, "suite", None):
         return args.suite
     idx = prompt_dropdown(
@@ -449,7 +458,10 @@ def _select_task_suite(args) -> str:
             ("tool_call", "agentic loop with workspace tools (run_shell, read_file)"),
         ],
         default_idx=0,
+        allow_back=allow_back,
     )
+    if idx is None:
+        return None
     return "tool_call" if idx == 1 else "essay"
 
 
@@ -528,124 +540,159 @@ def _pick_backend_and_endpoint(
     live_infer: list[tuple[str, str]],
     args,
     allow_bench_team: bool = False,
-) -> tuple[str, str, str]:
-    """Pick (backend, url, model) for one agent or single-chat session."""
-    active = detect_infer_backend()
-    active_note = f" (active on :8080: {active})" if (allow_bench_team and active) else ""
-    native_detail = (
-        ", ".join(f":{u.split(':')[2].split('/')[0]}={m}" for u, m in live_infer)
-        if live_infer
-        else "no live server on :8080..:8085"
-    )
-    options = [
-        ("native_rust", native_detail),
-        ("llama_cpp", getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL),
-        ("ollama", OLLAMA_URL),
-    ]
-    if allow_bench_team:
-        options.append(("bench", "apples-to-apples across backends, sequential + progress bar"))
-        options.append(("team", "2-agent split-screen conversation (same or different backends)"))
-
-    picked = prompt_dropdown(f"{label}{active_note}:", options, default_idx=0)
-    if allow_bench_team and picked == 3:
-        return ("__bench__", "", "")
-    if allow_bench_team and picked == 4:
-        return ("__team__", "", "")
-
-    if picked == 2:
-        models = list_ollama_models()
-        model = args.model
-        if not model:
-            if not models:
-                print(f"{RED}error:{RESET} no Ollama models found at http://127.0.0.1:11434 (is ollama running?)")
-                sys.exit(1)
-            m_idx = prompt_dropdown("Select Ollama model:", [(m, OLLAMA_URL) for m in models], default_idx=0)
-            model = models[m_idx]
-        return ("ollama", OLLAMA_URL, model)
-
-    if picked == 1:
-        url = getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL
-        model = args.model or next((m for u, m in live_infer if u == url), DEFAULT_MODEL)
-        return ("llama_cpp", url, model)
-
-    local_ggufs = discover_local_ggufs()
-    local_by_id = {mid: path for mid, path in local_ggufs}
-
-    choices: list[tuple[str, str, str, Path | None]] = []
-    seen_ids: set[str] = set()
-    for url, mid in live_infer:
-        choices.append((mid, f"running @ {url}", url, local_by_id.get(mid)))
-        seen_ids.add(mid)
-    for mid, path in local_ggufs:
-        if mid not in seen_ids:
-            size_gb = path.stat().st_size / (1024 ** 3)
-            choices.append((mid, f"local GGUF ({size_gb:.1f}G, not running)", "", path))
-            seen_ids.add(mid)
-    for mid in KNOWN_SCRIPT_MODELS:
-        if mid not in seen_ids:
-            choices.append((mid, "configured model (not running / GGUF not in ~/models)", "", None))
-            seen_ids.add(mid)
-
-    if not choices:
-        ports_str = ", ".join(str(p) for p in PORTS_TO_PROBE)
-        print(
-            f"{RED}error:{RESET} no live inf server on ports {ports_str} and no GGUFs found in ~/models "
-            "(start one with: inf serve --model <gguf> --port 8080)"
+    allow_back: bool = False,
+) -> tuple[str, str, str] | None:
+    """Pick (backend, url, model) for one agent or single-chat session (Esc goes back)."""
+    while True:
+        active = detect_infer_backend()
+        active_note = f" (active on :8080: {active})" if (allow_bench_team and active) else ""
+        native_detail = (
+            ", ".join(f":{u.split(':')[2].split('/')[0]}={m}" for u, m in live_infer)
+            if live_infer
+            else "no live server on :8080..:8085"
         )
-        sys.exit(1)
+        options = [
+            ("native_rust", native_detail),
+            ("llama_cpp", getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL),
+            ("ollama", OLLAMA_URL),
+        ]
+        if allow_bench_team:
+            options.append(("bench", "apples-to-apples across backends, sequential + progress bar"))
+            options.append(("team", "2-agent split-screen conversation (same or different backends)"))
 
-    ep_idx = prompt_dropdown(
-        "Select model / endpoint:",
-        [(mid, detail) for mid, detail, _, _ in choices],
-        default_idx=0,
-    )
-    chosen_id, _, chosen_url, chosen_path = choices[ep_idx]
-    model = args.model or chosen_id
-    if not chosen_url:
-        if chosen_path is None:
+        picked = prompt_dropdown(
+            f"{label}{active_note}:",
+            options,
+            default_idx=0,
+            allow_back=allow_back,
+        )
+        if picked is None:
+            return None
+        if allow_bench_team and picked == 3:
+            return ("__bench__", "", "")
+        if allow_bench_team and picked == 4:
+            return ("__team__", "", "")
+
+        if picked == 2:
+            models = list_ollama_models()
+            model = args.model
+            if not model:
+                if not models:
+                    print(f"{RED}error:{RESET} no Ollama models found at http://127.0.0.1:11434 (is ollama running?)")
+                    continue
+                m_idx = prompt_dropdown(
+                    "Select Ollama model:",
+                    [(m, OLLAMA_URL) for m in models],
+                    default_idx=0,
+                    allow_back=True,
+                )
+                if m_idx is None:
+                    continue
+                model = models[m_idx]
+            return ("ollama", OLLAMA_URL, model)
+
+        if picked == 1:
+            url = getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL
+            model = args.model or next((m for u, m in live_infer if u == url), DEFAULT_MODEL)
+            return ("llama_cpp", url, model)
+
+        local_ggufs = discover_local_ggufs()
+        local_by_id = {mid: path for mid, path in local_ggufs}
+
+        choices: list[tuple[str, str, str, Path | None]] = []
+        seen_ids: set[str] = set()
+        for url, mid in live_infer:
+            choices.append((mid, f"running @ {url}", url, local_by_id.get(mid)))
+            seen_ids.add(mid)
+        for mid, path in local_ggufs:
+            if mid not in seen_ids:
+                size_gb = path.stat().st_size / (1024 ** 3)
+                choices.append((mid, f"local GGUF ({size_gb:.1f}G, not running)", "", path))
+                seen_ids.add(mid)
+        for mid in KNOWN_SCRIPT_MODELS:
+            if mid not in seen_ids:
+                choices.append((mid, "configured model (not running / GGUF not in ~/models)", "", None))
+                seen_ids.add(mid)
+
+        if not choices:
+            ports_str = ", ".join(str(p) for p in PORTS_TO_PROBE)
             print(
-                f"{RED}error:{RESET} '{chosen_id}' is not running and no GGUF was found in ~/models.\n"
-                f"Start it manually with: inf serve --model <path/to/{chosen_id}.gguf> --port 8080"
+                f"{RED}error:{RESET} no live inf server on ports {ports_str} and no GGUFs found in ~/models "
+                "(start one with: inf serve --model <gguf> --port 8080)"
             )
-            sys.exit(1)
-        used_ports = {int(u.split(":")[2].split("/")[0]) for u, _ in live_infer}
-        free_port = next((p for p in range(8080, 8095) if p not in used_ports), 8082)
-        try:
-            chosen_url = start_infer_server(chosen_path, chosen_id, free_port, timeout=args.timeout)
-        except Exception as exc:
-            print(f"{RED}error:{RESET} {exc}")
-            sys.exit(1)
-        live_infer.append((chosen_url, chosen_id))
+            continue
 
-    return ("native_rust", chosen_url, model)
+        ep_idx = prompt_dropdown(
+            "Select model / endpoint:",
+            [(mid, detail) for mid, detail, _, _ in choices],
+            default_idx=0,
+            allow_back=True,
+        )
+        if ep_idx is None:
+            continue
+        chosen_id, _, chosen_url, chosen_path = choices[ep_idx]
+        model = args.model or chosen_id
+        if not chosen_url:
+            if chosen_path is None:
+                print(
+                    f"{RED}error:{RESET} '{chosen_id}' is not running and no GGUF was found in ~/models.\n"
+                    f"Start it manually with: inf serve --model <path/to/{chosen_id}.gguf> --port 8080"
+                )
+                continue
+            used_ports = {int(u.split(":")[2].split("/")[0]) for u, _ in live_infer}
+            free_port = next((p for p in range(8080, 8095) if p not in used_ports), 8082)
+            try:
+                chosen_url = start_infer_server(chosen_path, chosen_id, free_port, timeout=args.timeout)
+            except Exception as exc:
+                print(f"{RED}error:{RESET} {exc}")
+                continue
+            live_infer.append((chosen_url, chosen_id))
+
+        return ("native_rust", chosen_url, model)
 
 
-def _team_wizard(args, live_infer: list[tuple[str, str]]):
-    style_idx = prompt_dropdown(
-        "Team conversation mode:",
-        [
-            ("dialogue", "Agent A responds -> Agent B responds (back-and-forth)"),
-            ("compare", "same prompt streamed to both agents side-by-side"),
-        ],
-        default_idx=0,
-    )
-    team_style = "compare" if style_idx == 1 else "dialogue"
-
-    b_a, url_a, model_a = _pick_backend_and_endpoint("Agent A (Left) backend", live_infer, args)
-    role_a = input(f"\n{CYAN}Agent A role [default=Architect]>{RESET} ").strip() or "Architect"
-
-    b_b, url_b, model_b = _pick_backend_and_endpoint("Agent B (Right) backend", live_infer, args)
-    role_b = input(f"\n{CYAN}Agent B role [default=Reviewer]>{RESET} ").strip() or "Reviewer"
-
-    rounds = getattr(args, "rounds", 2) or 2
-    if team_style == "dialogue":
-        r_in = input(f"\n{CYAN}exchanges per prompt [default={rounds}]>{RESET} ").strip()
-        if r_in.isdigit() and int(r_in) >= 1:
-            rounds = int(r_in)
-
-    agent_a = {"name": role_a, "backend": b_a, "url": url_a, "model": model_a}
-    agent_b = {"name": role_b, "backend": b_b, "url": url_b, "model": model_b}
-    return ("team", team_style, agent_a, agent_b, rounds)
+def _team_wizard(args, live_infer: list[tuple[str, str]], allow_back: bool = False):
+    step = 0
+    team_style = "dialogue"
+    agent_a: dict | None = None
+    while True:
+        if step == 0:
+            style_idx = prompt_dropdown(
+                "Team conversation mode:",
+                [
+                    ("dialogue", "Agent A responds -> Agent B responds (back-and-forth)"),
+                    ("compare", "same prompt streamed to both agents side-by-side"),
+                ],
+                default_idx=0,
+                allow_back=allow_back,
+            )
+            if style_idx is None:
+                return None
+            team_style = "compare" if style_idx == 1 else "dialogue"
+            step = 1
+        elif step == 1:
+            res_a = _pick_backend_and_endpoint("Agent A (Left) backend", live_infer, args, allow_back=True)
+            if res_a is None:
+                step = 0
+                continue
+            b_a, url_a, model_a = res_a
+            role_a = input(f"\n{CYAN}Agent A role [default=Architect]>{RESET} ").strip() or "Architect"
+            agent_a = {"name": role_a, "backend": b_a, "url": url_a, "model": model_a}
+            step = 2
+        else:
+            res_b = _pick_backend_and_endpoint("Agent B (Right) backend", live_infer, args, allow_back=True)
+            if res_b is None:
+                step = 1
+                continue
+            b_b, url_b, model_b = res_b
+            role_b = input(f"\n{CYAN}Agent B role [default=Reviewer]>{RESET} ").strip() or "Reviewer"
+            rounds = getattr(args, "rounds", 2) or 2
+            if team_style == "dialogue":
+                r_in = input(f"\n{CYAN}exchanges per prompt [default={rounds}]>{RESET} ").strip()
+                if r_in.isdigit() and int(r_in) >= 1:
+                    rounds = int(r_in)
+            agent_b = {"name": role_b, "backend": b_b, "url": url_b, "model": model_b}
+            return ("team", team_style, agent_a, agent_b, rounds)
 
 
 def select_mode(args):
@@ -695,14 +742,21 @@ def select_mode(args):
         model = args.model or (live_infer[0][1] if live_infer else DEFAULT_MODEL)
         return ("chat", suite, detect_infer_backend() or "native_rust", url, model)
 
-    backend, url, model = _pick_backend_and_endpoint("Select mode / backend", live_infer, args, allow_bench_team=True)
-    if backend == "__bench__":
-        return _bench_wizard(args, live_infer)
-    if backend == "__team__":
-        return _team_wizard(args, live_infer)
+    while True:
+        res = _pick_backend_and_endpoint("Select mode / backend", live_infer, args, allow_bench_team=True)
+        backend, url, model = res
+        if backend == "__bench__":
+            return _bench_wizard(args, live_infer)
+        if backend == "__team__":
+            team_sel = _team_wizard(args, live_infer, allow_back=True)
+            if team_sel is None:
+                continue
+            return team_sel
 
-    suite = _select_task_suite(args)
-    return ("chat", suite, backend, url, model)
+        suite = _select_task_suite(args, allow_back=True)
+        if suite is None:
+            continue
+        return ("chat", suite, backend, url, model)
 
 
 def emit_reports(results: list[dict], formats: list[str], suite: str, model: str):
@@ -1094,7 +1148,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
         hist_a: list[dict] = [{"role": "system", "content": f"You are {agent_a['name']}. Be concise and constructive."}]
         hist_b: list[dict] = [{"role": "system", "content": f"You are {agent_b['name']}. Be concise and constructive."}]
         input_buf = ""
-        status_msg = f"mode={team_style} | type prompt + Enter | /rounds N | /clear | /quit"
+        status_msg = f"mode={team_style} | type prompt + Enter | /rounds N | /clear | /back | /quit"
         ev_q: queue.Queue = queue.Queue()
         busy = False
         active_rounds = rounds
@@ -1305,7 +1359,9 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                     _render()
                     continue
                 if cmd in ("/quit", "/exit", "quit", "exit"):
-                    break
+                    return "quit"
+                if cmd in ("/back", "/menu"):
+                    return "back"
                 if cmd == "/clear":
                     buf_a = ""
                     buf_b = ""
@@ -1329,7 +1385,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                 input_buf += chr(ch)
                 _render()
 
-    curses.wrapper(_ui)
+    return curses.wrapper(_ui)
 
 
 def main():
@@ -1351,57 +1407,68 @@ def main():
     args = ap.parse_args()
 
     workdir = Path(args.workdir).resolve()
-    sel = select_mode(args)
-    if sel[0] == "bench":
-        _, suite, backends, urls, model, formats, prompts = sel
-        run_bench(suite, backends, urls, model, formats, prompts, workdir, args.max_tokens, args.timeout)
-        return
-    if sel[0] == "team":
-        _, team_style, agent_a, agent_b, rounds = sel
-        run_team_split_screen(team_style, agent_a, agent_b, rounds, args.max_tokens, args.timeout)
-        return
-
-    _, suite, backend, url, model = sel
-    messages: list = []
-
-    def _run_one(prompt_text: str):
-        if suite == "tool_call":
-            run_tool_turn(url, model, workdir, messages, prompt_text, args.max_tokens, args.timeout)
-        else:
-            run_essay_turn(url, model, messages, prompt_text, args.max_tokens, args.timeout)
-
-    if args.prompt:
-        for p in args.prompt:
-            print(f"{CYAN}{BOLD}you>{RESET} {p}")
-            try:
-                _run_one(p)
-            except Exception as exc:
-                print(f"{RED}error:{RESET} {format_request_error(exc)}")
-                sys.exit(1)
-        return
-
-    extra = f" | workdir={workdir}" if suite == "tool_call" else f" | max_tokens={args.max_tokens}"
-    print(f"{DIM}inference-engine ({suite}) | backend={backend} | model={model} | url={url}{extra}{RESET}")
-    try:
-        warmup_endpoint(url, model, timeout=args.timeout)
-    except Exception as exc:
-        print(f"{RED}error:{RESET} {format_request_error(exc)}")
-        sys.exit(1)
-
     while True:
+        sel = select_mode(args)
+        if sel[0] == "bench":
+            _, suite, backends, urls, model, formats, prompts = sel
+            run_bench(suite, backends, urls, model, formats, prompts, workdir, args.max_tokens, args.timeout)
+            return
+        if sel[0] == "team":
+            _, team_style, agent_a, agent_b, rounds = sel
+            res = run_team_split_screen(team_style, agent_a, agent_b, rounds, args.max_tokens, args.timeout)
+            if res == "back":
+                continue
+            return
+
+        _, suite, backend, url, model = sel
+        messages: list = []
+
+        def _run_one(prompt_text: str):
+            if suite == "tool_call":
+                run_tool_turn(url, model, workdir, messages, prompt_text, args.max_tokens, args.timeout)
+            else:
+                run_essay_turn(url, model, messages, prompt_text, args.max_tokens, args.timeout)
+
+        if args.prompt:
+            for p in args.prompt:
+                print(f"{CYAN}{BOLD}you>{RESET} {p}")
+                try:
+                    _run_one(p)
+                except Exception as exc:
+                    print(f"{RED}error:{RESET} {format_request_error(exc)}")
+                    sys.exit(1)
+            return
+
+        extra = f" | workdir={workdir}" if suite == "tool_call" else f" | max_tokens={args.max_tokens}"
+        print(f"{DIM}inference-engine ({suite}) | backend={backend} | model={model} | url={url}{extra} (/back for menu){RESET}")
         try:
-            line = input(f"\n{CYAN}{BOLD}you>{RESET} ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
-        if not line or line in ("/quit", "/exit", "exit", "quit"):
-            if line in ("/quit", "/exit", "exit", "quit"):
-                break
-            continue
-        try:
-            _run_one(line)
+            warmup_endpoint(url, model, timeout=args.timeout)
         except Exception as exc:
             print(f"{RED}error:{RESET} {format_request_error(exc)}")
+            if sys.stdin.isatty():
+                continue
+            sys.exit(1)
+
+        go_back = False
+        while True:
+            try:
+                line = input(f"\n{CYAN}{BOLD}you>{RESET} ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not line or line in ("/quit", "/exit", "exit", "quit"):
+                if line in ("/quit", "/exit", "exit", "quit"):
+                    break
+                continue
+            if line in ("/back", "/menu"):
+                go_back = True
+                break
+            try:
+                _run_one(line)
+            except Exception as exc:
+                print(f"{RED}error:{RESET} {format_request_error(exc)}")
+        if not go_back:
+            return
 
 
 if __name__ == "__main__":
