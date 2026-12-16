@@ -37,7 +37,7 @@ backend-llama-cpp = [
 [dependencies]
 llmserve-api = { path = "../api" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -51,12 +51,12 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 rayon = "1.8"
 base64 = "0.22"
-swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "39a79a1" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "0d590a7" }
 swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", rev = "962f0d7" }
-llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
 inference-prefill = { path = "../prefill" }
 inference-thread-config = { path = "../thread-config" }
 inference-generation = { path = "../generation" }

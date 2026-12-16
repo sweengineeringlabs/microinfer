@@ -1,8 +1,47 @@
 use anyhow::{Context, bail};
 use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
 use infer_hardware_spi::SpiHardwareSvc;
-use infer_workload_engine_api::{BenchPolicy, WorkloadEngineBuilder, WorkloadEngineSvc};
+use infer_workload_engine_api::{
+    BenchPolicy, BenchReport, ExecuteWorkloadEngineRequest, ExecuteWorkloadEngineResponse,
+    PlanWorkloadEngineRequest, PlanWorkloadEngineResponse, ValidateWorkloadEngineRequest,
+    ValidatedPlan, WorkloadEngine, WorkloadEngineBuilder, WorkloadEngineError, WorkloadEngineSvc,
+};
 use infer_workload_engine_std::StdWorkloadEngineSvc;
+use std::sync::Arc;
+
+struct SharedWorkloadEngine<T>(Arc<T>);
+
+impl<T: WorkloadEngine> WorkloadEngine for SharedWorkloadEngine<T> {
+    fn plan(
+        &self,
+        req: PlanWorkloadEngineRequest,
+    ) -> Result<PlanWorkloadEngineResponse, WorkloadEngineError> {
+        self.0.plan(req)
+    }
+
+    fn validate(
+        &self,
+        req: ValidateWorkloadEngineRequest,
+    ) -> Result<ValidatedPlan, WorkloadEngineError> {
+        self.0.validate(req)
+    }
+
+    fn execute<F: Fn(usize, usize) + Sync>(
+        &self,
+        req: ExecuteWorkloadEngineRequest,
+        f: F,
+    ) -> Result<ExecuteWorkloadEngineResponse, WorkloadEngineError> {
+        self.0.execute(req, f)
+    }
+
+    fn bench_report(&self) -> Option<BenchReport> {
+        self.0.bench_report()
+    }
+
+    fn reset_bench(&self) {
+        self.0.reset_bench()
+    }
+}
 
 fn parse_bench_policy(raw: &str) -> anyhow::Result<BenchPolicy> {
     let val = raw.trim().to_ascii_lowercase();
@@ -62,12 +101,16 @@ impl RuntimeHandler {
             .probe_profile()
             .context("failed to probe host hardware profile via SpiHardwareSvc")?;
         llmmodel_kernel::register_hardware_profile(profile.clone());
+        swe_ml_tensor::register_hardware_profile(profile.clone());
 
         let bench_policy = resolve_bench_policy()?;
-        let engine = StdWorkloadEngineSvc::builder(llmmodel_kernel::LlmodelWorkloadClassifier)
-            .with_bench_policy(bench_policy)
-            .build();
-        llmmodel_kernel::register_workload_engine(engine);
+        let engine = Arc::new(
+            StdWorkloadEngineSvc::builder(llmmodel_kernel::LlmodelWorkloadClassifier)
+                .with_bench_policy(bench_policy)
+                .build(),
+        );
+        llmmodel_kernel::register_workload_engine(SharedWorkloadEngine(Arc::clone(&engine)));
+        swe_ml_tensor::register_workload_engine(SharedWorkloadEngine(engine));
 
         if let Ok(specs) = std::env::var("INFER_LORA_ADAPTERS") {
             let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&profile);

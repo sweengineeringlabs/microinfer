@@ -20,12 +20,18 @@ fn init_test_runtime() {
         .build()
         .probe_profile()
         .expect("probe test hardware profile");
-    llmmodel_kernel::register_hardware_profile(profile);
+    llmmodel_kernel::register_hardware_profile(profile.clone());
+    swe_ml_tensor::register_hardware_profile(profile);
     let engine = <StdWorkloadEngineSvc as WorkloadEngineSvc>::builder(
         llmmodel_kernel::LlmodelWorkloadClassifier,
     )
     .build();
     llmmodel_kernel::register_workload_engine(engine);
+    let tensor_engine = <StdWorkloadEngineSvc as WorkloadEngineSvc>::builder(
+        llmmodel_kernel::LlmodelWorkloadClassifier,
+    )
+    .build();
+    swe_ml_tensor::register_workload_engine(tensor_engine);
 }
 
 /// ```compile_fail

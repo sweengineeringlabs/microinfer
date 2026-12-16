@@ -16,25 +16,25 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rayon = "1.8"
 tokio = { version = "1", features = ["full"] }
-llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
 inference-generation = { path = "../generation" }
-llmmodel-gguf = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
+llmmodel-gguf = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
 llmweights = { git = "https://github.com/sweengineeringlabs/llmweights", tag = "v0.17.0" }
-llmmodel-io = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
+llmmodel-io = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
 log = "0.4"
 env_logger = "0.11"
-llmmodel-arch-llama = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-gpt2 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-falcon = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-mixtral = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-gemma3 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-gemma4 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-bert = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-nomic-bert = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
-llmmodel-arch-qwen35 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.5" }
+llmmodel-arch-llama = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-gpt2 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-falcon = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-mixtral = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-gemma3 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-gemma4 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-bert = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-nomic-bert = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
+llmmodel-arch-qwen35 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.6" }
 reqwest = { version = "0.12", features = ["json"] }
 hdrhistogram = "7.5"
 
