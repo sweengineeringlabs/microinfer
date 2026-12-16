@@ -319,19 +319,42 @@ def prompt_dropdown(
                 while len(rows) < min(page_size, len(options)):
                     rows.append("")
 
+                def _fit_chips(chips: list[tuple[str, str]]) -> str:
+                    parts: list[str] = []
+                    used = 0
+                    budget = max(10, max_vis - 2)
+                    for col, txt in chips:
+                        sep = "  " if parts else ""
+                        need = len(sep) + len(txt)
+                        if used + need > budget:
+                            break
+                        parts.append(f"{sep}{col}{txt}{RESET}")
+                        used += need
+                    return "  " + "".join(parts)
+
                 if searching or query:
-                    raw_foot = (
-                        f"/{query} ({total_matches}/{len(options)})"
-                        f" | Page {page + 1}/{total_pages} | ↑/↓ ←/→ Backspace Esc Enter"
-                    )[: max(10, max_vis - 2)]
-                    footer = f"  {CYAN if searching else DIM}{raw_foot}{RESET}"
+                    chips = [
+                        (f"{BOLD}{CYAN}" if searching else YELLOW, f"/{query}"),
+                        (DIM, f"({total_matches}/{len(options)})"),
+                        (YELLOW, f"Pg {page + 1}/{total_pages}"),
+                        (CYAN, "↑/↓"), (DIM, "move"),
+                        (CYAN, "←/→"), (DIM, "page"),
+                        (CYAN, "⌫"), (DIM, "edit"),
+                        (CYAN, "Esc"), (DIM, "clear"),
+                        (GREEN, "Enter"), (DIM, "select"),
+                    ]
+                    footer = _fit_chips(chips)
                 else:
-                    back_hint = "  Esc back" if allow_back else ""
-                    raw_foot = (
-                        f"Page {page + 1}/{total_pages} ({len(options)} items)"
-                        f" | ↑/↓ move  ←/→ page  / search{back_hint}  Enter select"
-                    )[: max(10, max_vis - 2)]
-                    footer = f"  {DIM}{raw_foot}{RESET}"
+                    chips = [
+                        (YELLOW, f"Page {page + 1}/{total_pages} ({len(options)})"),
+                        (CYAN, "↑/↓"), (DIM, "move"),
+                        (CYAN, "←/→"), (DIM, "page"),
+                        (CYAN, "/"), (DIM, "search"),
+                    ]
+                    if allow_back:
+                        chips.extend([(CYAN, "Esc"), (DIM, "back")])
+                    chips.extend([(GREEN, "Enter"), (DIM, "select")])
+                    footer = _fit_chips(chips)
                 rows.append(footer)
 
                 for line in rows:
