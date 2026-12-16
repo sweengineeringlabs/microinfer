@@ -9,8 +9,8 @@ repository.workspace = true
 
 [dependencies]
 llmserve-api = { path = "../api" }
-llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.8" }
-swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "577530f" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.9" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "0e1e437" }
 log = "0.4"
 rayon = "1.8"
 
