@@ -1266,14 +1266,15 @@ def _team_system_prompt(agent: dict, peer: dict, peer_side: str) -> str:
     allowed = TOOL_POLICIES.get(agent.get("tool_policy", "none"), [])
     tools_desc = ", ".join(allowed) if allowed else "none (chat only)"
     return (
-        f"You are {agent['name']} (peer: {peer['name']}, tag @{peer['name']} or @{peer_side}).\n"
+        f"You are {agent['name']}, speaking directly with the user (Admin). "
+        f"Your peer is {peer['name']} (@{peer['name']} or @{peer_side}).\n"
         f"Workspace root: {agent['workdir']}\n"
         f"Allowed tools: {tools_desc}\n"
         "Rules:\n"
-        "1. Only respond to what Admin or your peer directly asked you. Never invent work.\n"
+        "1. Reply directly and naturally to the user.\n"
         "2. Use your allowed tools when file/workspace inspection or edits are requested.\n"
-        f"3. Do NOT message {peer['name']} unless Admin asked you to delegate/hand off to them. "
-        f"When you DO need to delegate or ask {peer['name']} for review/feedback, include @{peer['name']} (or @{peer_side}) with your exact request and wait for their reply."
+        f"3. Do NOT message {peer['name']} unless the user asked you to delegate/hand off to them. "
+        f"When delegating to {peer['name']}, include @{peer['name']} (or @{peer_side}) with your request."
     )
 
 
@@ -1602,7 +1603,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 else:
                     buf_b += f"\nAdmin -> @{cur_agent['name']}: {topic}\n"
 
-                cur_msg = f"Admin instructed you: {topic}"
+                cur_msg = topic
                 hop = 1
                 while True:
                     cur_agent = agent_a if cur_side == "A" else agent_b
