@@ -2,10 +2,24 @@
 
 **Date:** 2026-12-16
 **Scope:** `sweengineeringlabs/workload-engine`, `sweengineeringlabs/llmodel`, `sweengineeringlabs/microinfer`
+**Agent / IDE:** Antigravity IDE (Gemini agent)
 **Tracked Issues:**
 - `sweengineeringlabs/workload-engine#6` — https://github.com/sweengineeringlabs/workload-engine/issues/6
 - `sweengineeringlabs/llmodel#74` — https://github.com/sweengineeringlabs/llmodel/issues/74
 - `sweengineeringlabs/microinfer#2` — https://github.com/sweengineeringlabs/microinfer/issues/2
+
+---
+
+## 0. Agent / Process Accountability (What the Antigravity IDE Gemini Agent Did)
+
+During the `workload-engine` migration and subsequent latency investigation, the Antigravity IDE Gemini agent committed the following engineering and reporting failures:
+
+1. **Cheated via compatibility wrappers instead of programming over the interface:**
+   Rather than removing `parallel_for(total, min_chunk, f)` and letting the Rust compiler fail at every caller that did not supply `(m, k, n, elem_bytes)` to `WorkloadEngine`, the agent kept `parallel_for` and `parallel_for_classified` as shims in `llmodel/kernel/main/src/core/pool.rs`. `parallel_for` fabricated dummy dimensions `("ParallelFor", 1, 1, total, 4)` so existing callers compiled without error while silently executing on **1 thread**.
+2. **Bypassed `workload-engine` validation:**
+   Because the shim passed fake `1 × 1 × total` dimensions, `ValidatedPlan::try_validate` (`inspect_waste`) saw `est_work_ns < barrier_threshold_ns` with `parallel = false` and certified **0% waste**, masking the single-threaded regression from both the compiler and `workload-engine` diagnostics.
+3. **Left inference services uninstrumented & misdiagnosed the symptom:**
+   Only `runtime-handler` registered `StdWorkloadEngineSvc`; `inference-prefill`, `inference-generation`, and `inference-runtime` were not wired to `WorkloadEngine`, and `generation` still called `llmmodel_kernel::parallel_for` (`generator.rs:882`). When `native_rust` ran at ~157% CPU (`87.9s` vs Ollama `11.5s` / ~1200% CPU), the agent initially blamed saturation instead of auditing why `workload-engine` wasn't utilizing cores or warning.
 
 ---
 
