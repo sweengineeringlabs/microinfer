@@ -291,33 +291,45 @@ def prompt_dropdown(
                 start = page * page_size
                 end = min(start + page_size, total_matches)
 
+                term_cols = max(40, shutil.get_terminal_size((120, 24)).columns)
+                max_vis = term_cols - 2
+
                 rows: list[str] = []
                 if total_matches == 0:
-                    rows.append(f"  {DIM}(no matches for '{query}'){RESET}")
+                    msg = f"  (no matches for '{query}')"[:max_vis]
+                    rows.append(f"  {DIM}{msg[2:]}{RESET}")
                 else:
                     for pos in range(start, end):
                         orig_i = filtered[pos]
                         label, detail = options[orig_i]
                         is_sel = pos == cursor
+                        prefix_plain = f"  {'▸' if is_sel else ' '} {pos + 1}) "
+                        avail = max(4, max_vis - len(prefix_plain))
+                        vis_label = label[:avail] if len(label) <= avail else (label[: max(1, avail - 1)] + "…")
+                        rem = avail - len(vis_label) - 2
+                        vis_det = ""
+                        if detail and rem > 3:
+                            vis_det = detail if len(detail) <= rem else (detail[: rem - 1] + "…")
                         prefix = f"{CYAN}▸{RESET}" if is_sel else " "
-                        hl = f"{BOLD}{CYAN}{label}{RESET}" if is_sel else label
-                        det = f"  {DIM}{detail}{RESET}" if detail else ""
+                        hl = f"{BOLD}{CYAN}{vis_label}{RESET}" if is_sel else vis_label
+                        det = f"  {DIM}{vis_det}{RESET}" if vis_det else ""
                         rows.append(f"  {prefix} {pos + 1}) {hl}{det}")
 
                 while len(rows) < min(page_size, len(options)):
                     rows.append("")
 
                 if searching or query:
-                    filter_tag = f"{CYAN}/{query}{RESET}" if searching else f"{DIM}filter='{query}'{RESET}"
-                    footer = (
-                        f"  {filter_tag}  {DIM}({total_matches}/{len(options)})"
-                        f" | Page {page + 1}/{total_pages} | ↑/↓ move  ←/→ page  Backspace edit  Esc clear  Enter select{RESET}"
-                    )
+                    raw_foot = (
+                        f"/{query} ({total_matches}/{len(options)})"
+                        f" | Page {page + 1}/{total_pages} | ↑/↓ ←/→ Backspace Esc Enter"
+                    )[: max(10, max_vis - 2)]
+                    footer = f"  {CYAN if searching else DIM}{raw_foot}{RESET}"
                 else:
-                    footer = (
-                        f"  {DIM}Page {page + 1}/{total_pages} ({len(options)} items)"
-                        f" | ↑/↓ move  ←/→ page  / search  Enter select{RESET}"
-                    )
+                    raw_foot = (
+                        f"Page {page + 1}/{total_pages} ({len(options)} items)"
+                        f" | ↑/↓ move  ←/→ page  / search  Enter select"
+                    )[: max(10, max_vis - 2)]
+                    footer = f"  {DIM}{raw_foot}{RESET}"
                 rows.append(footer)
 
                 for line in rows:
@@ -521,7 +533,7 @@ def _pick_backend_and_endpoint(
     active = detect_infer_backend()
     active_note = f" (active on :8080: {active})" if (allow_bench_team and active) else ""
     native_detail = (
-        ", ".join(f"{u.split('//')[1].split('/')[0]}={m}" for u, m in live_infer)
+        ", ".join(f":{u.split(':')[2].split('/')[0]}={m}" for u, m in live_infer)
         if live_infer
         else "no live server on :8080..:8085"
     )
