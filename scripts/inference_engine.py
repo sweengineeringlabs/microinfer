@@ -674,6 +674,54 @@ def _pick_backend_and_endpoint(
         return ("native_rust", chosen_url, model)
 
 
+def _configure_team_agent(
+    side_label: str,
+    default_role: str,
+    live_infer: list[tuple[str, str]],
+    args,
+) -> dict | None:
+    res = _pick_backend_and_endpoint(f"{side_label} backend", live_infer, args, allow_back=True)
+    if res is None:
+        return None
+    backend, url, model = res
+    role = input(f"\n{CYAN}{side_label} title/role [default={default_role}]>{RESET} ").strip() or default_role
+
+    pol_idx = prompt_dropdown(
+        f"{role} tool access:",
+        [
+            ("none", "chat only (no file or shell access)"),
+            ("read_only", "read_file, list_files (sandboxed to workspace)"),
+            ("read_write", "read_file, write_file, edit_file, list_files (sandboxed)"),
+            ("full", "read_write + run_shell (sandboxed to workspace)"),
+        ],
+        default_idx=1,
+        allow_back=True,
+    )
+    if pol_idx is None:
+        return None
+    tool_policy = ["none", "read_only", "read_write", "full"][pol_idx]
+
+    default_ws = str(Path(args.workdir).resolve())
+    workdir = Path(default_ws)
+    if tool_policy != "none":
+        while True:
+            ws_in = input(f"\n{CYAN}{role} workspace path [default={default_ws}]>{RESET} ").strip()
+            candidate = Path(ws_in or default_ws).expanduser().resolve()
+            if candidate.is_dir():
+                workdir = candidate
+                break
+            print(f"{RED}error:{RESET} workspace directory does not exist: {candidate}")
+
+    return {
+        "name": role,
+        "backend": backend,
+        "url": url,
+        "model": model,
+        "tool_policy": tool_policy,
+        "workdir": workdir,
+    }
+
+
 def _team_wizard(args, live_infer: list[tuple[str, str]], allow_back: bool = False):
     step = 0
     team_style = "dialogue"
@@ -683,8 +731,8 @@ def _team_wizard(args, live_infer: list[tuple[str, str]], allow_back: bool = Fal
             style_idx = prompt_dropdown(
                 "Team conversation mode:",
                 [
-                    ("dialogue", "Agent A responds -> Agent B responds (back-and-forth)"),
-                    ("compare", "same prompt streamed to both agents side-by-side"),
+                    ("dialogue", "Admin directs -> Agent A & Agent B collaborate in rounds"),
+                    ("compare", "Admin sends same prompt to both agents side-by-side"),
                 ],
                 default_idx=0,
                 allow_back=allow_back,
@@ -694,28 +742,23 @@ def _team_wizard(args, live_infer: list[tuple[str, str]], allow_back: bool = Fal
             team_style = "compare" if style_idx == 1 else "dialogue"
             step = 1
         elif step == 1:
-            res_a = _pick_backend_and_endpoint("Agent A (Left) backend", live_infer, args, allow_back=True)
-            if res_a is None:
+            cfg_a = _configure_team_agent("Agent A (Left)", "Architect", live_infer, args)
+            if cfg_a is None:
                 step = 0
                 continue
-            b_a, url_a, model_a = res_a
-            role_a = input(f"\n{CYAN}Agent A role [default=Architect]>{RESET} ").strip() or "Architect"
-            agent_a = {"name": role_a, "backend": b_a, "url": url_a, "model": model_a}
+            agent_a = cfg_a
             step = 2
         else:
-            res_b = _pick_backend_and_endpoint("Agent B (Right) backend", live_infer, args, allow_back=True)
-            if res_b is None:
+            cfg_b = _configure_team_agent("Agent B (Right)", "Reviewer", live_infer, args)
+            if cfg_b is None:
                 step = 1
                 continue
-            b_b, url_b, model_b = res_b
-            role_b = input(f"\n{CYAN}Agent B role [default=Reviewer]>{RESET} ").strip() or "Reviewer"
             rounds = getattr(args, "rounds", 2) or 2
             if team_style == "dialogue":
                 r_in = input(f"\n{CYAN}exchanges per prompt [default={rounds}]>{RESET} ").strip()
                 if r_in.isdigit() and int(r_in) >= 1:
                     rounds = int(r_in)
-            agent_b = {"name": role_b, "backend": b_b, "url": url_b, "model": model_b}
-            return ("team", team_style, agent_a, agent_b, rounds)
+            return ("team", team_style, agent_a, cfg_b, rounds)
 
 
 def select_mode(args):
@@ -1012,11 +1055,24 @@ TOOLS = [
 ]
 
 
-def chat_with_tools(url: str, model: str, messages: list, max_tokens: int, timeout: int) -> dict:
+TOOL_POLICIES: dict[str, list[str]] = {
+    "none": [],
+    "read_only": ["read_file", "list_files"],
+    "read_write": ["read_file", "write_file", "edit_file", "list_files"],
+    "full": ["read_file", "write_file", "edit_file", "list_files", "run_shell"],
+}
+
+
+def tools_for_policy(policy: str) -> list[dict]:
+    allowed = set(TOOL_POLICIES.get(policy, []))
+    return [t for t in TOOLS if t.get("function", {}).get("name") in allowed]
+
+
+def chat_with_tools(url: str, model: str, messages: list, max_tokens: int, timeout: int, tools: list[dict] | None = None) -> dict:
     body = {
         "model": model,
         "messages": messages,
-        "tools": TOOLS,
+        "tools": TOOLS if tools is None else tools,
         "max_tokens": max_tokens,
         "stream": False,
     }
@@ -1140,6 +1196,85 @@ def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, time
         ev_q.put(("error", side, format_request_error(exc)))
 
 
+def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str):
+    policy = agent.get("tool_policy", "none")
+    allowed = set(TOOL_POLICIES.get(policy, []))
+    if not allowed:
+        _stream_to_queue(agent["url"], agent["model"], messages, max_tokens, timeout, ev_q, side)
+        return
+
+    tool_defs = tools_for_policy(policy)
+    workdir = Path(agent["workdir"])
+    t0 = time.time()
+    work_msgs = list(messages)
+    actions: list[str] = []
+    try:
+        for _ in range(MAX_ROUNDS):
+            msg = chat_with_tools(agent["url"], agent["model"], work_msgs, max_tokens, timeout, tools=tool_defs)
+            work_msgs.append(msg)
+            tcs = msg.get("tool_calls") or []
+            if not tcs:
+                final_txt = (msg.get("content") or "").strip()
+                if actions and not final_txt:
+                    final_txt = "(completed tool calls: " + "; ".join(actions) + ")"
+                if final_txt:
+                    ev_q.put(("delta", side, final_txt))
+                ev_q.put(("done", side, final_txt, time.time() - t0, work_msgs[len(messages):]))
+                return
+            for tc in tcs:
+                fn = tc.get("function", {})
+                name = fn.get("name", "")
+                raw_args = fn.get("arguments", {})
+                tc_args = json.loads(raw_args or "{}") if isinstance(raw_args, str) else (raw_args or {})
+                ev_q.put(("delta", side, f"\n  [tool: {name}] {tc_args}\n"))
+                if name not in allowed:
+                    out = f"error: tool '{name}' denied by policy '{policy}'"
+                else:
+                    try:
+                        out = run_tool(workdir, name, tc_args)
+                    except Exception as exc:
+                        out = f"error: {exc}"
+                preview = out.splitlines()[0][:100] if out else "(ok)"
+                ev_q.put(("delta", side, f"  -> {preview}\n"))
+                actions.append(f"{name}({tc_args}) -> {preview}")
+                work_msgs.append({
+                    "role": "tool",
+                    "tool_call_id": tc.get("id", "call_0"),
+                    "name": name,
+                    "content": out,
+                })
+        summary = "(reached max tool rounds: " + "; ".join(actions) + ")"
+        ev_q.put(("delta", side, summary))
+        ev_q.put(("done", side, summary, time.time() - t0, work_msgs[len(messages):]))
+    except Exception as exc:
+        ev_q.put(("error", side, format_request_error(exc)))
+
+
+def _team_system_prompt(agent: dict, peer: dict) -> str:
+    allowed = TOOL_POLICIES.get(agent.get("tool_policy", "none"), [])
+    tools_desc = ", ".join(allowed) if allowed else "none (chat only)"
+    return (
+        f"You are {agent['name']}, collaborating with {peer['name']} under Admin's direction.\n"
+        f"Workspace root: {agent['workdir']}\n"
+        f"Allowed tools: {tools_desc}\n"
+        "Stay strictly focused on Admin's task and your peer's findings. Be concise and concrete."
+    )
+
+
+def _parse_admin_target(text: str, agent_a: dict, agent_b: dict) -> tuple[str | None, str]:
+    """Parse optional @A / @B / @<Role> prefix; returns (first_side_or_None, task_text)."""
+    if not text.startswith("@"):
+        return (None, text)
+    head, _, rest = text[1:].partition(" ")
+    h = head.strip().lower()
+    body = rest.strip() or text
+    if h in ("a", "left", agent_a["name"].lower()):
+        return ("A", body)
+    if h in ("b", "right", agent_b["name"].lower()):
+        return ("B", body)
+    return (None, text)
+
+
 def _wrap_pane_lines(raw_text: str, width: int) -> list[str]:
     w = max(8, width)
     out: list[str] = []
@@ -1168,10 +1303,10 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
 
         buf_a = ""
         buf_b = ""
-        hist_a: list[dict] = [{"role": "system", "content": f"You are {agent_a['name']}. Be concise and constructive."}]
-        hist_b: list[dict] = [{"role": "system", "content": f"You are {agent_b['name']}. Be concise and constructive."}]
+        hist_a: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_a, agent_b)}]
+        hist_b: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_b, agent_a)}]
         input_buf = ""
-        status_msg = f"mode={team_style} | type prompt + Enter | /rounds N | /clear | /back | /quit"
+        status_msg = f"mode={team_style} | Admin: give task (@A/@B optional) | /rounds N | /clear | /back | /quit"
         ev_q: queue.Queue = queue.Queue()
         busy = False
         active_rounds = rounds
@@ -1194,8 +1329,8 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
             top = f" microinfer team | {team_style} (rounds={active_rounds}) | {status_msg}"
             stdscr.addnstr(0, 0, top.ljust(cols - 1), cols - 1, curses.A_REVERSE)
 
-            hdr_a = f" A: {agent_a['name']} [{agent_a['backend']} | {agent_a['model']}]"
-            hdr_b = f" B: {agent_b['name']} [{agent_b['backend']} | {agent_b['model']}]"
+            hdr_a = f" A: {agent_a['name']} [{agent_a.get('tool_policy', 'none')} | {agent_a['backend']} | {agent_a['model']}]"
+            hdr_b = f" B: {agent_b['name']} [{agent_b.get('tool_policy', 'none')} | {agent_b['backend']} | {agent_b['model']}]"
             stdscr.addnstr(1, 0, hdr_a, left_w, curses.color_pair(1) | curses.A_BOLD)
             stdscr.addnstr(1, mid, "|", 1, curses.A_DIM)
             stdscr.addnstr(1, mid + 1, hdr_b, right_w, curses.color_pair(2) | curses.A_BOLD)
@@ -1229,26 +1364,83 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                 sp_ch = spin_frames[int(dt_s * 10) % len(spin_frames)]
                 prompt_str = f"busy {sp_ch} {dt_s:.1f}s> "
             else:
-                prompt_str = "you> "
+                prompt_str = "Admin> "
             shown_in = input_buf[-(max(1, cols - len(prompt_str) - 2)):]
             stdscr.addnstr(rows - 1, 0, prompt_str + shown_in, cols - 1, curses.color_pair(3) | curses.A_BOLD)
             stdscr.move(rows - 1, min(cols - 1, len(prompt_str) + len(shown_in)))
             stdscr.refresh()
 
-        def _run_exchange(topic: str):
+        def _drive_single_agent(side: str, user_msg: str, label: str) -> tuple[bool, str]:
+            nonlocal buf_a, buf_b, status_msg, spin_a_t0, spin_b_t0
+            agent = agent_a if side == "A" else agent_b
+            hist = hist_a if side == "A" else hist_b
+            hist.append({"role": "user", "content": user_msg})
+            if side == "A":
+                buf_a += label
+                spin_a_t0 = time.time()
+            else:
+                buf_b += label
+                spin_b_t0 = time.time()
+            threading.Thread(
+                target=_agent_worker,
+                args=(agent, list(hist), max_tokens, timeout, ev_q, side),
+                daemon=True,
+            ).start()
+            while True:
+                try:
+                    ev = ev_q.get(timeout=0.08)
+                except queue.Empty:
+                    _render()
+                    if stdscr.getch() == 3:
+                        raise KeyboardInterrupt
+                    continue
+                if ev[0] == "delta":
+                    if side == "A":
+                        spin_a_t0 = None
+                        buf_a += ev[2]
+                    else:
+                        spin_b_t0 = None
+                        buf_b += ev[2]
+                elif ev[0] == "done":
+                    reply, dt = ev[2], ev[3]
+                    extra_msgs = ev[4] if len(ev) > 4 else [{"role": "assistant", "content": reply}]
+                    if extra_msgs:
+                        hist.extend(extra_msgs)
+                    else:
+                        hist.append({"role": "assistant", "content": reply})
+                    if side == "A":
+                        spin_a_t0 = None
+                        buf_a += f"\n[{dt:.1f}s]\n"
+                    else:
+                        spin_b_t0 = None
+                        buf_b += f"\n[{dt:.1f}s]\n"
+                    _render()
+                    return True, reply
+                elif ev[0] == "error":
+                    if side == "A":
+                        spin_a_t0 = None
+                        buf_a += f"\n[error: {ev[2]}]\n"
+                    else:
+                        spin_b_t0 = None
+                        buf_b += f"\n[error: {ev[2]}]\n"
+                    status_msg = f"{agent['name']} error: {ev[2]}"
+                    _render()
+                    return False, ev[2]
+                _render()
+
+        def _run_exchange(raw_topic: str):
             nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0
             busy = True
-            if team_style == "compare":
-                buf_a += f"\nyou> {topic}\n{agent_a['name']}> "
-                buf_b += f"\nyou> {topic}\n{agent_b['name']}> "
+            target_side, topic = _parse_admin_target(raw_topic, agent_a, agent_b)
+            if team_style == "compare" and target_side is None:
+                buf_a += f"\nAdmin> {topic}\n{agent_a['name']}> "
+                buf_b += f"\nAdmin> {topic}\n{agent_b['name']}> "
                 hist_a.append({"role": "user", "content": topic})
                 hist_b.append({"role": "user", "content": topic})
                 spin_a_t0 = time.time()
                 spin_b_t0 = time.time()
-                t_a = threading.Thread(target=_stream_to_queue, args=(agent_a["url"], agent_a["model"], list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True)
-                t_b = threading.Thread(target=_stream_to_queue, args=(agent_b["url"], agent_b["model"], list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True)
-                t_a.start()
-                t_b.start()
+                threading.Thread(target=_agent_worker, args=(agent_a, list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True).start()
+                threading.Thread(target=_agent_worker, args=(agent_b, list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True).start()
                 done_sides = set()
                 while len(done_sides) < 2:
                     try:
@@ -1268,13 +1460,14 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                             buf_b += ev[2]
                     elif kind == "done":
                         text, dt = ev[2], ev[3]
+                        extra_msgs = ev[4] if len(ev) > 4 else [{"role": "assistant", "content": text}]
                         if side == "A":
                             spin_a_t0 = None
-                            hist_a.append({"role": "assistant", "content": text})
+                            hist_a.extend(extra_msgs or [{"role": "assistant", "content": text}])
                             buf_a += f"\n[{dt:.1f}s]\n"
                         else:
                             spin_b_t0 = None
-                            hist_b.append({"role": "assistant", "content": text})
+                            hist_b.extend(extra_msgs or [{"role": "assistant", "content": text}])
                             buf_b += f"\n[{dt:.1f}s]\n"
                         done_sides.add(side)
                     elif kind == "error":
@@ -1287,84 +1480,45 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                         done_sides.add(side)
                     _render()
             else:
-                msg_to_a = topic
-                buf_a += f"\nyou> {topic}\n"
-                buf_b += f"\n[topic: {topic}]\n"
-                for rnd in range(1, active_rounds + 1):
-                    status_msg = f"round {rnd}/{active_rounds}: {agent_a['name']} thinking..."
-                    buf_a += f"\n[R{rnd}] {agent_a['name']}> "
-                    hist_a.append({"role": "user", "content": msg_to_a})
-                    spin_a_t0 = time.time()
-                    threading.Thread(target=_stream_to_queue, args=(agent_a["url"], agent_a["model"], list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True).start()
-                    reply_a = ""
-                    while True:
-                        try:
-                            ev = ev_q.get(timeout=0.08)
-                        except queue.Empty:
-                            _render()
-                            if stdscr.getch() == 3:
-                                raise KeyboardInterrupt
-                            continue
-                        if ev[0] == "delta":
-                            spin_a_t0 = None
-                            buf_a += ev[2]
-                        elif ev[0] == "done":
-                            spin_a_t0 = None
-                            reply_a = ev[2]
-                            hist_a.append({"role": "assistant", "content": reply_a})
-                            buf_a += f"\n[{ev[3]:.1f}s -> sent to {agent_b['name']}]\n"
-                            break
-                        elif ev[0] == "error":
-                            spin_a_t0 = None
-                            buf_a += f"\n[error: {ev[2]}]\n"
-                            busy = False
-                            status_msg = f"Agent A error: {ev[2]}"
-                            _render()
-                            return
-                        _render()
+                first = target_side or "A"
+                second = "B" if first == "A" else "A"
+                first_agent = agent_a if first == "A" else agent_b
+                second_agent = agent_b if first == "A" else agent_a
+                if first == "A":
+                    buf_a += f"\nAdmin -> {first_agent['name']}: {topic}\n"
+                    buf_b += f"\n[Admin task to {first_agent['name']}: {topic}]\n"
+                else:
+                    buf_b += f"\nAdmin -> {first_agent['name']}: {topic}\n"
+                    buf_a += f"\n[Admin task to {first_agent['name']}: {topic}]\n"
 
-                    status_msg = f"round {rnd}/{active_rounds}: {agent_b['name']} responding..."
-                    buf_b += f"\n[R{rnd} from {agent_a['name']}] {agent_b['name']}> "
-                    prompt_b = (
-                        f"Topic: {topic}\n\n{agent_a['name']} said:\n{reply_a}"
+                cur_msg = f"Admin instructed you: {topic}"
+                for rnd in range(1, active_rounds + 1):
+                    status_msg = f"round {rnd}/{active_rounds}: {first_agent['name']} working..."
+                    ok1, reply1 = _drive_single_agent(first, cur_msg, f"\n[R{rnd}] {first_agent['name']}> ")
+                    if not ok1:
+                        busy = False
+                        return
+
+                    status_msg = f"round {rnd}/{active_rounds}: {second_agent['name']} responding..."
+                    peer_prompt = (
+                        f"Admin task: {topic}\n\n{first_agent['name']} reported:\n{reply1}"
                         if rnd == 1
-                        else f"{agent_a['name']} replied:\n{reply_a}"
+                        else f"{first_agent['name']} replied:\n{reply1}"
                     )
-                    hist_b.append({"role": "user", "content": prompt_b})
-                    spin_b_t0 = time.time()
-                    threading.Thread(target=_stream_to_queue, args=(agent_b["url"], agent_b["model"], list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True).start()
-                    reply_b = ""
-                    while True:
-                        try:
-                            ev = ev_q.get(timeout=0.08)
-                        except queue.Empty:
-                            _render()
-                            if stdscr.getch() == 3:
-                                raise KeyboardInterrupt
-                            continue
-                        if ev[0] == "delta":
-                            spin_b_t0 = None
-                            buf_b += ev[2]
-                        elif ev[0] == "done":
-                            spin_b_t0 = None
-                            reply_b = ev[2]
-                            hist_b.append({"role": "assistant", "content": reply_b})
-                            buf_b += f"\n[{ev[3]:.1f}s -> sent to {agent_a['name']}]\n"
-                            break
-                        elif ev[0] == "error":
-                            spin_b_t0 = None
-                            buf_b += f"\n[error: {ev[2]}]\n"
-                            busy = False
-                            status_msg = f"Agent B error: {ev[2]}"
-                            _render()
-                            return
-                        _render()
-                    msg_to_a = f"{agent_b['name']} replied:\n{reply_b}"
+                    ok2, reply2 = _drive_single_agent(
+                        second,
+                        peer_prompt,
+                        f"\n[R{rnd} from {first_agent['name']}] {second_agent['name']}> ",
+                    )
+                    if not ok2:
+                        busy = False
+                        return
+                    cur_msg = f"{second_agent['name']} responded:\n{reply2}"
 
             spin_a_t0 = None
             spin_b_t0 = None
             busy = False
-            status_msg = "ready (type next prompt, /rounds N, /clear, /quit)"
+            status_msg = "ready (Admin: next task, @A/@B, /rounds N, /clear, /back, /quit)"
             _render()
 
         _render()
