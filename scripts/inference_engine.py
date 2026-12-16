@@ -1068,36 +1068,110 @@ def tools_for_policy(policy: str) -> list[dict]:
     return [t for t in TOOLS if t.get("function", {}).get("name") in allowed]
 
 
-def chat_with_tools(url: str, model: str, messages: list, max_tokens: int, timeout: int, tools: list[dict] | None = None) -> dict:
+def chat_with_tools(
+    url: str,
+    model: str,
+    messages: list,
+    max_tokens: int,
+    timeout: int,
+    tools: list[dict] | None = None,
+    on_delta=None,
+    cancel_ev: threading.Event | None = None,
+) -> dict:
     body = {
         "model": model,
         "messages": messages,
         "tools": TOOLS if tools is None else tools,
         "max_tokens": max_tokens,
-        "stream": False,
+        "stream": True,
     }
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(req, timeout=_http_timeout(timeout)) as r:
-        return json.load(r)["choices"][0]["message"]
+        ctype = (r.headers.get("Content-Type") or "").lower()
+        if "application/json" in ctype:
+            msg = json.load(r)["choices"][0]["message"]
+            if on_delta and msg.get("content"):
+                on_delta(msg["content"])
+            return msg
+
+        content_parts: list[str] = []
+        tc_acc: dict[int, dict] = {}
+        for raw_line in r:
+            if cancel_ev is not None and cancel_ev.is_set():
+                break
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            data = json.loads(payload)
+            choice = (data.get("choices") or [{}])[0]
+            delta = choice.get("delta") or {}
+            text = delta.get("content")
+            if text:
+                content_parts.append(text)
+                if on_delta:
+                    on_delta(text)
+            for tc in delta.get("tool_calls") or []:
+                idx = tc.get("index", 0)
+                entry = tc_acc.setdefault(
+                    idx,
+                    {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                )
+                if tc.get("id"):
+                    entry["id"] = tc["id"]
+                if tc.get("type"):
+                    entry["type"] = tc["type"]
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    entry["function"]["name"] += fn["name"]
+                if fn.get("arguments"):
+                    entry["function"]["arguments"] += fn["arguments"]
+
+        msg: dict = {"role": "assistant", "content": "".join(content_parts)}
+        if tc_acc:
+            msg["tool_calls"] = [tc_acc[i] for i in sorted(tc_acc)]
+        return msg
 
 
 def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False) -> tuple[str, float]:
     messages.append({"role": "user", "content": user_text})
     t0 = time.time()
     for _ in range(MAX_ROUNDS):
-        if quiet:
-            msg = chat_with_tools(url, model, messages, max_tokens, timeout)
-        else:
-            with Spinner("thinking"):
-                msg = chat_with_tools(url, model, messages, max_tokens, timeout)
+        started = False
+        sp = None if quiet else Spinner("thinking")
+        if sp is not None:
+            sp.__enter__()
+
+        def _on_delta(tok: str):
+            nonlocal started
+            if quiet:
+                return
+            if not started:
+                if sp is not None:
+                    sp.stop()
+                print(f"\n{GREEN}{BOLD}agent>{RESET} ", end="", flush=True)
+                started = True
+            print(tok, end="", flush=True)
+
+        try:
+            msg = chat_with_tools(url, model, messages, max_tokens, timeout, on_delta=_on_delta)
+        finally:
+            if sp is not None:
+                sp.stop()
+        if not quiet and started:
+            print()
+
         messages.append(msg)
         tcs = msg.get("tool_calls") or []
         if not tcs:
             elapsed = time.time() - t0
             if not quiet:
-                print(f"\n{GREEN}{BOLD}agent>{RESET} {msg.get('content', '').strip()}")
+                if not started:
+                    print(f"\n{GREEN}{BOLD}agent>{RESET} {msg.get('content', '').strip()}")
                 print(f"  {DIM}[{elapsed:.1f}s]{RESET}")
             return msg.get("content", ""), elapsed
         for tc in tcs:
@@ -1216,7 +1290,23 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
             if cancel_ev is not None and cancel_ev.is_set():
                 ev_q.put(("cancelled", side, "", time.time() - t0))
                 return
-            msg = chat_with_tools(agent["url"], agent["model"], work_msgs, max_tokens, timeout, tools=tool_defs)
+            streamed_any = False
+
+            def _team_delta(tok: str):
+                nonlocal streamed_any
+                streamed_any = True
+                ev_q.put(("delta", side, tok))
+
+            msg = chat_with_tools(
+                agent["url"],
+                agent["model"],
+                work_msgs,
+                max_tokens,
+                timeout,
+                tools=tool_defs,
+                on_delta=_team_delta,
+                cancel_ev=cancel_ev,
+            )
             if cancel_ev is not None and cancel_ev.is_set():
                 ev_q.put(("cancelled", side, "", time.time() - t0))
                 return
@@ -1226,7 +1316,8 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                 final_txt = (msg.get("content") or "").strip()
                 if actions and not final_txt:
                     final_txt = "(completed tool calls: " + "; ".join(actions) + ")"
-                if final_txt:
+                    ev_q.put(("delta", side, final_txt))
+                elif final_txt and not streamed_any:
                     ev_q.put(("delta", side, final_txt))
                 ev_q.put(("done", side, final_txt, time.time() - t0, work_msgs[len(messages):]))
                 return
