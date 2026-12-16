@@ -637,7 +637,7 @@ def _team_wizard(args, live_infer: list[tuple[str, str]]):
     b_b, url_b, model_b = _pick_backend_and_endpoint("Agent B (Right) backend", live_infer, args)
     role_b = input(f"\n{CYAN}Agent B role [default=Reviewer]>{RESET} ").strip() or "Reviewer"
 
-    rounds = getattr(args, "rounds", 1) or 1
+    rounds = getattr(args, "rounds", 2) or 2
     if team_style == "dialogue":
         r_in = input(f"\n{CYAN}exchanges per prompt [default={rounds}]>{RESET} ").strip()
         if r_in.isdigit() and int(r_in) >= 1:
@@ -1098,6 +1098,9 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
         ev_q: queue.Queue = queue.Queue()
         busy = False
         active_rounds = rounds
+        spin_a_t0: float | None = None
+        spin_b_t0: float | None = None
+        spin_frames = Spinner.FRAMES
 
         def _render():
             stdscr.erase()
@@ -1120,8 +1123,20 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
             stdscr.addnstr(1, mid, "|", 1, curses.A_DIM)
             stdscr.addnstr(1, mid + 1, hdr_b, right_w, curses.color_pair(2) | curses.A_BOLD)
 
-            lines_a = _wrap_pane_lines(buf_a, left_w)[-body_h:]
-            lines_b = _wrap_pane_lines(buf_b, right_w)[-body_h:]
+            now = time.time()
+            view_a = buf_a
+            if spin_a_t0 is not None:
+                dt_a = now - spin_a_t0
+                ch_a = spin_frames[int(dt_a * 10) % len(spin_frames)]
+                view_a += f"{ch_a} thinking... {dt_a:.1f}s"
+            view_b = buf_b
+            if spin_b_t0 is not None:
+                dt_b = now - spin_b_t0
+                ch_b = spin_frames[int(dt_b * 10) % len(spin_frames)]
+                view_b += f"{ch_b} thinking... {dt_b:.1f}s"
+
+            lines_a = _wrap_pane_lines(view_a, left_w)[-body_h:]
+            lines_b = _wrap_pane_lines(view_b, right_w)[-body_h:]
             for r in range(body_h):
                 y = 2 + r
                 if r < len(lines_a):
@@ -1131,20 +1146,28 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                     stdscr.addnstr(y, mid + 1, lines_b[r], right_w)
 
             stdscr.addnstr(rows - 2, 0, "-" * (cols - 1), cols - 1, curses.A_DIM)
-            prompt_str = "busy> " if busy else "you> "
+            if busy:
+                t_ref = spin_a_t0 or spin_b_t0 or now
+                dt_s = now - t_ref
+                sp_ch = spin_frames[int(dt_s * 10) % len(spin_frames)]
+                prompt_str = f"busy {sp_ch} {dt_s:.1f}s> "
+            else:
+                prompt_str = "you> "
             shown_in = input_buf[-(max(1, cols - len(prompt_str) - 2)):]
             stdscr.addnstr(rows - 1, 0, prompt_str + shown_in, cols - 1, curses.color_pair(3) | curses.A_BOLD)
             stdscr.move(rows - 1, min(cols - 1, len(prompt_str) + len(shown_in)))
             stdscr.refresh()
 
         def _run_exchange(topic: str):
-            nonlocal buf_a, buf_b, busy, status_msg
+            nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0
             busy = True
             if team_style == "compare":
                 buf_a += f"\nyou> {topic}\n{agent_a['name']}> "
                 buf_b += f"\nyou> {topic}\n{agent_b['name']}> "
                 hist_a.append({"role": "user", "content": topic})
                 hist_b.append({"role": "user", "content": topic})
+                spin_a_t0 = time.time()
+                spin_b_t0 = time.time()
                 t_a = threading.Thread(target=_stream_to_queue, args=(agent_a["url"], agent_a["model"], list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True)
                 t_b = threading.Thread(target=_stream_to_queue, args=(agent_b["url"], agent_b["model"], list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True)
                 t_a.start()
@@ -1152,61 +1175,70 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                 done_sides = set()
                 while len(done_sides) < 2:
                     try:
-                        ev = ev_q.get(timeout=0.05)
+                        ev = ev_q.get(timeout=0.08)
                     except queue.Empty:
                         _render()
-                        ch = stdscr.getch()
-                        if ch == 3:
+                        if stdscr.getch() == 3:
                             raise KeyboardInterrupt
                         continue
                     kind, side = ev[0], ev[1]
                     if kind == "delta":
                         if side == "A":
+                            spin_a_t0 = None
                             buf_a += ev[2]
                         else:
+                            spin_b_t0 = None
                             buf_b += ev[2]
                     elif kind == "done":
                         text, dt = ev[2], ev[3]
                         if side == "A":
+                            spin_a_t0 = None
                             hist_a.append({"role": "assistant", "content": text})
                             buf_a += f"\n[{dt:.1f}s]\n"
                         else:
+                            spin_b_t0 = None
                             hist_b.append({"role": "assistant", "content": text})
                             buf_b += f"\n[{dt:.1f}s]\n"
                         done_sides.add(side)
                     elif kind == "error":
                         if side == "A":
+                            spin_a_t0 = None
                             buf_a += f"\n[error: {ev[2]}]\n"
                         else:
+                            spin_b_t0 = None
                             buf_b += f"\n[error: {ev[2]}]\n"
                         done_sides.add(side)
                     _render()
             else:
                 msg_to_a = topic
                 buf_a += f"\nyou> {topic}\n"
-                buf_b += f"\nyou> {topic}\n"
+                buf_b += f"\n[topic: {topic}]\n"
                 for rnd in range(1, active_rounds + 1):
-                    status_msg = f"exchange {rnd}/{active_rounds}: {agent_a['name']} thinking..."
-                    buf_a += f"{agent_a['name']}> "
+                    status_msg = f"round {rnd}/{active_rounds}: {agent_a['name']} thinking..."
+                    buf_a += f"\n[R{rnd}] {agent_a['name']}> "
                     hist_a.append({"role": "user", "content": msg_to_a})
+                    spin_a_t0 = time.time()
                     threading.Thread(target=_stream_to_queue, args=(agent_a["url"], agent_a["model"], list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True).start()
                     reply_a = ""
                     while True:
                         try:
-                            ev = ev_q.get(timeout=0.05)
+                            ev = ev_q.get(timeout=0.08)
                         except queue.Empty:
                             _render()
                             if stdscr.getch() == 3:
                                 raise KeyboardInterrupt
                             continue
                         if ev[0] == "delta":
+                            spin_a_t0 = None
                             buf_a += ev[2]
                         elif ev[0] == "done":
+                            spin_a_t0 = None
                             reply_a = ev[2]
                             hist_a.append({"role": "assistant", "content": reply_a})
-                            buf_a += f"\n[{ev[3]:.1f}s]\n"
+                            buf_a += f"\n[{ev[3]:.1f}s -> sent to {agent_b['name']}]\n"
                             break
                         elif ev[0] == "error":
+                            spin_a_t0 = None
                             buf_a += f"\n[error: {ev[2]}]\n"
                             busy = False
                             status_msg = f"Agent A error: {ev[2]}"
@@ -1214,27 +1246,36 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                             return
                         _render()
 
-                    status_msg = f"exchange {rnd}/{active_rounds}: {agent_b['name']} responding..."
-                    buf_b += f"\n[{agent_a['name']}] -> {agent_b['name']}> "
-                    hist_b.append({"role": "user", "content": f"{agent_a['name']} said:\n{reply_a}"})
+                    status_msg = f"round {rnd}/{active_rounds}: {agent_b['name']} responding..."
+                    buf_b += f"\n[R{rnd} from {agent_a['name']}] {agent_b['name']}> "
+                    prompt_b = (
+                        f"Topic: {topic}\n\n{agent_a['name']} said:\n{reply_a}"
+                        if rnd == 1
+                        else f"{agent_a['name']} replied:\n{reply_a}"
+                    )
+                    hist_b.append({"role": "user", "content": prompt_b})
+                    spin_b_t0 = time.time()
                     threading.Thread(target=_stream_to_queue, args=(agent_b["url"], agent_b["model"], list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True).start()
                     reply_b = ""
                     while True:
                         try:
-                            ev = ev_q.get(timeout=0.05)
+                            ev = ev_q.get(timeout=0.08)
                         except queue.Empty:
                             _render()
                             if stdscr.getch() == 3:
                                 raise KeyboardInterrupt
                             continue
                         if ev[0] == "delta":
+                            spin_b_t0 = None
                             buf_b += ev[2]
                         elif ev[0] == "done":
+                            spin_b_t0 = None
                             reply_b = ev[2]
                             hist_b.append({"role": "assistant", "content": reply_b})
-                            buf_b += f"\n[{ev[3]:.1f}s]\n"
+                            buf_b += f"\n[{ev[3]:.1f}s -> sent to {agent_a['name']}]\n"
                             break
                         elif ev[0] == "error":
+                            spin_b_t0 = None
                             buf_b += f"\n[error: {ev[2]}]\n"
                             busy = False
                             status_msg = f"Agent B error: {ev[2]}"
@@ -1243,6 +1284,8 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                         _render()
                     msg_to_a = f"{agent_b['name']} replied:\n{reply_b}"
 
+            spin_a_t0 = None
+            spin_b_t0 = None
             busy = False
             status_msg = "ready (type next prompt, /rounds N, /clear, /quit)"
             _render()
