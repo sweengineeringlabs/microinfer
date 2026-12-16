@@ -1,0 +1,33 @@
+[package]
+name = "inference-generation"
+description = "Text generation engine — sampling, streaming, and chat templates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+path = "main/src/lib.rs"
+
+[dependencies]
+llmserve-api = { path = "../api" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.1" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.1" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.1" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.1" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "39a79a1" }
+thiserror = "2"
+rand = "0.8"
+rayon = "1.8"
+log = "0.4"
+
+[dev-dependencies]
+approx = "0.5"
+
+[package.metadata.arch]
+package_kind = "lib"
+domain = "llmserve"
+
+[lints]
+workspace = true

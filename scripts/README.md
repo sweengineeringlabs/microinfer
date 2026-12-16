@@ -1,0 +1,52 @@
+# Inference Client & Backend Benchmarks (`native_rust` vs `llama_cpp` vs `ollama`)
+
+Unified interactive client and apples-to-apples benchmark suite targeting any OpenAI-compatible `/v1/chat/completions` endpoint.
+
+## Script
+
+- **`inference_engine.py`** — Single consolidated client supporting:
+  - **Interactive arrow-key dropdowns (`↑`/`↓` + `Enter`, `←`/`→` pagination, `/` live search, `Backspace` edit, `Esc` clear, `1-9` quick select, graceful `Ctrl+C` exit):**
+    1. **Mode / Backend:** `native_rust`, `llama_cpp`, `ollama`, `bench`
+    2. **Model / Endpoint:**
+       - For `native_rust`: probes live servers on `127.0.0.1:8080..8085` (`/v1/models`), lists all local `*.gguf` models in `~/models` (or `LLMODEL_MODELS_DIR`, excluding `*-mmproj.gguf`), and includes known configured models (`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M`, `qwen4-35b-a3b-q4_k_m`, `qwen3.8-flash-next-q4_k_m`).
+       - Selecting a running server connects directly (setting **both** `url` and `model` so mismatches cannot occur).
+       - Selecting an offline local GGUF automatically launches `inf serve --model <gguf> --port <next_free_port>` and waits for `/health`.
+       - For `ollama`: paginated, searchable dropdown of `ollama list` models.
+    3. **Task Mode:** `chat / essay` (token-by-token SSE streaming, `max_tokens=4096` default) or `tool_call` (non-streaming agentic loop with `run_shell`, `read_file`, `write_file`, `edit_file`, `list_files`, up to `6` rounds).
+  - **Benchmark Mode (`--bench` or menu option `4`):** sequential apples-to-apples comparison across backends with progress bar and `display` / `json` / `html` / `all` reports.
+
+## Starting `inf serve`
+
+`inf serve` reads defaults from `~/.config/llminference/application.toml` (or `XDG_CONFIG_HOME`) and accepts CLI overrides:
+
+```bash
+# Default config (e.g. :8080)
+inf serve
+
+# Serve a specific GGUF model on another port
+inf serve --model ~/models/qwen4-35b-a3b-q4_k_m.gguf --port 8081
+
+# Additional overrides
+inf serve --backend native_rust --host 127.0.0.1 --port 8081 --max-concurrent 2
+```
+
+## Usage
+
+### Interactive (recommended)
+```bash
+python3 inference_engine.py
+```
+
+### Non-Interactive CLI Usage
+
+```bash
+# Bench native_rust only (essay suite, display table)
+python3 inference_engine.py --bench --bench-backends native_rust --report display
+
+# Bench tool_call across all 3 backends with display + json + html reports
+python3 inference_engine.py --bench --suite tool_call --bench-backends all --llama-cpp-url http://127.0.0.1:8081/v1/chat/completions --report all
+
+# Single-backend non-interactive runs
+python3 inference_engine.py --suite tool_call --backend native_rust --workdir ~/workspace/llmodel -p "Run pwd using run_shell"
+python3 inference_engine.py --suite essay --backend ollama --model nvidia-nemotron-3.5-bolt-e4b-q8_0 --max-tokens 128
+```

@@ -1,0 +1,1049 @@
+#!/usr/bin/env python3
+"""Unified inference client & benchmark suite (native_rust vs llama_cpp vs ollama)."""
+import argparse
+import itertools
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+PORTS_TO_PROBE = (8080, 8081, 8082, 8083, 8084, 8085)
+INFER_URL = "http://127.0.0.1:8080/v1/chat/completions"
+LLAMA_CPP_URL = "http://127.0.0.1:8081/v1/chat/completions"
+OLLAMA_URL = "http://127.0.0.1:11434/v1/chat/completions"
+DEFAULT_MODEL = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M"
+KNOWN_SCRIPT_MODELS = [
+    "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M",
+    "qwen4-35b-a3b-q4_k_m",
+    "qwen3.8-flash-next-q4_k_m",
+]
+DEFAULT_OLLAMA_MODEL = "nvidia-nemotron-3.5-bolt-e4b-q8_0"
+
+ALL_BACKENDS = ["native_rust", "llama_cpp", "ollama"]
+MAX_ROUNDS = 6
+
+DEFAULT_ESSAY_PROMPTS = [
+    "We are building a pure-Rust native inference engine targeting superior CPU inference engine parity and beyond. What is your opinion on building a native Rust inference engine from scratch versus relying on C++ bindings, and what architectural tradeoffs matter most for throughput and latency?",
+]
+
+DEFAULT_TOOL_PROMPTS = [
+    "what is your name?",
+    "Run pwd using run_shell",
+]
+
+USE_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+CYAN = "\x1b[36m" if USE_COLOR else ""
+GREEN = "\x1b[32m" if USE_COLOR else ""
+YELLOW = "\x1b[33m" if USE_COLOR else ""
+RED = "\x1b[31m" if USE_COLOR else ""
+DIM = "\x1b[2m" if USE_COLOR else ""
+BOLD = "\x1b[1m" if USE_COLOR else ""
+RESET = "\x1b[0m" if USE_COLOR else ""
+
+
+class Spinner:
+    """Non-blocking terminal spinner with live elapsed timer."""
+
+    FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+    def __init__(self, label: str = "thinking"):
+        self.label = label
+        self._stop = threading.Event()
+        self._thread = None
+        self._t0 = 0.0
+
+    def __enter__(self):
+        self._t0 = time.time()
+        if sys.stdout.isatty():
+            self._thread = threading.Thread(target=self._spin, daemon=True)
+            self._thread.start()
+        return self
+
+    def _spin(self):
+        for ch in itertools.cycle(self.FRAMES):
+            if self._stop.is_set():
+                break
+            elapsed = time.time() - self._t0
+            sys.stdout.write(f"\r\x1b[2K{DIM}{ch} {self.label}... {elapsed:.1f}s{RESET}")
+            sys.stdout.flush()
+            self._stop.wait(0.1)
+
+    def stop(self):
+        if not self._stop.is_set():
+            self._stop.set()
+            if self._thread is not None:
+                self._thread.join(timeout=0.5)
+                sys.stdout.write("\r\x1b[2K")
+                sys.stdout.flush()
+
+    def __exit__(self, *_):
+        self.stop()
+
+
+def render_progress(done: int, total: int, label: str, elapsed: float):
+    width = 24
+    frac = done / max(total, 1)
+    filled = int(width * frac)
+    bar = "█" * filled + "░" * (width - filled)
+    pct = int(frac * 100)
+    line = f"[{CYAN}{bar}{RESET}] {done}/{total} ({pct}%) | {label} | {DIM}{elapsed:.1f}s{RESET}"
+    if sys.stdout.isatty():
+        sys.stdout.write(f"\r\x1b[2K{line}")
+        if done >= total:
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+    else:
+        print(line)
+
+
+def format_request_error(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        detail = f"HTTP {exc.code} {exc.reason}".strip()
+        try:
+            body = exc.read().decode("utf-8", errors="replace")
+            payload = json.loads(body)
+            msg = (payload.get("error") or {}).get("message")
+            if msg:
+                detail = f"HTTP {exc.code}: {msg}"
+        except Exception:
+            pass
+        return detail
+    return str(exc)
+
+
+def detect_infer_backend() -> str | None:
+    log_path = Path("/tmp/infer.log")
+    if not log_path.exists():
+        return None
+    try:
+        for line in reversed(log_path.read_text(errors="replace").splitlines()[-200:]):
+            if "Model backend:" in line:
+                return line.split("Model backend:", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def list_ollama_models() -> list[str]:
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=2) as r:
+            data = json.load(r)
+            return [m["name"] for m in data.get("models", []) if "name" in m]
+    except Exception:
+        return []
+
+
+def probe_live_endpoints(ports: tuple[int, ...] = PORTS_TO_PROBE) -> list[tuple[str, str]]:
+    """Return [(chat_url, model_id), ...] for responsive local OpenAI-compatible servers."""
+    found = []
+    for port in ports:
+        base = f"http://127.0.0.1:{port}"
+        try:
+            with urllib.request.urlopen(f"{base}/v1/models", timeout=0.35) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            items = data.get("data") or []
+            model_id = items[0].get("id", "unknown") if items else "unknown"
+            found.append((f"{base}/v1/chat/completions", model_id))
+        except Exception:
+            pass
+    return found
+
+
+def discover_local_ggufs() -> list[tuple[str, Path]]:
+    """Return [(model_id, gguf_path), ...] from LLMODEL_MODELS_DIR or ~/models."""
+    models_dir = Path(os.environ.get("LLMODEL_MODELS_DIR") or (Path.home() / "models")).expanduser()
+    if not models_dir.is_dir():
+        return []
+    found = []
+    for p in sorted(models_dir.glob("*.gguf")):
+        if p.name.endswith("-mmproj.gguf"):
+            continue
+        found.append((p.stem, p))
+    return found
+
+
+def find_infer_binary() -> str | None:
+    found = shutil.which("inf")
+    if found:
+        return found
+    local_bin = Path.home() / ".local" / "bin" / "inf"
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+        return str(local_bin)
+    return None
+
+
+def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int = 180) -> str:
+    """Start `inf serve --model <gguf> --port <port>` and wait for /health."""
+    infer_bin = find_infer_binary()
+    if not infer_bin:
+        raise RuntimeError(
+            f"inf binary not found on PATH or ~/.local/bin/inf; start manually:\n"
+            f"  inf serve --model {gguf_path} --port {port}"
+        )
+    log_path = Path.home() / f"infer_serve_{model_id}.log"
+    log_file = open(log_path, "ab")
+    proc = subprocess.Popen(
+        [infer_bin, "serve", "--model", str(gguf_path), "--port", str(port)],
+        stdin=subprocess.DEVNULL,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    log_file.close()
+    health_url = f"http://127.0.0.1:{port}/health"
+    chat_url = f"http://127.0.0.1:{port}/v1/chat/completions"
+    sp = Spinner(f"starting {model_id} on :{port}")
+    sp.__enter__()
+    deadline = time.time() + timeout
+    try:
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                tail = ""
+                try:
+                    tail = "\n".join(log_path.read_text(errors="replace").splitlines()[-10:])
+                except OSError:
+                    pass
+                raise RuntimeError(f"inf serve exited ({proc.returncode}); see {log_path}\n{tail}")
+            try:
+                with urllib.request.urlopen(health_url, timeout=1.0) as r:
+                    if r.status == 200:
+                        return chat_url
+            except Exception:
+                pass
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        proc.terminate()
+        raise
+    finally:
+        sp.stop()
+    raise RuntimeError(f"timed out waiting for {health_url}; see {log_path}")
+
+
+def default_url_for(backend: str, llama_cpp_url: str | None = None) -> str:
+    if backend == "ollama":
+        return OLLAMA_URL
+    if backend == "llama_cpp":
+        if llama_cpp_url:
+            return llama_cpp_url
+        active = detect_infer_backend()
+        return INFER_URL if active == "llama_cpp" else LLAMA_CPP_URL
+    return INFER_URL
+
+
+def prompt_dropdown(
+    title: str,
+    options: list[tuple[str, str]],
+    default_idx: int = 0,
+    page_size: int = 10,
+) -> int:
+    """Interactive arrow-key dropdown with pagination (←/→) and live search (/) on POSIX TTYs."""
+    if not options:
+        return 0
+    default_idx = max(0, min(default_idx, len(options) - 1))
+
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            import termios
+            import tty
+
+            fd = sys.stdin.fileno()
+            old = termios.tcgetattr(fd)
+            print(f"\n{BOLD}{title}{RESET}")
+
+            query = ""
+            searching = False
+            filtered = list(range(len(options)))
+            cursor = filtered.index(default_idx) if default_idx in filtered else 0
+            lines_rendered = 0
+
+            def _apply_filter(keep_orig: int | None = None) -> None:
+                nonlocal filtered, cursor
+                q = query.lower()
+                if not q:
+                    filtered = list(range(len(options)))
+                else:
+                    filtered = [
+                        i for i, (lbl, det) in enumerate(options)
+                        if q in lbl.lower() or q in det.lower()
+                    ]
+                if keep_orig is not None and keep_orig in filtered:
+                    cursor = filtered.index(keep_orig)
+                else:
+                    cursor = 0
+
+            def _render() -> None:
+                nonlocal lines_rendered
+                if lines_rendered > 0:
+                    sys.stdout.write(f"\x1b[{lines_rendered}A")
+
+                total_matches = len(filtered)
+                total_pages = max(1, (total_matches + page_size - 1) // page_size)
+                page = (cursor // page_size) if total_matches else 0
+                start = page * page_size
+                end = min(start + page_size, total_matches)
+
+                rows: list[str] = []
+                if total_matches == 0:
+                    rows.append(f"  {DIM}(no matches for '{query}'){RESET}")
+                else:
+                    for pos in range(start, end):
+                        orig_i = filtered[pos]
+                        label, detail = options[orig_i]
+                        is_sel = pos == cursor
+                        prefix = f"{CYAN}▸{RESET}" if is_sel else " "
+                        hl = f"{BOLD}{CYAN}{label}{RESET}" if is_sel else label
+                        det = f"  {DIM}{detail}{RESET}" if detail else ""
+                        rows.append(f"  {prefix} {pos + 1}) {hl}{det}")
+
+                while len(rows) < min(page_size, len(options)):
+                    rows.append("")
+
+                if searching or query:
+                    filter_tag = f"{CYAN}/{query}{RESET}" if searching else f"{DIM}filter='{query}'{RESET}"
+                    footer = (
+                        f"  {filter_tag}  {DIM}({total_matches}/{len(options)})"
+                        f" | Page {page + 1}/{total_pages} | ↑/↓ move  ←/→ page  Backspace edit  Esc clear  Enter select{RESET}"
+                    )
+                else:
+                    footer = (
+                        f"  {DIM}Page {page + 1}/{total_pages} ({len(options)} items)"
+                        f" | ↑/↓ move  ←/→ page  / search  Enter select{RESET}"
+                    )
+                rows.append(footer)
+
+                for line in rows:
+                    sys.stdout.write(f"\x1b[2K{line}\n")
+                sys.stdout.flush()
+                lines_rendered = len(rows)
+
+            _render()
+            try:
+                import select as _sel
+                tty.setcbreak(fd)
+                while True:
+                    bch = os.read(fd, 1)
+                    if not bch:
+                        break
+                    ch = bch.decode("utf-8", errors="ignore")
+                    if ch in ("\r", "\n"):
+                        if filtered:
+                            return filtered[cursor]
+                        continue
+                    if ch == "\x03":
+                        raise KeyboardInterrupt
+                    if ch == "\x1b":
+                        # Distinguish bare Esc vs arrow/page escape sequence on unbuffered fd
+                        if _sel.select([fd], [], [], 0.03)[0]:
+                            seq = os.read(fd, 2).decode("utf-8", errors="ignore")
+                            if seq == "[A" and filtered:
+                                cursor = (cursor - 1) % len(filtered)
+                            elif seq == "[B" and filtered:
+                                cursor = (cursor + 1) % len(filtered)
+                            elif seq == "[C" and filtered:
+                                total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
+                                next_page = ((cursor // page_size) + 1) % total_pages
+                                cursor = min(next_page * page_size, len(filtered) - 1)
+                            elif seq == "[D" and filtered:
+                                total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
+                                prev_page = ((cursor // page_size) - 1) % total_pages
+                                cursor = min(prev_page * page_size, len(filtered) - 1)
+                        else:
+                            if searching or query:
+                                keep = filtered[cursor] if filtered else None
+                                query = ""
+                                searching = False
+                                _apply_filter(keep)
+                    elif searching:
+                        if ch in ("\x7f", "\x08"):
+                            if query:
+                                query = query[:-1]
+                                _apply_filter()
+                            else:
+                                searching = False
+                        elif ch.isprintable():
+                            query += ch
+                            _apply_filter()
+                    else:
+                        if ch == "/":
+                            searching = True
+                        elif ch in ("k", "K") and filtered:
+                            cursor = (cursor - 1) % len(filtered)
+                        elif ch in ("j", "J") and filtered:
+                            cursor = (cursor + 1) % len(filtered)
+                        elif ch.isdigit() and 1 <= int(ch) <= min(9, len(filtered)):
+                            cursor = int(ch) - 1
+                            _render()
+                            return filtered[cursor]
+
+                    _render()
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        except Exception:
+            pass
+
+    print(f"\n{BOLD}{title}{RESET}")
+    for i, (label, detail) in enumerate(options, 1):
+        det = f"  {DIM}{detail}{RESET}" if detail else ""
+        print(f"  {CYAN}{i}){RESET} {label}{det}")
+    sel = input(f"\n{CYAN}choice [1-{len(options)}, default={default_idx + 1}]>{RESET} ").strip()
+    if sel.isdigit() and 1 <= int(sel) <= len(options):
+        return int(sel) - 1
+    return default_idx
+
+
+def _parse_backends(spec: str | None) -> list[str]:
+    if not spec or spec == "all":
+        return list(ALL_BACKENDS)
+    return [b.strip() for b in spec.split(",") if b.strip()]
+
+
+def _parse_formats(spec: str | None) -> list[str]:
+    if not spec:
+        return ["display"]
+    if spec == "all":
+        return ["display", "json", "html"]
+    return [f.strip().lower() for f in spec.split(",") if f.strip()]
+
+
+def _pick_backend_list(count: int) -> list[str]:
+    picked = []
+    remaining = list(ALL_BACKENDS)
+    for idx in range(count):
+        pos = prompt_dropdown(
+            f"Pick backend #{idx + 1}:",
+            [(b, "") for b in remaining],
+            default_idx=0,
+        )
+        picked.append(remaining.pop(pos))
+    return picked
+
+
+def _select_task_suite(args) -> str:
+    if getattr(args, "suite", None):
+        return args.suite
+    idx = prompt_dropdown(
+        "Select task mode:",
+        [
+            ("chat / essay", "streaming multi-turn conversation"),
+            ("tool_call", "agentic loop with workspace tools (run_shell, read_file)"),
+        ],
+        default_idx=0,
+    )
+    return "tool_call" if idx == 1 else "essay"
+
+
+def _bench_wizard(args, live_infer: list[tuple[str, str]]):
+    suite = getattr(args, "suite", None) or (
+        "tool_call"
+        if prompt_dropdown(
+            "Bench suite:",
+            [
+                ("essay", "streaming long-form generation"),
+                ("tool_call", "non-streaming multi-turn tool calling"),
+            ],
+            default_idx=0,
+        )
+        == 1
+        else "essay"
+    )
+
+    sc = prompt_dropdown(
+        "Bench scope:",
+        [
+            ("bench all", "native_rust, llama_cpp, ollama"),
+            ("selected 2", "choose 2 backends"),
+            ("selected 1", "choose 1 backend"),
+        ],
+        default_idx=0,
+    )
+    if sc == 1:
+        backends = _pick_backend_list(2)
+    elif sc == 2:
+        backends = _pick_backend_list(1)
+    else:
+        backends = list(ALL_BACKENDS)
+
+    model = args.model
+    if not model:
+        candidates: list[tuple[str, str]] = []
+        seen = set()
+        for url, mid in live_infer:
+            if mid not in seen:
+                candidates.append((mid, f"live {url.split('//')[1].split('/')[0]}"))
+                seen.add(mid)
+        for om in list_ollama_models():
+            if om not in seen:
+                candidates.append((om, "ollama"))
+                seen.add(om)
+        if candidates:
+            candidates.append(("custom", "enter model name manually"))
+            m_idx = prompt_dropdown("Select model for benchmark:", candidates, default_idx=0)
+            chosen = candidates[m_idx][0]
+            if chosen == "custom":
+                model = input(f"\n{CYAN}model name [default={DEFAULT_MODEL}]>{RESET} ").strip() or DEFAULT_MODEL
+            else:
+                model = chosen
+        else:
+            model = input(f"\n{CYAN}model (same for all backends) [default={DEFAULT_MODEL}]>{RESET} ").strip() or DEFAULT_MODEL
+
+    exact_native = next((u for u, m in live_infer if m == model), None)
+    urls = {}
+    for b in backends:
+        durl = exact_native if (b == "native_rust" and exact_native) else default_url_for(b, getattr(args, "llama_cpp_url", None))
+        u = input(f"{CYAN}{b} url [default={durl}]>{RESET} ").strip()
+        urls[b] = u or durl
+
+    fmt_idx = prompt_dropdown(
+        "Report format:",
+        [("display", ""), ("json", ""), ("html", ""), ("all", "display + json + html")],
+        default_idx=0,
+    )
+    formats = [["display"], ["json"], ["html"], ["display", "json", "html"]][fmt_idx]
+    return ("bench", suite, backends, urls, model, formats, args.prompt or [])
+
+
+def select_mode(args):
+    """Returns ('chat', suite, backend, url, model) or ('bench', suite, backends, urls, model, formats, prompts)."""
+    live_infer = probe_live_endpoints()
+
+    if getattr(args, "bench", False):
+        suite = getattr(args, "suite", None) or "essay"
+        backends = _parse_backends(args.bench_backends)
+        model = args.model or (live_infer[0][1] if live_infer else DEFAULT_MODEL)
+        formats = _parse_formats(args.report)
+        exact_native = next((u for u, m in live_infer if m == model), None)
+        urls = {
+            b: (
+                args.url
+                if getattr(args, "url", None) and (b == "native_rust" or len(backends) == 1)
+                else (exact_native if (b == "native_rust" and exact_native) else default_url_for(b, getattr(args, "llama_cpp_url", None)))
+            )
+            for b in backends
+        }
+        return ("bench", suite, backends, urls, model, formats, args.prompt or [])
+
+    if args.url or args.backend:
+        suite = getattr(args, "suite", None) or "essay"
+        backend = args.backend or ("ollama" if "11434" in (args.url or "") else "native_rust")
+        if args.url:
+            url = args.url
+        elif backend == "native_rust" and args.model:
+            url = next((u for u, m in live_infer if m == args.model), default_url_for(backend, getattr(args, "llama_cpp_url", None)))
+        elif backend == "native_rust" and live_infer:
+            url = live_infer[0][0]
+        else:
+            url = default_url_for(backend, getattr(args, "llama_cpp_url", None))
+        model = args.model or (
+            DEFAULT_OLLAMA_MODEL
+            if backend == "ollama"
+            else (next((m for u, m in live_infer if u == url), DEFAULT_MODEL))
+        )
+        return ("chat", suite, backend, url, model)
+
+    if args.prompt or not sys.stdin.isatty():
+        suite = getattr(args, "suite", None) or "essay"
+        url = live_infer[0][0] if live_infer else INFER_URL
+        model = args.model or (live_infer[0][1] if live_infer else DEFAULT_MODEL)
+        return ("chat", suite, detect_infer_backend() or "native_rust", url, model)
+
+    active = detect_infer_backend()
+    active_note = f" (active on :8080: {active})" if active else ""
+    native_detail = (
+        ", ".join(f"{u.split('//')[1].split('/')[0]}={m}" for u, m in live_infer)
+        if live_infer
+        else "no live server on :8080..:8083"
+    )
+    options = [
+        ("native_rust", native_detail),
+        ("llama_cpp", getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL),
+        ("ollama", OLLAMA_URL),
+        ("bench", "apples-to-apples across backends, sequential + progress bar"),
+    ]
+    picked = prompt_dropdown(f"Select mode / backend{active_note}:", options, default_idx=0)
+    if picked == 3:
+        return _bench_wizard(args, live_infer)
+
+    if picked == 2:
+        models = list_ollama_models()
+        model = args.model
+        if not model:
+            if not models:
+                print(f"{RED}error:{RESET} no Ollama models found at http://127.0.0.1:11434 (is ollama running?)")
+                sys.exit(1)
+            m_idx = prompt_dropdown("Select Ollama model:", [(m, OLLAMA_URL) for m in models], default_idx=0)
+            model = models[m_idx]
+        suite = _select_task_suite(args)
+        return ("chat", suite, "ollama", OLLAMA_URL, model)
+
+    if picked == 1:
+        url = getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL
+        model = args.model or next((m for u, m in live_infer if u == url), DEFAULT_MODEL)
+        suite = _select_task_suite(args)
+        return ("chat", suite, "llama_cpp", url, model)
+
+    local_ggufs = discover_local_ggufs()
+    local_by_id = {mid: path for mid, path in local_ggufs}
+    live_by_id = {mid: url for url, mid in live_infer}
+
+    choices: list[tuple[str, str, str, Path | None]] = []
+    seen_ids: set[str] = set()
+    for url, mid in live_infer:
+        choices.append((mid, f"running @ {url}", url, local_by_id.get(mid)))
+        seen_ids.add(mid)
+    for mid, path in local_ggufs:
+        if mid not in seen_ids:
+            size_gb = path.stat().st_size / (1024 ** 3)
+            choices.append((mid, f"local GGUF ({size_gb:.1f}G, not running)", "", path))
+            seen_ids.add(mid)
+    for mid in KNOWN_SCRIPT_MODELS:
+        if mid not in seen_ids:
+            choices.append((mid, "configured model (not running / GGUF not in ~/models)", "", None))
+            seen_ids.add(mid)
+
+    if not choices:
+        ports_str = ", ".join(str(p) for p in PORTS_TO_PROBE)
+        print(
+            f"{RED}error:{RESET} no live inf server on ports {ports_str} and no GGUFs found in ~/models "
+            "(start one with: inf serve --model <gguf> --port 8080)"
+        )
+        sys.exit(1)
+
+    ep_idx = prompt_dropdown(
+        "Select model / endpoint:",
+        [(mid, detail) for mid, detail, _, _ in choices],
+        default_idx=0,
+    )
+    chosen_id, _, chosen_url, chosen_path = choices[ep_idx]
+    model = args.model or chosen_id
+    if not chosen_url:
+        if chosen_path is None:
+            print(
+                f"{RED}error:{RESET} '{chosen_id}' is not running and no GGUF was found in ~/models.\n"
+                f"Start it manually with: inf serve --model <path/to/{chosen_id}.gguf> --port 8080"
+            )
+            sys.exit(1)
+        used_ports = {int(u.split(":")[2].split("/")[0]) for u, _ in live_infer}
+        free_port = next((p for p in range(8080, 8095) if p not in used_ports), 8082)
+        try:
+            chosen_url = start_infer_server(chosen_path, chosen_id, free_port, timeout=args.timeout)
+        except Exception as exc:
+            print(f"{RED}error:{RESET} {exc}")
+            sys.exit(1)
+
+    suite = _select_task_suite(args)
+    return ("chat", suite, "native_rust", chosen_url, model)
+
+
+def emit_reports(results: list[dict], formats: list[str], suite: str, model: str):
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    payload = {"suite": suite, "model": model, "timestamp_utc": ts, "results": results}
+
+    if "display" in formats:
+        print(f"\n{BOLD}=== Bench Results ({suite} | model={model}) ==={RESET}")
+        print(f"{'Backend':<14} {'Status':<10} {'Total (s)':>10} {'Prompts':>8}  Details")
+        print("-" * 72)
+        for r in results:
+            status_col = GREEN if r["status"] == "ok" else RED
+            print(
+                f"{r['backend']:<14} {status_col}{r['status']:<10}{RESET} "
+                f"{r['total_s']:>10.2f} {r['prompts_ok']:>3}/{r['prompts_total']:<4} {r.get('note', '')}"
+            )
+
+    if "json" in formats:
+        out = Path(f"bench_{suite}_{ts}.json")
+        out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        print(f"{GREEN}wrote JSON report:{RESET} {out.resolve()}")
+
+    if "html" in formats:
+        out = Path(f"bench_{suite}_{ts}.html")
+        max_s = max((r["total_s"] for r in results if r["status"] == "ok"), default=1.0) or 1.0
+        rows_html = []
+        for r in results:
+            w = int((r["total_s"] / max_s) * 200) if r["status"] == "ok" else 0
+            badge = "#16a34a" if r["status"] == "ok" else "#dc2626"
+            rows_html.append(
+                f"<tr><td><b>{r['backend']}</b></td>"
+                f"<td style='color:{badge}'>{r['status']}</td>"
+                f"<td>{r['total_s']:.2f}s</td>"
+                f"<td>{r['prompts_ok']}/{r['prompts_total']}</td>"
+                f"<td><div style='background:#2563eb;height:14px;width:{w}px;border-radius:3px'></div></td>"
+                f"<td>{r.get('note', '')}</td></tr>"
+            )
+        html = (
+            "<!doctype html><html><head><meta charset='utf-8'>"
+            f"<title>Bench: {suite} ({model})</title>"
+            "<style>body{font-family:system-ui,sans-serif;margin:2rem;background:#0f172a;color:#e2e8f0}"
+            "table{border-collapse:collapse;width:100%;max-width:920px}th,td{padding:.6rem .8rem;border-bottom:1px solid #334155;text-align:left}"
+            "th{color:#94a3b8}</style></head><body>"
+            f"<h2>Bench: {suite}</h2><p>Model: <code>{model}</code> | UTC: {ts}</p>"
+            "<table><thead><tr><th>Backend</th><th>Status</th><th>Total</th><th>Prompts</th><th>Relative</th><th>Note</th></tr></thead>"
+            f"<tbody>{''.join(rows_html)}</tbody></table></body></html>"
+        )
+        out.write_text(html, encoding="utf-8")
+        print(f"{GREEN}wrote HTML report:{RESET} {out.resolve()}")
+
+
+def warmup_endpoint(url: str, model: str, timeout: int = 120, quiet: bool = False) -> float:
+    """Send a 1-token warmup request and return elapsed seconds."""
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 1,
+        "stream": False,
+    }
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    t0 = time.time()
+    sp = None if quiet else Spinner("warming up")
+    if sp is not None:
+        sp.__enter__()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read()
+    finally:
+        if sp is not None:
+            sp.stop()
+    elapsed = time.time() - t0
+    if not quiet:
+        print(f"{DIM}warmup={elapsed:.2f}s{RESET}")
+    return elapsed
+
+
+def stream_chat(url: str, model: str, messages: list, max_tokens: int, timeout: int, quiet: bool = False) -> tuple[str, float]:
+    body = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "stream": True,
+    }
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    chunks = []
+    t0 = time.time()
+    started = False
+    sp = None if quiet else Spinner("thinking")
+    if sp is not None:
+        sp.__enter__()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            for raw_line in r:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                data = json.loads(payload)
+                delta = data.get("choices", [{}])[0].get("delta", {}).get("content")
+                if delta:
+                    if not quiet and not started:
+                        if sp is not None:
+                            sp.stop()
+                        print(f"\n{GREEN}{BOLD}agent>{RESET} ", end="", flush=True)
+                        started = True
+                    if not quiet:
+                        print(delta, end="", flush=True)
+                    chunks.append(delta)
+    finally:
+        if sp is not None:
+            sp.stop()
+    elapsed = time.time() - t0
+    if not quiet:
+        print(f"\n  {DIM}[{elapsed:.1f}s]{RESET}")
+    return "".join(chunks), elapsed
+
+
+def run_essay_turn(url: str, model: str, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False) -> tuple[str, float]:
+    messages.append({"role": "user", "content": user_text})
+    reply, elapsed = stream_chat(url, model, messages, max_tokens, timeout, quiet=quiet)
+    messages.append({"role": "assistant", "content": reply})
+    return reply, elapsed
+
+
+def safe_path(workdir: Path, rel: str) -> Path:
+    p = (workdir / rel).resolve()
+    if p != workdir and workdir not in p.parents:
+        raise ValueError(f"path escapes workdir: {rel}")
+    return p
+
+
+def run_tool(workdir: Path, name: str, args: dict) -> str:
+    if name == "run_shell":
+        cmd = args.get("command", "")
+        res = subprocess.run(cmd, shell=True, cwd=workdir, capture_output=True, text=True, timeout=30)
+        return (res.stdout + res.stderr).strip() or f"(exit {res.returncode})"
+    if name == "read_file":
+        return safe_path(workdir, args["path"]).read_text(errors="replace")[:8000]
+    if name == "write_file":
+        p = safe_path(workdir, args["path"])
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(args.get("content", ""), encoding="utf-8")
+        return f"wrote {p.relative_to(workdir)}"
+    if name == "edit_file":
+        p = safe_path(workdir, args["path"])
+        text = p.read_text(encoding="utf-8")
+        old = args["old"]
+        if old not in text:
+            raise ValueError(f"target not found in {args['path']}")
+        p.write_text(text.replace(old, args["new"], 1), encoding="utf-8")
+        return f"edited {p.relative_to(workdir)}"
+    if name == "list_files":
+        rel = args.get("path", ".")
+        root = safe_path(workdir, rel)
+        entries = sorted(str(p.relative_to(workdir)) for p in root.iterdir())[:200]
+        return "\n".join(entries) or "(empty)"
+    return f"unknown tool: {name}"
+
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_shell",
+            "description": "Run a shell command in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {"command": {"type": "string"}},
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a file inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a file inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace a unique target string inside a workspace file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old": {"type": "string"},
+                    "new": {"type": "string"},
+                },
+                "required": ["path", "old", "new"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List entries in a directory inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+            },
+        },
+    },
+]
+
+
+def chat_with_tools(url: str, model: str, messages: list, max_tokens: int, timeout: int) -> dict:
+    body = {
+        "model": model,
+        "messages": messages,
+        "tools": TOOLS,
+        "max_tokens": max_tokens,
+        "stream": False,
+    }
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)["choices"][0]["message"]
+
+
+def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False) -> tuple[str, float]:
+    messages.append({"role": "user", "content": user_text})
+    t0 = time.time()
+    for _ in range(MAX_ROUNDS):
+        if quiet:
+            msg = chat_with_tools(url, model, messages, max_tokens, timeout)
+        else:
+            with Spinner("thinking"):
+                msg = chat_with_tools(url, model, messages, max_tokens, timeout)
+        messages.append(msg)
+        tcs = msg.get("tool_calls") or []
+        if not tcs:
+            elapsed = time.time() - t0
+            if not quiet:
+                print(f"\n{GREEN}{BOLD}agent>{RESET} {msg.get('content', '').strip()}")
+                print(f"  {DIM}[{elapsed:.1f}s]{RESET}")
+            return msg.get("content", ""), elapsed
+        for tc in tcs:
+            fn = tc.get("function", {})
+            name = fn.get("name", "")
+            args = fn.get("arguments", {})
+            if isinstance(args, str):
+                args = json.loads(args or "{}")
+            if not quiet:
+                print(f"  {YELLOW}[tool: {name}]{RESET} {DIM}{args}{RESET}")
+            try:
+                out = run_tool(workdir, name, args)
+            except Exception as e:
+                out = f"error: {e}"
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tc.get("id", "call_0"),
+                "name": name,
+                "content": out,
+            })
+    return "", time.time() - t0
+
+
+def run_bench(suite: str, backends: list[str], urls: dict[str, str], model: str, formats: list[str], prompts: list[str], workdir: Path, max_tokens: int, timeout: int):
+    prompts = prompts or (DEFAULT_TOOL_PROMPTS if suite == "tool_call" else DEFAULT_ESSAY_PROMPTS)
+    total_steps = len(backends) * len(prompts)
+    done = 0
+    results = []
+    t_suite = time.time()
+
+    render_progress(0, total_steps, "starting", 0.0)
+    for b in backends:
+        url = urls[b]
+        msgs: list = []
+        warmup_s = 0.0
+        note = ""
+        status = "ok"
+        try:
+            warmup_s = warmup_endpoint(url, model, timeout=timeout, quiet=True)
+        except Exception as e:
+            status = "error"
+            note = f"warmup: {format_request_error(e)}"
+        b_t0 = time.time()
+        ok_count = 0
+        per_prompt = []
+        for idx, p in enumerate(prompts, 1):
+            render_progress(done, total_steps, f"{b} prompt {idx}/{len(prompts)}", time.time() - t_suite)
+            try:
+                if suite == "tool_call":
+                    _, dt = run_tool_turn(url, model, workdir, msgs, p, max_tokens, timeout, quiet=True)
+                else:
+                    _, dt = run_essay_turn(url, model, msgs, p, max_tokens, timeout, quiet=True)
+                ok_count += 1
+                per_prompt.append(round(dt, 2))
+            except Exception as e:
+                status = "error"
+                note = format_request_error(e)
+            done += 1
+            render_progress(done, total_steps, f"{b} prompt {idx}/{len(prompts)}", time.time() - t_suite)
+        results.append({
+            "backend": b,
+            "url": url,
+            "model": model,
+            "status": status,
+            "total_s": round(time.time() - b_t0, 2),
+            "prompts_ok": ok_count,
+            "prompts_total": len(prompts),
+            "per_prompt_s": per_prompt,
+            "warmup_s": round(warmup_s, 2),
+            "note": note or f"warmup={warmup_s:.2f}s per_prompt={per_prompt}",
+        })
+    emit_reports(results, formats, suite, model)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Unified inference client & benchmark runner.")
+    ap.add_argument("--suite", choices=["essay", "tool_call"], help="Task mode: essay (streaming chat) or tool_call (agentic tools)")
+    ap.add_argument("--backend", choices=["native_rust", "llama_cpp", "ollama"], help="Select backend non-interactively")
+    ap.add_argument("--bench", action="store_true", help="Run apples-to-apples benchmark across backends")
+    ap.add_argument("--bench-backends", default="all", help="Comma-separated backends or 'all'")
+    ap.add_argument("--report", default="display", help="Report format: display, json, html, or all")
+    ap.add_argument("--llama-cpp-url", help="URL for llama_cpp when benchmarking alongside native_rust")
+    ap.add_argument("--url", help="Override endpoint URL")
+    ap.add_argument("--model", help="Override model name")
+    ap.add_argument("--workdir", default=os.getcwd(), help="Workspace directory for tool_call mode")
+    ap.add_argument("--max-tokens", type=int, default=4096)
+    ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("-p", "--prompt", action="append", help="Run prompt(s) non-interactively")
+    args = ap.parse_args()
+
+    workdir = Path(args.workdir).resolve()
+    sel = select_mode(args)
+    if sel[0] == "bench":
+        _, suite, backends, urls, model, formats, prompts = sel
+        run_bench(suite, backends, urls, model, formats, prompts, workdir, args.max_tokens, args.timeout)
+        return
+
+    _, suite, backend, url, model = sel
+    messages: list = []
+
+    def _run_one(prompt_text: str):
+        if suite == "tool_call":
+            run_tool_turn(url, model, workdir, messages, prompt_text, args.max_tokens, args.timeout)
+        else:
+            run_essay_turn(url, model, messages, prompt_text, args.max_tokens, args.timeout)
+
+    if args.prompt:
+        for p in args.prompt:
+            print(f"{CYAN}{BOLD}you>{RESET} {p}")
+            try:
+                _run_one(p)
+            except Exception as exc:
+                print(f"{RED}error:{RESET} {format_request_error(exc)}")
+                sys.exit(1)
+        return
+
+    extra = f" | workdir={workdir}" if suite == "tool_call" else f" | max_tokens={args.max_tokens}"
+    print(f"{DIM}inference-engine ({suite}) | backend={backend} | model={model} | url={url}{extra}{RESET}")
+    try:
+        warmup_endpoint(url, model, timeout=args.timeout)
+    except Exception as exc:
+        print(f"{RED}error:{RESET} {format_request_error(exc)}")
+        sys.exit(1)
+
+    while True:
+        try:
+            line = input(f"\n{CYAN}{BOLD}you>{RESET} ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not line or line in ("/quit", "/exit", "exit", "quit"):
+            if line in ("/quit", "/exit", "exit", "quit"):
+                break
+            continue
+        try:
+            _run_one(line)
+        except Exception as exc:
+            print(f"{RED}error:{RESET} {format_request_error(exc)}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print(f"\n{DIM}Bye.{RESET}")
+        sys.exit(130)

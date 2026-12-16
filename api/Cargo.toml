@@ -1,0 +1,15 @@
+[package]
+name = "llmserve-api"
+description = "Domain contract for llmserve — LlmServeSvc, LlmServeBuilder, and validation DTOs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[package.metadata.arch]
+package_kind = "api"
+domain = "llmserve"
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "inference-cli"
+description = "mictl — developer CLI for microinfer (infer, hub, gguf, tokenizer, load)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "mictl"
+path = "src/main.rs"
+
+[dependencies]
+inference-cli-core = { path = "../cli-core" }
+inference-runtime-handler = { path = "../runtime-handler" }
+anyhow = "1"
+
+[package.metadata.arch]
+package_kind = "bin"
+
+[lints]
+workspace = true

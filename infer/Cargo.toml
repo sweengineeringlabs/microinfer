@@ -1,0 +1,22 @@
+[package]
+name = "inference-bin"
+description = "infer — OpenAI-compatible inference server binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "inf"
+path = "src/main.rs"
+
+[dependencies]
+inference-runtime-handler = { path = "../runtime-handler" }
+anyhow = "1"
+
+[package.metadata.arch]
+package_kind = "bin"
+
+[lints]
+workspace = true

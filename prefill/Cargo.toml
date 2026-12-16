@@ -1,0 +1,21 @@
+[package]
+name = "inference-prefill"
+description = "Prefill strategies — batch vs sequential prompt processing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+llmserve-api = { path = "../api" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.1" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "39a79a1" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.1" }
+log = "0.4"
+
+[package.metadata.arch]
+package_kind = "std"
+
+[lints]
+workspace = true
