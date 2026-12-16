@@ -1337,7 +1337,7 @@ def main():
     ap.add_argument("--suite", choices=["essay", "tool_call"], help="Task mode: essay (streaming chat) or tool_call (agentic tools)")
     ap.add_argument("--backend", choices=["native_rust", "llama_cpp", "ollama"], help="Select backend non-interactively")
     ap.add_argument("--team", action="store_true", help="Launch 2-agent split-screen team conversation")
-    ap.add_argument("--rounds", type=int, default=1, help="Exchanges per prompt in team dialogue mode")
+    ap.add_argument("--rounds", type=int, default=2, help="Exchanges per prompt in team dialogue mode")
     ap.add_argument("--bench", action="store_true", help="Run apples-to-apples benchmark across backends")
     ap.add_argument("--bench-backends", default="all", help="Comma-separated backends or 'all'")
     ap.add_argument("--report", default="display", help="Report format: display, json, html, or all")
