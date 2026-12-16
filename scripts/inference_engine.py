@@ -758,12 +758,7 @@ def _team_wizard(args, live_infer: list[tuple[str, str]], allow_back: bool = Fal
             if cfg_b is None:
                 step = 1
                 continue
-            rounds = getattr(args, "rounds", 2) or 2
-            if team_style == "dialogue":
-                r_in = input(f"\n{CYAN}exchanges per prompt [default={rounds}]>{RESET} ").strip()
-                if r_in.isdigit() and int(r_in) >= 1:
-                    rounds = int(r_in)
-            return ("team", team_style, agent_a, cfg_b, rounds)
+            return ("team", team_style, agent_a, cfg_b)
 
 
 def select_mode(args):
@@ -1177,7 +1172,7 @@ def run_bench(suite: str, backends: list[str], urls: dict[str, str], model: str,
     emit_reports(results, formats, suite, model)
 
 
-def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str):
+def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str, cancel_ev: threading.Event | None = None):
     body = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": True}
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     t0 = time.time()
@@ -1185,6 +1180,9 @@ def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, time
     try:
         with urllib.request.urlopen(req, timeout=_http_timeout(timeout)) as r:
             for raw_line in r:
+                if cancel_ev is not None and cancel_ev.is_set():
+                    ev_q.put(("cancelled", side, "".join(chunks), time.time() - t0))
+                    return
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data:"):
                     continue
@@ -1201,11 +1199,11 @@ def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, time
         ev_q.put(("error", side, format_request_error(exc)))
 
 
-def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str):
+def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str, cancel_ev: threading.Event | None = None):
     policy = agent.get("tool_policy", "none")
     allowed = set(TOOL_POLICIES.get(policy, []))
     if not allowed:
-        _stream_to_queue(agent["url"], agent["model"], messages, max_tokens, timeout, ev_q, side)
+        _stream_to_queue(agent["url"], agent["model"], messages, max_tokens, timeout, ev_q, side, cancel_ev=cancel_ev)
         return
 
     tool_defs = tools_for_policy(policy)
@@ -1215,7 +1213,13 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
     actions: list[str] = []
     try:
         for _ in range(MAX_ROUNDS):
+            if cancel_ev is not None and cancel_ev.is_set():
+                ev_q.put(("cancelled", side, "", time.time() - t0))
+                return
             msg = chat_with_tools(agent["url"], agent["model"], work_msgs, max_tokens, timeout, tools=tool_defs)
+            if cancel_ev is not None and cancel_ev.is_set():
+                ev_q.put(("cancelled", side, "", time.time() - t0))
+                return
             work_msgs.append(msg)
             tcs = msg.get("tool_calls") or []
             if not tcs:
@@ -1227,6 +1231,9 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                 ev_q.put(("done", side, final_txt, time.time() - t0, work_msgs[len(messages):]))
                 return
             for tc in tcs:
+                if cancel_ev is not None and cancel_ev.is_set():
+                    ev_q.put(("cancelled", side, "", time.time() - t0))
+                    return
                 fn = tc.get("function", {})
                 name = fn.get("name", "")
                 raw_args = fn.get("arguments", {})
@@ -1262,7 +1269,11 @@ def _team_system_prompt(agent: dict, peer: dict) -> str:
         f"You are {agent['name']}, collaborating with {peer['name']} under Admin's direction.\n"
         f"Workspace root: {agent['workdir']}\n"
         f"Allowed tools: {tools_desc}\n"
-        "Stay strictly focused on Admin's task and your peer's findings. Be concise and concrete."
+        "Protocol:\n"
+        "1. Work concretely using your allowed tools when appropriate.\n"
+        "2. When you delegate, ask a question, or submit work for review, hand off clearly to your peer and WAIT for their response/feedback.\n"
+        "3. Iterate with your peer (reviewing, fixing, verifying) until Admin's instruction is 100% complete.\n"
+        "4. ONLY when the work is completely finished and verified, end your message with `[DONE]`."
     )
 
 
@@ -1289,7 +1300,7 @@ def _wrap_pane_lines(raw_text: str, width: int) -> list[str]:
     return out
 
 
-def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds: int, max_tokens: int, timeout: int):
+def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tokens: int, timeout: int):
     import curses
 
     def _ui(stdscr):
@@ -1311,13 +1322,13 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
         hist_a: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_a, agent_b)}]
         hist_b: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_b, agent_a)}]
         input_buf = ""
-        status_msg = f"mode={team_style} | Admin: give task (@A/@B optional) | /rounds N | /clear | /back | /quit"
+        status_msg = f"mode={team_style} | Admin: give task (@A/@B optional) | Esc stop | /clear | /back | /quit"
         ev_q: queue.Queue = queue.Queue()
         busy = False
-        active_rounds = rounds
         spin_a_t0: float | None = None
         spin_b_t0: float | None = None
         spin_frames = Spinner.FRAMES
+        pending_admin_cmd: str | None = None
 
         def _render():
             stdscr.erase()
@@ -1331,7 +1342,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
             right_w = max(8, cols - mid - 2)
             body_h = rows - 4
 
-            top = f" microinfer team | {team_style} (rounds={active_rounds}) | {status_msg}"
+            top = f" microinfer team | {team_style} | {status_msg}"
             stdscr.addnstr(0, 0, top.ljust(cols - 1), cols - 1, curses.A_REVERSE)
 
             hdr_a = f" A: {agent_a['name']} [{agent_a.get('tool_policy', 'none')} | {agent_a['backend']} | {agent_a['model']}]"
@@ -1367,7 +1378,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                 t_ref = spin_a_t0 or spin_b_t0 or now
                 dt_s = now - t_ref
                 sp_ch = spin_frames[int(dt_s * 10) % len(spin_frames)]
-                prompt_str = f"busy {sp_ch} {dt_s:.1f}s> "
+                prompt_str = f"Admin (Esc stop | {sp_ch} {dt_s:.1f}s)> "
             else:
                 prompt_str = "Admin> "
             shown_in = input_buf[-(max(1, cols - len(prompt_str) - 2)):]
@@ -1375,8 +1386,31 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
             stdscr.move(rows - 1, min(cols - 1, len(prompt_str) + len(shown_in)))
             stdscr.refresh()
 
-        def _drive_single_agent(side: str, user_msg: str, label: str) -> tuple[bool, str]:
-            nonlocal buf_a, buf_b, status_msg, spin_a_t0, spin_b_t0
+        def _poll_live_admin(cancel_ev: threading.Event) -> str | None:
+            nonlocal input_buf
+            while True:
+                ch = stdscr.getch()
+                if ch == -1:
+                    return None
+                if ch == 3:
+                    cancel_ev.set()
+                    raise KeyboardInterrupt
+                if ch == 27:
+                    cancel_ev.set()
+                    return "/stop"
+                if ch in (10, 13):
+                    cmd = input_buf.strip()
+                    input_buf = ""
+                    if cmd:
+                        cancel_ev.set()
+                        return cmd
+                elif ch in (curses.KEY_BACKSPACE, 127, 8):
+                    input_buf = input_buf[:-1]
+                elif 32 <= ch <= 126:
+                    input_buf += chr(ch)
+
+        def _drive_single_agent(side: str, user_msg: str, label: str, cancel_ev: threading.Event) -> tuple[str, str]:
+            nonlocal buf_a, buf_b, status_msg, spin_a_t0, spin_b_t0, pending_admin_cmd
             agent = agent_a if side == "A" else agent_b
             hist = hist_a if side == "A" else hist_b
             hist.append({"role": "user", "content": user_msg})
@@ -1388,25 +1422,44 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                 spin_b_t0 = time.time()
             threading.Thread(
                 target=_agent_worker,
-                args=(agent, list(hist), max_tokens, timeout, ev_q, side),
+                args=(agent, list(hist), max_tokens, timeout, ev_q, side, cancel_ev),
                 daemon=True,
             ).start()
             while True:
+                live_cmd = _poll_live_admin(cancel_ev)
+                if live_cmd is not None:
+                    spin_a_t0 = None
+                    spin_b_t0 = None
+                    if side == "A":
+                        buf_a += "\n[stopped by Admin]\n"
+                    else:
+                        buf_b += "\n[stopped by Admin]\n"
+                    if live_cmd != "/stop":
+                        pending_admin_cmd = live_cmd
+                    _render()
+                    return ("stopped", "")
                 try:
-                    ev = ev_q.get(timeout=0.08)
+                    ev = ev_q.get(timeout=0.06)
                 except queue.Empty:
                     _render()
-                    if stdscr.getch() == 3:
-                        raise KeyboardInterrupt
                     continue
                 if ev[0] == "delta":
+                    if ev[1] != side:
+                        continue
                     if side == "A":
                         spin_a_t0 = None
                         buf_a += ev[2]
                     else:
                         spin_b_t0 = None
                         buf_b += ev[2]
+                elif ev[0] == "cancelled":
+                    spin_a_t0 = None
+                    spin_b_t0 = None
+                    _render()
+                    return ("stopped", "")
                 elif ev[0] == "done":
+                    if ev[1] != side:
+                        continue
                     reply, dt = ev[2], ev[3]
                     extra_msgs = ev[4] if len(ev) > 4 else [{"role": "assistant", "content": reply}]
                     if extra_msgs:
@@ -1420,7 +1473,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                         spin_b_t0 = None
                         buf_b += f"\n[{dt:.1f}s]\n"
                     _render()
-                    return True, reply
+                    return ("ok", reply)
                 elif ev[0] == "error":
                     if side == "A":
                         spin_a_t0 = None
@@ -1430,12 +1483,18 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                         buf_b += f"\n[error: {ev[2]}]\n"
                     status_msg = f"{agent['name']} error: {ev[2]}"
                     _render()
-                    return False, ev[2]
+                    return ("error", ev[2])
                 _render()
 
         def _run_exchange(raw_topic: str):
             nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0
             busy = True
+            cancel_ev = threading.Event()
+            while not ev_q.empty():
+                try:
+                    ev_q.get_nowait()
+                except queue.Empty:
+                    break
             target_side, topic = _parse_admin_target(raw_topic, agent_a, agent_b)
             if team_style == "compare" and target_side is None:
                 buf_a += f"\nAdmin> {topic}\n{agent_a['name']}> "
@@ -1444,16 +1503,24 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                 hist_b.append({"role": "user", "content": topic})
                 spin_a_t0 = time.time()
                 spin_b_t0 = time.time()
-                threading.Thread(target=_agent_worker, args=(agent_a, list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True).start()
-                threading.Thread(target=_agent_worker, args=(agent_b, list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True).start()
+                threading.Thread(target=_agent_worker, args=(agent_a, list(hist_a), max_tokens, timeout, ev_q, "A", cancel_ev), daemon=True).start()
+                threading.Thread(target=_agent_worker, args=(agent_b, list(hist_b), max_tokens, timeout, ev_q, "B", cancel_ev), daemon=True).start()
                 done_sides = set()
                 while len(done_sides) < 2:
+                    live_cmd = _poll_live_admin(cancel_ev)
+                    if live_cmd is not None:
+                        spin_a_t0 = None
+                        spin_b_t0 = None
+                        buf_a += "\n[stopped by Admin]\n"
+                        buf_b += "\n[stopped by Admin]\n"
+                        if live_cmd != "/stop":
+                            nonlocal pending_admin_cmd
+                            pending_admin_cmd = live_cmd
+                        break
                     try:
-                        ev = ev_q.get(timeout=0.08)
+                        ev = ev_q.get(timeout=0.06)
                     except queue.Empty:
                         _render()
-                        if stdscr.getch() == 3:
-                            raise KeyboardInterrupt
                         continue
                     kind, side = ev[0], ev[1]
                     if kind == "delta":
@@ -1475,13 +1542,13 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                             hist_b.extend(extra_msgs or [{"role": "assistant", "content": text}])
                             buf_b += f"\n[{dt:.1f}s]\n"
                         done_sides.add(side)
-                    elif kind == "error":
+                    elif kind in ("error", "cancelled"):
                         if side == "A":
                             spin_a_t0 = None
-                            buf_a += f"\n[error: {ev[2]}]\n"
+                            buf_a += f"\n[{kind}: {ev[2]}]\n"
                         else:
                             spin_b_t0 = None
-                            buf_b += f"\n[error: {ev[2]}]\n"
+                            buf_b += f"\n[{kind}: {ev[2]}]\n"
                         done_sides.add(side)
                     _render()
             else:
@@ -1497,75 +1564,92 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds:
                     buf_a += f"\n[Admin task to {first_agent['name']}: {topic}]\n"
 
                 cur_msg = f"Admin instructed you: {topic}"
-                for rnd in range(1, active_rounds + 1):
-                    status_msg = f"round {rnd}/{active_rounds}: {first_agent['name']} working..."
-                    ok1, reply1 = _drive_single_agent(first, cur_msg, f"\n[R{rnd}] {first_agent['name']}> ")
-                    if not ok1:
+                rnd = 1
+                while True:
+                    status_msg = f"round {rnd}: {first_agent['name']} working (Esc to stop)..."
+                    st1, reply1 = _drive_single_agent(first, cur_msg, f"\n[R{rnd}] {first_agent['name']}> ", cancel_ev)
+                    if st1 != "ok":
                         busy = False
+                        if st1 == "stopped":
+                            status_msg = "stopped by Admin"
+                        _render()
                         return
 
-                    status_msg = f"round {rnd}/{active_rounds}: {second_agent['name']} responding..."
+                    status_msg = f"round {rnd}: {second_agent['name']} reviewing/responding (Esc to stop)..."
                     peer_prompt = (
                         f"Admin task: {topic}\n\n{first_agent['name']} reported:\n{reply1}"
                         if rnd == 1
                         else f"{first_agent['name']} replied:\n{reply1}"
                     )
-                    ok2, reply2 = _drive_single_agent(
+                    st2, reply2 = _drive_single_agent(
                         second,
                         peer_prompt,
                         f"\n[R{rnd} from {first_agent['name']}] {second_agent['name']}> ",
+                        cancel_ev,
                     )
-                    if not ok2:
+                    if st2 != "ok":
                         busy = False
+                        if st2 == "stopped":
+                            status_msg = "stopped by Admin"
+                        _render()
                         return
+
+                    if "[DONE]" in reply1 and "[DONE]" in reply2:
+                        status_msg = f"completed in {rnd} round(s) [DONE] — Admin: next task"
+                        break
                     cur_msg = f"{second_agent['name']} responded:\n{reply2}"
+                    rnd += 1
 
             spin_a_t0 = None
             spin_b_t0 = None
             busy = False
-            status_msg = "ready (Admin: next task, @A/@B, /rounds N, /clear, /back, /quit)"
+            if "completed" not in status_msg and "stopped" not in status_msg:
+                status_msg = "ready (Admin: next task, @A/@B, Esc stop, /clear, /back, /quit)"
             _render()
 
         _render()
         while True:
-            ch = stdscr.getch()
-            if ch == -1:
-                time.sleep(0.03)
-                continue
-            if ch == 3:
-                raise KeyboardInterrupt
-            if ch in (10, 13):
+            if pending_admin_cmd is not None:
+                cmd = pending_admin_cmd
+                pending_admin_cmd = None
+            else:
+                ch = stdscr.getch()
+                if ch == -1:
+                    time.sleep(0.03)
+                    continue
+                if ch == 3:
+                    raise KeyboardInterrupt
+                if ch not in (10, 13):
+                    if ch in (curses.KEY_BACKSPACE, 127, 8):
+                        input_buf = input_buf[:-1]
+                        _render()
+                    elif 32 <= ch <= 126:
+                        input_buf += chr(ch)
+                        _render()
+                    continue
                 cmd = input_buf.strip()
                 input_buf = ""
-                if not cmd:
-                    _render()
-                    continue
-                if cmd in ("/quit", "/exit", "quit", "exit"):
-                    return "quit"
-                if cmd in ("/back", "/menu"):
-                    return "back"
-                if cmd == "/clear":
-                    buf_a = ""
-                    buf_b = ""
-                    hist_a[:] = hist_a[:1]
-                    hist_b[:] = hist_b[:1]
-                    status_msg = "cleared"
-                    _render()
-                    continue
-                if cmd.startswith("/rounds "):
-                    val = cmd.split(None, 1)[1].strip()
-                    if val.isdigit() and int(val) >= 1:
-                        active_rounds = int(val)
-                        status_msg = f"rounds set to {active_rounds}"
-                    _render()
-                    continue
-                _run_exchange(cmd)
-            elif ch in (curses.KEY_BACKSPACE, 127, 8):
-                input_buf = input_buf[:-1]
+
+            if not cmd:
                 _render()
-            elif 32 <= ch <= 126:
-                input_buf += chr(ch)
+                continue
+            if cmd in ("/quit", "/exit", "quit", "exit"):
+                return "quit"
+            if cmd in ("/back", "/menu"):
+                return "back"
+            if cmd == "/stop":
+                status_msg = "stopped"
                 _render()
+                continue
+            if cmd == "/clear":
+                buf_a = ""
+                buf_b = ""
+                hist_a[:] = hist_a[:1]
+                hist_b[:] = hist_b[:1]
+                status_msg = "cleared"
+                _render()
+                continue
+            _run_exchange(cmd)
 
     return curses.wrapper(_ui)
 
@@ -1575,7 +1659,6 @@ def main():
     ap.add_argument("--suite", choices=["essay", "tool_call"], help="Task mode: essay (streaming chat) or tool_call (agentic tools)")
     ap.add_argument("--backend", choices=["native_rust", "llama_cpp", "ollama"], help="Select backend non-interactively")
     ap.add_argument("--team", action="store_true", help="Launch 2-agent split-screen team conversation")
-    ap.add_argument("--rounds", type=int, default=2, help="Exchanges per prompt in team dialogue mode")
     ap.add_argument("--bench", action="store_true", help="Run apples-to-apples benchmark across backends")
     ap.add_argument("--bench-backends", default="all", help="Comma-separated backends or 'all'")
     ap.add_argument("--report", default="display", help="Report format: display, json, html, or all")
@@ -1596,8 +1679,8 @@ def main():
             run_bench(suite, backends, urls, model, formats, prompts, workdir, args.max_tokens, args.timeout)
             return
         if sel[0] == "team":
-            _, team_style, agent_a, agent_b, rounds = sel
-            res = run_team_split_screen(team_style, agent_a, agent_b, rounds, args.max_tokens, args.timeout)
+            _, team_style, agent_a, agent_b = sel
+            res = run_team_split_screen(team_style, agent_a, agent_b, args.max_tokens, args.timeout)
             if res == "back":
                 continue
             return
