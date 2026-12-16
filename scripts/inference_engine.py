@@ -181,7 +181,11 @@ def find_infer_binary() -> str | None:
     return None
 
 
-def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int = 180) -> str:
+def _http_timeout(timeout: int | None) -> int | None:
+    return None if (timeout is None or timeout <= 0) else timeout
+
+
+def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int | None = 0) -> str:
     """Start `inf serve --model <gguf> --port <port>` and wait for /health."""
     infer_bin = find_infer_binary()
     if not infer_bin:
@@ -203,7 +207,8 @@ def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int =
     chat_url = f"http://127.0.0.1:{port}/v1/chat/completions"
     sp = Spinner(f"starting {model_id} on :{port}")
     sp.__enter__()
-    deadline = time.time() + timeout
+    wait_secs = timeout if (timeout and timeout > 0) else 600
+    deadline = time.time() + wait_secs
     try:
         while time.time() < deadline:
             if proc.poll() is not None:
@@ -890,7 +895,7 @@ def warmup_endpoint(url: str, model: str, timeout: int = 120, quiet: bool = Fals
     if sp is not None:
         sp.__enter__()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=_http_timeout(timeout)) as r:
             r.read()
     finally:
         if sp is not None:
@@ -918,7 +923,7 @@ def stream_chat(url: str, model: str, messages: list, max_tokens: int, timeout: 
     if sp is not None:
         sp.__enter__()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=_http_timeout(timeout)) as r:
             for raw_line in r:
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data:"):
@@ -1079,7 +1084,7 @@ def chat_with_tools(url: str, model: str, messages: list, max_tokens: int, timeo
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
     )
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=_http_timeout(timeout)) as r:
         return json.load(r)["choices"][0]["message"]
 
 
@@ -1178,7 +1183,7 @@ def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, time
     t0 = time.time()
     chunks = []
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=_http_timeout(timeout)) as r:
             for raw_line in r:
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data:"):
@@ -1579,7 +1584,7 @@ def main():
     ap.add_argument("--model", help="Override model name")
     ap.add_argument("--workdir", default=os.getcwd(), help="Workspace directory for tool_call mode")
     ap.add_argument("--max-tokens", type=int, default=4096)
-    ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--timeout", type=int, default=0, help="Request timeout in seconds (0 = no timeout, default)")
     ap.add_argument("-p", "--prompt", action="append", help="Run prompt(s) non-interactively")
     args = ap.parse_args()
 
