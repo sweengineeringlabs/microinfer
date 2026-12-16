@@ -16,6 +16,7 @@ use swe_ml_embedding::{
     L2Normalize, Normalize,
 };
 use inference_generation::CompletionParams;
+use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
 use llmmodel_layers::PoolingStrategy;
 
 use crate::error::{DaemonError, DaemonResult};
@@ -82,6 +83,21 @@ where
         ));
     }
     validate_sampling(req.temperature, req.top_k, req.top_p, req.repetition_penalty)?;
+
+    {
+        let spec = llmmodel_kernel::hardware_spec();
+        let desc = WorkloadDesc::try_new(
+            req.messages.len().max(1),
+            1,
+            req.max_tokens.max(1),
+            4,
+            true,
+        )
+        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
+        let _validated = llmmodel_kernel::workload_engine()
+            .plan(PlanWorkloadEngineRequest::new(spec, desc))
+            .map_err(|e| DaemonError::Internal(e.to_string()))?;
+    }
 
     if req.stream {
         return handle_chat_stream(state, req).await;
@@ -364,6 +380,20 @@ where
         .ok_or_else(|| DaemonError::AtCapacity(state.throttle.capacity()))?;
 
     let prompt_tokens = count_tokens(&state, &req.prompt);
+    {
+        let spec = llmmodel_kernel::hardware_spec();
+        let desc = WorkloadDesc::try_new(
+            prompt_tokens.max(1),
+            1,
+            req.max_tokens.max(1),
+            4,
+            true,
+        )
+        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
+        let _validated = llmmodel_kernel::workload_engine()
+            .plan(PlanWorkloadEngineRequest::new(spec, desc))
+            .map_err(|e| DaemonError::Internal(e.to_string()))?;
+    }
     let params = CompletionParams {
         temperature: req.temperature,
         max_tokens: req.max_tokens,

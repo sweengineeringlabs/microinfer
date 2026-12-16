@@ -549,6 +549,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctor"
+version = "0.2.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32a2785755761f3ddc1492979ce1e48d2c00d09311c39e4466429188f3dd6501"
+dependencies = [
+ "quote",
+ "syn",
+]
+
+[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1676,6 +1686,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "infer-hardware-api"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1#f24fe929998e4d47938c7a2457ed1c855a4b9e82"
+dependencies = [
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "infer-hardware-handler"
 version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.1.0#7323fb8fc36144d86bcd68dc89d42f18026fdd69"
@@ -1708,6 +1726,17 @@ version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0#6f6f93b5c07a0bc35e1b0381ecb5a404f697cca7"
 dependencies = [
  "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+ "libc",
+ "raw-cpuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "infer-hardware-spi"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1#f24fe929998e4d47938c7a2457ed1c855a4b9e82"
+dependencies = [
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
  "libc",
  "raw-cpuid",
  "windows-sys 0.61.2",
@@ -1722,11 +1751,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "infer-workload-engine-api"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1#f24fe929998e4d47938c7a2457ed1c855a4b9e82"
+dependencies = [
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "infer-workload-engine-std"
 version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0#6f6f93b5c07a0bc35e1b0381ecb5a404f697cca7"
 dependencies = [
- "infer-workload-engine-api",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+]
+
+[[package]]
+name = "infer-workload-engine-std"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1#f24fe929998e4d47938c7a2457ed1c855a4b9e82"
+dependencies = [
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
 ]
 
 [[package]]
@@ -1779,7 +1824,7 @@ dependencies = [
  "llmmodel-arch-mixtral",
  "llmmodel-arch-nomic-bert",
  "llmmodel-arch-qwen35",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3)",
  "llmmodel-io",
  "llmmodel-kernel",
  "llmmodel-loader",
@@ -1827,6 +1872,11 @@ name = "inference-generation"
 version = "0.1.0"
 dependencies = [
  "approx",
+ "ctor",
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
  "llmmodel-kernel",
  "llmmodel-layers",
  "llmmodel-model",
@@ -1843,6 +1893,8 @@ dependencies = [
 name = "inference-prefill"
 version = "0.1.0"
 dependencies = [
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "llmmodel-kernel",
  "llmmodel-layers",
  "llmmodel-model",
  "llmserve-api",
@@ -1864,10 +1916,12 @@ dependencies = [
  "env_logger",
  "futures",
  "futures-util",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
  "inference-backend",
  "inference-generation",
  "inference-prefill",
  "inference-thread-config",
+ "llmmodel-kernel",
  "llmmodel-layers",
  "llmmodel-loader",
  "llmmodel-model",
@@ -1896,12 +1950,12 @@ name = "inference-runtime-handler"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "infer-workload-engine-api",
- "infer-workload-engine-std",
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
  "inference-runtime",
- "llmlora-lib",
+ "llmlora-lib 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1)",
  "llmlora-multilora-spi",
  "llmmodel-kernel",
  "llmmodel-layers",
@@ -2093,11 +2147,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "llmlora-api"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1#6f7ea617100074856a63ccf8a39174a18a43e872"
+dependencies = [
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "llmlora-handler"
 version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0#0c7204f36137cbe396d63f00d037c50063a064ce"
 dependencies = [
- "llmlora-api",
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0)",
+]
+
+[[package]]
+name = "llmlora-handler"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1#6f7ea617100074856a63ccf8a39174a18a43e872"
+dependencies = [
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1)",
 ]
 
 [[package]]
@@ -2107,9 +2178,24 @@ source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0#0c7204f36
 dependencies = [
  "half",
  "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "infer-workload-engine-api",
- "infer-workload-engine-std",
- "llmlora-api",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+ "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0)",
+ "safetensors 0.4.5",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "llmlora-lib"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1#6f7ea617100074856a63ccf8a39174a18a43e872"
+dependencies = [
+ "half",
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1)",
  "safetensors 0.4.5",
  "serde",
  "serde_json",
@@ -2121,24 +2207,24 @@ version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0#0c7204f36137cbe396d63f00d037c50063a064ce"
 dependencies = [
  "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "llmlora-api",
- "llmlora-lib",
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0)",
+ "llmlora-lib 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0)",
 ]
 
 [[package]]
 name = "llmlora-multilora-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0#0c7204f36137cbe396d63f00d037c50063a064ce"
+source = "git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1#6f7ea617100074856a63ccf8a39174a18a43e872"
 dependencies = [
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "llmlora-api",
- "llmlora-lib",
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1)",
+ "llmlora-lib 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1)",
 ]
 
 [[package]]
 name = "llmmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=39a79a1)",
  "serde",
@@ -2148,7 +2234,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-bert"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2159,7 +2245,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-falcon"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2170,7 +2256,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-gemma3"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2181,7 +2267,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-gemma4"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2192,7 +2278,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-gpt2"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2203,7 +2289,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-llama"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2214,7 +2300,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-mixtral"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2225,7 +2311,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-nemotron-h-moe"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2236,7 +2322,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-nomic-bert"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2247,7 +2333,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-qwen35"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2258,7 +2344,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-qwen4-exp"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2289,7 +2375,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-gguf"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2297,7 +2383,7 @@ dependencies = [
  "crc32fast",
  "half",
  "hf-hub",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
  "llmmodel-api",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=39a79a1)",
  "memmap2",
@@ -2308,7 +2394,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-io"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "crc32fast",
  "llmmodel-api",
@@ -2322,12 +2408,12 @@ dependencies = [
 [[package]]
 name = "llmmodel-kernel"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "bytemuck",
  "half",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "infer-workload-engine-api",
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
  "llmmodel-api",
  "llmquant",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=39a79a1)",
@@ -2339,12 +2425,13 @@ dependencies = [
 [[package]]
 name = "llmmodel-layers"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "half",
  "image",
- "llmlora-api",
- "llmlora-handler",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.1)",
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1)",
+ "llmlora-handler 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.1)",
  "llmmodel-api",
  "llmmodel-kernel",
  "llmquant",
@@ -2358,7 +2445,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-loader"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "anyhow",
  "llmmodel-api",
@@ -2373,7 +2460,7 @@ dependencies = [
  "llmmodel-arch-nomic-bert",
  "llmmodel-arch-qwen35",
  "llmmodel-arch-qwen4-exp",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3)",
  "llmmodel-io",
  "llmmodel-model",
  "llmmodel-tokenizer",
@@ -2388,10 +2475,10 @@ dependencies = [
 [[package]]
 name = "llmmodel-model"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "llmmodel-api",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3)",
  "llmmodel-layers",
  "llmquant",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=39a79a1)",
@@ -2405,12 +2492,12 @@ dependencies = [
 [[package]]
 name = "llmmodel-tokenizer"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1#175e1086ff564a949577a8164ed11078677a567c"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3#b98274393b9a14343d8bf68a3d4aad2362f9a38f"
 dependencies = [
  "anyhow",
  "clap",
  "llmmodel-api",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.1)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.3)",
  "regex",
  "serde_json",
  "thiserror 2.0.18",
@@ -2426,11 +2513,11 @@ dependencies = [
  "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
  "infer-hardware-handler 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
  "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "infer-workload-engine-api",
- "infer-workload-engine-std",
- "llmlora-api",
- "llmlora-handler",
- "llmlora-lib",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+ "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+ "llmlora-api 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0)",
+ "llmlora-handler 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0)",
+ "llmlora-lib 0.1.0 (git+https://github.com/sweengineeringlabs/llmlora?tag=v0.1.0)",
  "llmlora-merged-spi",
  "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.19.0)",
  "llmweights",
@@ -2558,8 +2645,8 @@ dependencies = [
  "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
  "infer-hardware-handler 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
  "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
- "infer-workload-engine-api",
- "infer-workload-engine-std",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
+ "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.0)",
  "llmweights-api",
  "log",
  "serde_json",

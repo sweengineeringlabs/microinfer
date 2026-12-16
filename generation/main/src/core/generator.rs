@@ -6,6 +6,9 @@
 use std::time::{Duration, Instant};
 
 use crate::api::{GenerationError, GenerationResult};
+use infer_workload_engine_api::{
+    ExecuteWorkloadEngineRequest, PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine,
+};
 use llmmodel_model::{LanguageModel, NgramDrafter, TokenDrafter};
 use crate::core::sampling;
 use llmmodel_tokenizer::Tokenizer;
@@ -509,6 +512,13 @@ impl<'a> Generator<'a> {
             tokens.insert(0, bos);
         }
         let mut cache = self.make_cache();
+        let vocab_size = self.model.vocab_size().max(1);
+        let spec = llmmodel_kernel::hardware_spec();
+        let desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
+            .map_err(|e| GenerationError::ModelError(llmmodel_model::ModelError::Model(e.to_string())))?;
+        let _validated = llmmodel_kernel::workload_engine()
+            .plan(PlanWorkloadEngineRequest::new(spec, desc))
+            .map_err(|e| GenerationError::ModelError(llmmodel_model::ModelError::Model(e.to_string())))?;
         let mut sampling_buf = sampling::SamplingBuffer::new(self.model.vocab_size());
 
         let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
@@ -586,6 +596,13 @@ impl<'a> Generator<'a> {
             tokens.insert(0, bos);
         }
         let mut cache = self.make_cache();
+        let vocab_size = self.model.vocab_size().max(1);
+        let spec = llmmodel_kernel::hardware_spec();
+        let desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
+            .map_err(|e| GenerationError::ModelError(llmmodel_model::ModelError::Model(e.to_string())))?;
+        let _validated = llmmodel_kernel::workload_engine()
+            .plan(PlanWorkloadEngineRequest::new(spec, desc))
+            .map_err(|e| GenerationError::ModelError(llmmodel_model::ModelError::Model(e.to_string())))?;
         let mut sampling_buf = sampling::SamplingBuffer::new(self.model.vocab_size());
 
         let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
@@ -864,12 +881,30 @@ impl<'a> Generator<'a> {
         let results: Vec<std::sync::Mutex<Option<GenerationResult<String>>>> = (0..prompts.len())
             .map(|_| std::sync::Mutex::new(None))
             .collect();
-        llmmodel_kernel::parallel_for(prompts.len(), 1, |start, end| {
-            for idx in start..end {
-                let res = self.generate(prompts[idx], max_tokens);
-                *results[idx].lock().unwrap() = Some(res);
-            }
-        });
+        let spec = llmmodel_kernel::hardware_spec();
+        let desc = WorkloadDesc::try_new(
+            prompts.len(),
+            self.model.vocab_size().max(1),
+            max_tokens.max(1),
+            4,
+            false,
+        )
+        .map_err(|e| GenerationError::ModelError(llmmodel_model::ModelError::Model(e.to_string())))?;
+        let validated = llmmodel_kernel::workload_engine()
+            .plan(PlanWorkloadEngineRequest::new(spec, desc))
+            .map_err(|e| GenerationError::ModelError(llmmodel_model::ModelError::Model(e.to_string())))?
+            .plan();
+        llmmodel_kernel::workload_engine()
+            .execute(
+                ExecuteWorkloadEngineRequest::new(spec, validated, prompts.len()),
+                |start, end| {
+                    for idx in start..end {
+                        let res = self.generate(prompts[idx], max_tokens);
+                        *results[idx].lock().unwrap() = Some(res);
+                    }
+                },
+            )
+            .map_err(|e| GenerationError::ModelError(llmmodel_model::ModelError::Model(e.to_string())))?;
         results
             .into_iter()
             .map(|m| m.into_inner().unwrap().unwrap())
