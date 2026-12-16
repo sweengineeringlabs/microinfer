@@ -896,7 +896,12 @@ impl<'a> Generator<'a> {
             .plan();
         llmmodel_kernel::workload_engine()
             .execute(
-                ExecuteWorkloadEngineRequest::new(spec, validated, prompts.len()),
+                ExecuteWorkloadEngineRequest::new(
+                    spec,
+                    validated,
+                    prompts.len(),
+                    "generate_batch_parallel",
+                ),
                 |start, end| {
                     for idx in start..end {
                         let res = self.generate(prompts[idx], max_tokens);

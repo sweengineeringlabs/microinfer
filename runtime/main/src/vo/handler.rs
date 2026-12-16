@@ -81,11 +81,13 @@ where
             "entries": []
         })),
         Some(report) => {
-            let entries: Vec<serde_json::Value> = report
-                .entries()
+            let mut sorted: Vec<_> = report.entries().to_vec();
+            sorted.sort_by(|a, b| b.total_ns().cmp(&a.total_ns()));
+            let entries: Vec<serde_json::Value> = sorted
                 .iter()
                 .map(|e| {
                     serde_json::json!({
+                        "op_name": e.op_name(),
                         "parallel": e.parallel(),
                         "bandwidth_bound": e.bandwidth_bound(),
                         "planned_threads": e.planned_threads(),
