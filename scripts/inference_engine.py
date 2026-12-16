@@ -4,9 +4,11 @@ import argparse
 import itertools
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 import urllib.error
@@ -509,66 +511,34 @@ def _bench_wizard(args, live_infer: list[tuple[str, str]]):
     return ("bench", suite, backends, urls, model, formats, args.prompt or [])
 
 
-def select_mode(args):
-    """Returns ('chat', suite, backend, url, model) or ('bench', suite, backends, urls, model, formats, prompts)."""
-    live_infer = probe_live_endpoints()
-
-    if getattr(args, "bench", False):
-        suite = getattr(args, "suite", None) or "essay"
-        backends = _parse_backends(args.bench_backends)
-        model = args.model or (live_infer[0][1] if live_infer else DEFAULT_MODEL)
-        formats = _parse_formats(args.report)
-        exact_native = next((u for u, m in live_infer if m == model), None)
-        urls = {
-            b: (
-                args.url
-                if getattr(args, "url", None) and (b == "native_rust" or len(backends) == 1)
-                else (exact_native if (b == "native_rust" and exact_native) else default_url_for(b, getattr(args, "llama_cpp_url", None)))
-            )
-            for b in backends
-        }
-        return ("bench", suite, backends, urls, model, formats, args.prompt or [])
-
-    if args.url or args.backend:
-        suite = getattr(args, "suite", None) or "essay"
-        backend = args.backend or ("ollama" if "11434" in (args.url or "") else "native_rust")
-        if args.url:
-            url = args.url
-        elif backend == "native_rust" and args.model:
-            url = next((u for u, m in live_infer if m == args.model), default_url_for(backend, getattr(args, "llama_cpp_url", None)))
-        elif backend == "native_rust" and live_infer:
-            url = live_infer[0][0]
-        else:
-            url = default_url_for(backend, getattr(args, "llama_cpp_url", None))
-        model = args.model or (
-            DEFAULT_OLLAMA_MODEL
-            if backend == "ollama"
-            else (next((m for u, m in live_infer if u == url), DEFAULT_MODEL))
-        )
-        return ("chat", suite, backend, url, model)
-
-    if args.prompt or not sys.stdin.isatty():
-        suite = getattr(args, "suite", None) or "essay"
-        url = live_infer[0][0] if live_infer else INFER_URL
-        model = args.model or (live_infer[0][1] if live_infer else DEFAULT_MODEL)
-        return ("chat", suite, detect_infer_backend() or "native_rust", url, model)
-
+def _pick_backend_and_endpoint(
+    label: str,
+    live_infer: list[tuple[str, str]],
+    args,
+    allow_bench_team: bool = False,
+) -> tuple[str, str, str]:
+    """Pick (backend, url, model) for one agent or single-chat session."""
     active = detect_infer_backend()
-    active_note = f" (active on :8080: {active})" if active else ""
+    active_note = f" (active on :8080: {active})" if (allow_bench_team and active) else ""
     native_detail = (
         ", ".join(f"{u.split('//')[1].split('/')[0]}={m}" for u, m in live_infer)
         if live_infer
-        else "no live server on :8080..:8083"
+        else "no live server on :8080..:8085"
     )
     options = [
         ("native_rust", native_detail),
         ("llama_cpp", getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL),
         ("ollama", OLLAMA_URL),
-        ("bench", "apples-to-apples across backends, sequential + progress bar"),
     ]
-    picked = prompt_dropdown(f"Select mode / backend{active_note}:", options, default_idx=0)
-    if picked == 3:
-        return _bench_wizard(args, live_infer)
+    if allow_bench_team:
+        options.append(("bench", "apples-to-apples across backends, sequential + progress bar"))
+        options.append(("team", "2-agent split-screen conversation (same or different backends)"))
+
+    picked = prompt_dropdown(f"{label}{active_note}:", options, default_idx=0)
+    if allow_bench_team and picked == 3:
+        return ("__bench__", "", "")
+    if allow_bench_team and picked == 4:
+        return ("__team__", "", "")
 
     if picked == 2:
         models = list_ollama_models()
@@ -579,18 +549,15 @@ def select_mode(args):
                 sys.exit(1)
             m_idx = prompt_dropdown("Select Ollama model:", [(m, OLLAMA_URL) for m in models], default_idx=0)
             model = models[m_idx]
-        suite = _select_task_suite(args)
-        return ("chat", suite, "ollama", OLLAMA_URL, model)
+        return ("ollama", OLLAMA_URL, model)
 
     if picked == 1:
         url = getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL
         model = args.model or next((m for u, m in live_infer if u == url), DEFAULT_MODEL)
-        suite = _select_task_suite(args)
-        return ("chat", suite, "llama_cpp", url, model)
+        return ("llama_cpp", url, model)
 
     local_ggufs = discover_local_ggufs()
     local_by_id = {mid: path for mid, path in local_ggufs}
-    live_by_id = {mid: url for url, mid in live_infer}
 
     choices: list[tuple[str, str, str, Path | None]] = []
     seen_ids: set[str] = set()
@@ -636,9 +603,94 @@ def select_mode(args):
         except Exception as exc:
             print(f"{RED}error:{RESET} {exc}")
             sys.exit(1)
+        live_infer.append((chosen_url, chosen_id))
+
+    return ("native_rust", chosen_url, model)
+
+
+def _team_wizard(args, live_infer: list[tuple[str, str]]):
+    style_idx = prompt_dropdown(
+        "Team conversation mode:",
+        [
+            ("dialogue", "Agent A responds -> Agent B responds (back-and-forth)"),
+            ("compare", "same prompt streamed to both agents side-by-side"),
+        ],
+        default_idx=0,
+    )
+    team_style = "compare" if style_idx == 1 else "dialogue"
+
+    b_a, url_a, model_a = _pick_backend_and_endpoint("Agent A (Left) backend", live_infer, args)
+    role_a = input(f"\n{CYAN}Agent A role [default=Architect]>{RESET} ").strip() or "Architect"
+
+    b_b, url_b, model_b = _pick_backend_and_endpoint("Agent B (Right) backend", live_infer, args)
+    role_b = input(f"\n{CYAN}Agent B role [default=Reviewer]>{RESET} ").strip() or "Reviewer"
+
+    rounds = getattr(args, "rounds", 1) or 1
+    if team_style == "dialogue":
+        r_in = input(f"\n{CYAN}exchanges per prompt [default={rounds}]>{RESET} ").strip()
+        if r_in.isdigit() and int(r_in) >= 1:
+            rounds = int(r_in)
+
+    agent_a = {"name": role_a, "backend": b_a, "url": url_a, "model": model_a}
+    agent_b = {"name": role_b, "backend": b_b, "url": url_b, "model": model_b}
+    return ("team", team_style, agent_a, agent_b, rounds)
+
+
+def select_mode(args):
+    """Returns ('chat', ...), ('bench', ...), or ('team', ...)."""
+    live_infer = probe_live_endpoints()
+
+    if getattr(args, "team", False):
+        return _team_wizard(args, live_infer)
+
+    if getattr(args, "bench", False):
+        suite = getattr(args, "suite", None) or "essay"
+        backends = _parse_backends(args.bench_backends)
+        model = args.model or (live_infer[0][1] if live_infer else DEFAULT_MODEL)
+        formats = _parse_formats(args.report)
+        exact_native = next((u for u, m in live_infer if m == model), None)
+        urls = {
+            b: (
+                args.url
+                if getattr(args, "url", None) and (b == "native_rust" or len(backends) == 1)
+                else (exact_native if (b == "native_rust" and exact_native) else default_url_for(b, getattr(args, "llama_cpp_url", None)))
+            )
+            for b in backends
+        }
+        return ("bench", suite, backends, urls, model, formats, args.prompt or [])
+
+    if args.url or args.backend:
+        suite = getattr(args, "suite", None) or "essay"
+        backend = args.backend or ("ollama" if "11434" in (args.url or "") else "native_rust")
+        if args.url:
+            url = args.url
+        elif backend == "native_rust" and args.model:
+            url = next((u for u, m in live_infer if m == args.model), default_url_for(backend, getattr(args, "llama_cpp_url", None)))
+        elif backend == "native_rust" and live_infer:
+            url = live_infer[0][0]
+        else:
+            url = default_url_for(backend, getattr(args, "llama_cpp_url", None))
+        model = args.model or (
+            DEFAULT_OLLAMA_MODEL
+            if backend == "ollama"
+            else (next((m for u, m in live_infer if u == url), DEFAULT_MODEL))
+        )
+        return ("chat", suite, backend, url, model)
+
+    if args.prompt or not sys.stdin.isatty():
+        suite = getattr(args, "suite", None) or "essay"
+        url = live_infer[0][0] if live_infer else INFER_URL
+        model = args.model or (live_infer[0][1] if live_infer else DEFAULT_MODEL)
+        return ("chat", suite, detect_infer_backend() or "native_rust", url, model)
+
+    backend, url, model = _pick_backend_and_endpoint("Select mode / backend", live_infer, args, allow_bench_team=True)
+    if backend == "__bench__":
+        return _bench_wizard(args, live_infer)
+    if backend == "__team__":
+        return _team_wizard(args, live_infer)
 
     suite = _select_task_suite(args)
-    return ("chat", suite, "native_rust", chosen_url, model)
+    return ("chat", suite, backend, url, model)
 
 
 def emit_reports(results: list[dict], formats: list[str], suite: str, model: str):
@@ -975,10 +1027,262 @@ def run_bench(suite: str, backends: list[str], urls: dict[str, str], model: str,
     emit_reports(results, formats, suite, model)
 
 
+def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str):
+    body = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": True}
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    t0 = time.time()
+    chunks = []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            for raw_line in r:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                data = json.loads(payload)
+                delta = data.get("choices", [{}])[0].get("delta", {}).get("content")
+                if delta:
+                    chunks.append(delta)
+                    ev_q.put(("delta", side, delta))
+        ev_q.put(("done", side, "".join(chunks), time.time() - t0))
+    except Exception as exc:
+        ev_q.put(("error", side, format_request_error(exc)))
+
+
+def _wrap_pane_lines(raw_text: str, width: int) -> list[str]:
+    w = max(8, width)
+    out: list[str] = []
+    for para in raw_text.splitlines() or [""]:
+        wrapped = textwrap.wrap(para, width=w, replace_whitespace=False, drop_whitespace=False)
+        out.extend(wrapped or [""])
+    return out
+
+
+def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, rounds: int, max_tokens: int, timeout: int):
+    import curses
+
+    def _ui(stdscr):
+        curses.curs_set(1)
+        stdscr.nodelay(True)
+        stdscr.keypad(True)
+        try:
+            curses.start_color()
+            curses.use_default_colors()
+            curses.init_pair(1, curses.COLOR_CYAN, -1)
+            curses.init_pair(2, curses.COLOR_GREEN, -1)
+            curses.init_pair(3, curses.COLOR_YELLOW, -1)
+            curses.init_pair(4, curses.COLOR_RED, -1)
+        except Exception:
+            pass
+
+        buf_a = ""
+        buf_b = ""
+        hist_a: list[dict] = [{"role": "system", "content": f"You are {agent_a['name']}. Be concise and constructive."}]
+        hist_b: list[dict] = [{"role": "system", "content": f"You are {agent_b['name']}. Be concise and constructive."}]
+        input_buf = ""
+        status_msg = f"mode={team_style} | type prompt + Enter | /rounds N | /clear | /quit"
+        ev_q: queue.Queue = queue.Queue()
+        busy = False
+        active_rounds = rounds
+
+        def _render():
+            stdscr.erase()
+            rows, cols = stdscr.getmaxyx()
+            if rows < 6 or cols < 24:
+                stdscr.addnstr(0, 0, "Terminal too small for split-screen", cols - 1)
+                stdscr.refresh()
+                return
+            mid = cols // 2
+            left_w = max(8, mid - 1)
+            right_w = max(8, cols - mid - 2)
+            body_h = rows - 4
+
+            top = f" microinfer team | {team_style} (rounds={active_rounds}) | {status_msg}"
+            stdscr.addnstr(0, 0, top.ljust(cols - 1), cols - 1, curses.A_REVERSE)
+
+            hdr_a = f" A: {agent_a['name']} [{agent_a['backend']} | {agent_a['model']}]"
+            hdr_b = f" B: {agent_b['name']} [{agent_b['backend']} | {agent_b['model']}]"
+            stdscr.addnstr(1, 0, hdr_a, left_w, curses.color_pair(1) | curses.A_BOLD)
+            stdscr.addnstr(1, mid, "|", 1, curses.A_DIM)
+            stdscr.addnstr(1, mid + 1, hdr_b, right_w, curses.color_pair(2) | curses.A_BOLD)
+
+            lines_a = _wrap_pane_lines(buf_a, left_w)[-body_h:]
+            lines_b = _wrap_pane_lines(buf_b, right_w)[-body_h:]
+            for r in range(body_h):
+                y = 2 + r
+                if r < len(lines_a):
+                    stdscr.addnstr(y, 0, lines_a[r], left_w)
+                stdscr.addnstr(y, mid, "|", 1, curses.A_DIM)
+                if r < len(lines_b):
+                    stdscr.addnstr(y, mid + 1, lines_b[r], right_w)
+
+            stdscr.addnstr(rows - 2, 0, "-" * (cols - 1), cols - 1, curses.A_DIM)
+            prompt_str = "busy> " if busy else "you> "
+            shown_in = input_buf[-(max(1, cols - len(prompt_str) - 2)):]
+            stdscr.addnstr(rows - 1, 0, prompt_str + shown_in, cols - 1, curses.color_pair(3) | curses.A_BOLD)
+            stdscr.move(rows - 1, min(cols - 1, len(prompt_str) + len(shown_in)))
+            stdscr.refresh()
+
+        def _run_exchange(topic: str):
+            nonlocal buf_a, buf_b, busy, status_msg
+            busy = True
+            if team_style == "compare":
+                buf_a += f"\nyou> {topic}\n{agent_a['name']}> "
+                buf_b += f"\nyou> {topic}\n{agent_b['name']}> "
+                hist_a.append({"role": "user", "content": topic})
+                hist_b.append({"role": "user", "content": topic})
+                t_a = threading.Thread(target=_stream_to_queue, args=(agent_a["url"], agent_a["model"], list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True)
+                t_b = threading.Thread(target=_stream_to_queue, args=(agent_b["url"], agent_b["model"], list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True)
+                t_a.start()
+                t_b.start()
+                done_sides = set()
+                while len(done_sides) < 2:
+                    try:
+                        ev = ev_q.get(timeout=0.05)
+                    except queue.Empty:
+                        _render()
+                        ch = stdscr.getch()
+                        if ch == 3:
+                            raise KeyboardInterrupt
+                        continue
+                    kind, side = ev[0], ev[1]
+                    if kind == "delta":
+                        if side == "A":
+                            buf_a += ev[2]
+                        else:
+                            buf_b += ev[2]
+                    elif kind == "done":
+                        text, dt = ev[2], ev[3]
+                        if side == "A":
+                            hist_a.append({"role": "assistant", "content": text})
+                            buf_a += f"\n[{dt:.1f}s]\n"
+                        else:
+                            hist_b.append({"role": "assistant", "content": text})
+                            buf_b += f"\n[{dt:.1f}s]\n"
+                        done_sides.add(side)
+                    elif kind == "error":
+                        if side == "A":
+                            buf_a += f"\n[error: {ev[2]}]\n"
+                        else:
+                            buf_b += f"\n[error: {ev[2]}]\n"
+                        done_sides.add(side)
+                    _render()
+            else:
+                msg_to_a = topic
+                buf_a += f"\nyou> {topic}\n"
+                buf_b += f"\nyou> {topic}\n"
+                for rnd in range(1, active_rounds + 1):
+                    status_msg = f"exchange {rnd}/{active_rounds}: {agent_a['name']} thinking..."
+                    buf_a += f"{agent_a['name']}> "
+                    hist_a.append({"role": "user", "content": msg_to_a})
+                    threading.Thread(target=_stream_to_queue, args=(agent_a["url"], agent_a["model"], list(hist_a), max_tokens, timeout, ev_q, "A"), daemon=True).start()
+                    reply_a = ""
+                    while True:
+                        try:
+                            ev = ev_q.get(timeout=0.05)
+                        except queue.Empty:
+                            _render()
+                            if stdscr.getch() == 3:
+                                raise KeyboardInterrupt
+                            continue
+                        if ev[0] == "delta":
+                            buf_a += ev[2]
+                        elif ev[0] == "done":
+                            reply_a = ev[2]
+                            hist_a.append({"role": "assistant", "content": reply_a})
+                            buf_a += f"\n[{ev[3]:.1f}s]\n"
+                            break
+                        elif ev[0] == "error":
+                            buf_a += f"\n[error: {ev[2]}]\n"
+                            busy = False
+                            status_msg = f"Agent A error: {ev[2]}"
+                            _render()
+                            return
+                        _render()
+
+                    status_msg = f"exchange {rnd}/{active_rounds}: {agent_b['name']} responding..."
+                    buf_b += f"\n[{agent_a['name']}] -> {agent_b['name']}> "
+                    hist_b.append({"role": "user", "content": f"{agent_a['name']} said:\n{reply_a}"})
+                    threading.Thread(target=_stream_to_queue, args=(agent_b["url"], agent_b["model"], list(hist_b), max_tokens, timeout, ev_q, "B"), daemon=True).start()
+                    reply_b = ""
+                    while True:
+                        try:
+                            ev = ev_q.get(timeout=0.05)
+                        except queue.Empty:
+                            _render()
+                            if stdscr.getch() == 3:
+                                raise KeyboardInterrupt
+                            continue
+                        if ev[0] == "delta":
+                            buf_b += ev[2]
+                        elif ev[0] == "done":
+                            reply_b = ev[2]
+                            hist_b.append({"role": "assistant", "content": reply_b})
+                            buf_b += f"\n[{ev[3]:.1f}s]\n"
+                            break
+                        elif ev[0] == "error":
+                            buf_b += f"\n[error: {ev[2]}]\n"
+                            busy = False
+                            status_msg = f"Agent B error: {ev[2]}"
+                            _render()
+                            return
+                        _render()
+                    msg_to_a = f"{agent_b['name']} replied:\n{reply_b}"
+
+            busy = False
+            status_msg = "ready (type next prompt, /rounds N, /clear, /quit)"
+            _render()
+
+        _render()
+        while True:
+            ch = stdscr.getch()
+            if ch == -1:
+                time.sleep(0.03)
+                continue
+            if ch == 3:
+                raise KeyboardInterrupt
+            if ch in (10, 13):
+                cmd = input_buf.strip()
+                input_buf = ""
+                if not cmd:
+                    _render()
+                    continue
+                if cmd in ("/quit", "/exit", "quit", "exit"):
+                    break
+                if cmd == "/clear":
+                    buf_a = ""
+                    buf_b = ""
+                    hist_a[:] = hist_a[:1]
+                    hist_b[:] = hist_b[:1]
+                    status_msg = "cleared"
+                    _render()
+                    continue
+                if cmd.startswith("/rounds "):
+                    val = cmd.split(None, 1)[1].strip()
+                    if val.isdigit() and int(val) >= 1:
+                        active_rounds = int(val)
+                        status_msg = f"rounds set to {active_rounds}"
+                    _render()
+                    continue
+                _run_exchange(cmd)
+            elif ch in (curses.KEY_BACKSPACE, 127, 8):
+                input_buf = input_buf[:-1]
+                _render()
+            elif 32 <= ch <= 126:
+                input_buf += chr(ch)
+                _render()
+
+    curses.wrapper(_ui)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Unified inference client & benchmark runner.")
     ap.add_argument("--suite", choices=["essay", "tool_call"], help="Task mode: essay (streaming chat) or tool_call (agentic tools)")
     ap.add_argument("--backend", choices=["native_rust", "llama_cpp", "ollama"], help="Select backend non-interactively")
+    ap.add_argument("--team", action="store_true", help="Launch 2-agent split-screen team conversation")
+    ap.add_argument("--rounds", type=int, default=1, help="Exchanges per prompt in team dialogue mode")
     ap.add_argument("--bench", action="store_true", help="Run apples-to-apples benchmark across backends")
     ap.add_argument("--bench-backends", default="all", help="Comma-separated backends or 'all'")
     ap.add_argument("--report", default="display", help="Report format: display, json, html, or all")
@@ -996,6 +1300,10 @@ def main():
     if sel[0] == "bench":
         _, suite, backends, urls, model, formats, prompts = sel
         run_bench(suite, backends, urls, model, formats, prompts, workdir, args.max_tokens, args.timeout)
+        return
+    if sel[0] == "team":
+        _, team_style, agent_a, agent_b, rounds = sel
+        run_team_split_screen(team_style, agent_a, agent_b, rounds, args.max_tokens, args.timeout)
         return
 
     _, suite, backend, url, model = sel

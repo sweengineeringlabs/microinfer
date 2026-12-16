@@ -6,8 +6,9 @@ Unified interactive client and apples-to-apples benchmark suite targeting any Op
 
 - **`inference_engine.py`** — Single consolidated client supporting:
   - **Interactive arrow-key dropdowns (`↑`/`↓` + `Enter`, `←`/`→` pagination, `/` live search, `Backspace` edit, `Esc` clear, `1-9` quick select, graceful `Ctrl+C` exit):**
-    1. **Mode / Backend:** `native_rust`, `llama_cpp`, `ollama`, `bench`
-    2. **Model / Endpoint:**
+    1. **Mode / Backend:** `native_rust`, `llama_cpp`, `ollama`, `bench`, `team`
+    2. **Team Split-Screen (`5) team` or `--team`):** pick `dialogue` (Agent A $\leftrightarrow$ Agent B) or `compare` (parallel side-by-side), then pick **any** backend + model/endpoint + role for Agent A (left pane) and Agent B (right pane) — same or different backends allowed.
+    3. **Model / Endpoint:**
        - For `native_rust`: probes live servers on `127.0.0.1:8080..8085` (`/v1/models`), lists all local `*.gguf` models in `~/models` (or `LLMODEL_MODELS_DIR`, excluding `*-mmproj.gguf`), and includes known configured models (`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M`, `qwen4-35b-a3b-q4_k_m`, `qwen3.8-flash-next-q4_k_m`).
        - Selecting a running server connects directly (setting **both** `url` and `model` so mismatches cannot occur).
        - Selecting an offline local GGUF automatically launches `inf serve --model <gguf> --port <next_free_port>` and waits for `/health`.
