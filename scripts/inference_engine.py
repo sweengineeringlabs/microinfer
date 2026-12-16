@@ -1262,33 +1262,46 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
         ev_q.put(("error", side, format_request_error(exc)))
 
 
-def _team_system_prompt(agent: dict, peer: dict) -> str:
+def _team_system_prompt(agent: dict, peer: dict, peer_side: str) -> str:
     allowed = TOOL_POLICIES.get(agent.get("tool_policy", "none"), [])
     tools_desc = ", ".join(allowed) if allowed else "none (chat only)"
     return (
-        f"You are {agent['name']}, collaborating with {peer['name']} under Admin's direction.\n"
+        f"You are {agent['name']} (peer: {peer['name']}, tag @{peer['name']} or @{peer_side}).\n"
         f"Workspace root: {agent['workdir']}\n"
         f"Allowed tools: {tools_desc}\n"
-        "Protocol:\n"
-        "1. Work concretely using your allowed tools when appropriate.\n"
-        "2. When you delegate, ask a question, or submit work for review, hand off clearly to your peer and WAIT for their response/feedback.\n"
-        "3. Iterate with your peer (reviewing, fixing, verifying) until Admin's instruction is 100% complete.\n"
-        "4. ONLY when the work is completely finished and verified, end your message with `[DONE]`."
+        "Rules:\n"
+        "1. Only respond to what Admin or your peer directly asked you. Never invent work.\n"
+        "2. Use your allowed tools when file/workspace inspection or edits are requested.\n"
+        f"3. Do NOT message {peer['name']} unless Admin asked you to delegate/hand off to them. "
+        f"When you DO need to delegate or ask {peer['name']} for review/feedback, include @{peer['name']} (or @{peer_side}) with your exact request and wait for their reply."
     )
 
 
 def _parse_admin_target(text: str, agent_a: dict, agent_b: dict) -> tuple[str | None, str]:
-    """Parse optional @A / @B / @<Role> prefix; returns (first_side_or_None, task_text)."""
+    """Parse explicit @A / @B / @<Role> / @all prefix; returns ('A'|'B'|'ALL'|None, body)."""
     if not text.startswith("@"):
         return (None, text)
     head, _, rest = text[1:].partition(" ")
     h = head.strip().lower()
-    body = rest.strip() or text
+    body = rest.strip()
+    if h in ("all", "both", "team"):
+        return ("ALL", body or text)
     if h in ("a", "left", agent_a["name"].lower()):
-        return ("A", body)
+        return ("A", body or text)
     if h in ("b", "right", agent_b["name"].lower()):
-        return ("B", body)
+        return ("B", body or text)
     return (None, text)
+
+
+def _extract_peer_handoff(reply_text: str, peer: dict, peer_side: str) -> str | None:
+    """Return delegated message if reply explicitly @mentions peer outside <think> tags."""
+    import re
+    cleaned = re.sub(r"<think>.*?</think>", "", reply_text, flags=re.DOTALL).strip()
+    if not cleaned:
+        return None
+    pattern = rf"(?i)(?:^|\s)(@(?:{re.escape(peer['name'])}|{peer_side})\b.*)"
+    m = re.search(pattern, cleaned, flags=re.DOTALL)
+    return m.group(1).strip() if m else None
 
 
 def _wrap_pane_lines(raw_text: str, width: int) -> list[str]:
@@ -1319,10 +1332,13 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
 
         buf_a = ""
         buf_b = ""
-        hist_a: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_a, agent_b)}]
-        hist_b: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_b, agent_a)}]
+        admin_log: list[str] = [
+            f"Ready. Tag @{agent_a['name']} (@A), @{agent_b['name']} (@B), or @all to send an instruction."
+        ]
+        hist_a: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_a, agent_b, "B")}]
+        hist_b: list[dict] = [{"role": "system", "content": _team_system_prompt(agent_b, agent_a, "A")}]
         input_buf = ""
-        status_msg = f"mode={team_style} | Admin: give task (@A/@B optional) | Esc stop | /clear | /back | /quit"
+        status_msg = f"@{agent_a['name']} (@A) | @{agent_b['name']} (@B) | @all | Esc stop | /clear | /back | /quit"
         ev_q: queue.Queue = queue.Queue()
         busy = False
         spin_a_t0: float | None = None
@@ -1333,20 +1349,25 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
         def _render():
             stdscr.erase()
             rows, cols = stdscr.getmaxyx()
-            if rows < 6 or cols < 24:
-                stdscr.addnstr(0, 0, "Terminal too small for split-screen", cols - 1)
+            if rows < 10 or cols < 28:
+                stdscr.addnstr(0, 0, "Terminal too small for 2-row split-screen (need >=10x28)", cols - 1)
                 stdscr.refresh()
                 return
             mid = cols // 2
             left_w = max(8, mid - 1)
             right_w = max(8, cols - mid - 2)
-            body_h = rows - 4
+
+            # Row 1: Agent A | Agent B (~70% height); Row 2: Admin log + bottom Admin textfield (~30% height)
+            row2_h = max(5, min(10, rows // 3))
+            agent_body_h = max(3, rows - row2_h - 2)
+            row2_start = 2 + agent_body_h
+            admin_log_h = max(2, row2_h - 3)
 
             top = f" microinfer team | {team_style} | {status_msg}"
             stdscr.addnstr(0, 0, top.ljust(cols - 1), cols - 1, curses.A_REVERSE)
 
-            hdr_a = f" A: {agent_a['name']} [{agent_a.get('tool_policy', 'none')} | {agent_a['backend']} | {agent_a['model']}]"
-            hdr_b = f" B: {agent_b['name']} [{agent_b.get('tool_policy', 'none')} | {agent_b['backend']} | {agent_b['model']}]"
+            hdr_a = f" A: @{agent_a['name']} [{agent_a.get('tool_policy', 'none')} | {agent_a['backend']} | {agent_a['model']}]"
+            hdr_b = f" B: @{agent_b['name']} [{agent_b.get('tool_policy', 'none')} | {agent_b['backend']} | {agent_b['model']}]"
             stdscr.addnstr(1, 0, hdr_a, left_w, curses.color_pair(1) | curses.A_BOLD)
             stdscr.addnstr(1, mid, "|", 1, curses.A_DIM)
             stdscr.addnstr(1, mid + 1, hdr_b, right_w, curses.color_pair(2) | curses.A_BOLD)
@@ -1363,15 +1384,22 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 ch_b = spin_frames[int(dt_b * 10) % len(spin_frames)]
                 view_b += f"{ch_b} thinking... {dt_b:.1f}s"
 
-            lines_a = _wrap_pane_lines(view_a, left_w)[-body_h:]
-            lines_b = _wrap_pane_lines(view_b, right_w)[-body_h:]
-            for r in range(body_h):
+            lines_a = _wrap_pane_lines(view_a, left_w)[-agent_body_h:]
+            lines_b = _wrap_pane_lines(view_b, right_w)[-agent_body_h:]
+            for r in range(agent_body_h):
                 y = 2 + r
                 if r < len(lines_a):
                     stdscr.addnstr(y, 0, lines_a[r], left_w)
                 stdscr.addnstr(y, mid, "|", 1, curses.A_DIM)
                 if r < len(lines_b):
                     stdscr.addnstr(y, mid + 1, lines_b[r], right_w)
+
+            # Row 2 header + Admin response/chat log + bottom Admin textfield
+            admin_hdr = " Admin Console " + ("-" * max(0, cols - 16))
+            stdscr.addnstr(row2_start, 0, admin_hdr, cols - 1, curses.color_pair(3) | curses.A_BOLD)
+            wrapped_admin = _wrap_pane_lines("\n".join(admin_log), max(10, cols - 2))[-admin_log_h:]
+            for idx, ln in enumerate(wrapped_admin):
+                stdscr.addnstr(row2_start + 1 + idx, 1, ln, cols - 2)
 
             stdscr.addnstr(rows - 2, 0, "-" * (cols - 1), cols - 1, curses.A_DIM)
             if busy:
@@ -1488,6 +1516,16 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
 
         def _run_exchange(raw_topic: str):
             nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0
+            target_side, topic = _parse_admin_target(raw_topic, agent_a, agent_b)
+            if target_side is None:
+                admin_log.append(f"Admin: {raw_topic}")
+                admin_log.append(
+                    f"  [!] Specify an agent tag: @{agent_a['name']} (@A), @{agent_b['name']} (@B), or @all"
+                )
+                status_msg = f"missing @tag (use @{agent_a['name']}, @{agent_b['name']}, or @all)"
+                _render()
+                return
+
             busy = True
             cancel_ev = threading.Event()
             while not ev_q.empty():
@@ -1495,10 +1533,11 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     ev_q.get_nowait()
                 except queue.Empty:
                     break
-            target_side, topic = _parse_admin_target(raw_topic, agent_a, agent_b)
-            if team_style == "compare" and target_side is None:
-                buf_a += f"\nAdmin> {topic}\n{agent_a['name']}> "
-                buf_b += f"\nAdmin> {topic}\n{agent_b['name']}> "
+
+            if target_side == "ALL" or (team_style == "compare" and target_side == "ALL"):
+                admin_log.append(f"Admin -> @all: {topic}")
+                buf_a += f"\nAdmin -> @{agent_a['name']}: {topic}\n{agent_a['name']}> "
+                buf_b += f"\nAdmin -> @{agent_b['name']}: {topic}\n{agent_b['name']}> "
                 hist_a.append({"role": "user", "content": topic})
                 hist_b.append({"role": "user", "content": topic})
                 spin_a_t0 = time.time()
@@ -1513,6 +1552,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                         spin_b_t0 = None
                         buf_a += "\n[stopped by Admin]\n"
                         buf_b += "\n[stopped by Admin]\n"
+                        admin_log.append("[stopped by Admin]")
                         if live_cmd != "/stop":
                             nonlocal pending_admin_cmd
                             pending_admin_cmd = live_cmd
@@ -1537,10 +1577,12 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                             spin_a_t0 = None
                             hist_a.extend(extra_msgs or [{"role": "assistant", "content": text}])
                             buf_a += f"\n[{dt:.1f}s]\n"
+                            admin_log.append(f"{agent_a['name']} finished ({dt:.1f}s).")
                         else:
                             spin_b_t0 = None
                             hist_b.extend(extra_msgs or [{"role": "assistant", "content": text}])
                             buf_b += f"\n[{dt:.1f}s]\n"
+                            admin_log.append(f"{agent_b['name']} finished ({dt:.1f}s).")
                         done_sides.add(side)
                     elif kind in ("error", "cancelled"):
                         if side == "A":
@@ -1552,59 +1594,49 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                         done_sides.add(side)
                     _render()
             else:
-                first = target_side or "A"
-                second = "B" if first == "A" else "A"
-                first_agent = agent_a if first == "A" else agent_b
-                second_agent = agent_b if first == "A" else agent_a
-                if first == "A":
-                    buf_a += f"\nAdmin -> {first_agent['name']}: {topic}\n"
-                    buf_b += f"\n[Admin task to {first_agent['name']}: {topic}]\n"
+                cur_side = target_side
+                cur_agent = agent_a if cur_side == "A" else agent_b
+                admin_log.append(f"Admin -> @{cur_agent['name']}: {topic}")
+                if cur_side == "A":
+                    buf_a += f"\nAdmin -> @{cur_agent['name']}: {topic}\n"
                 else:
-                    buf_b += f"\nAdmin -> {first_agent['name']}: {topic}\n"
-                    buf_a += f"\n[Admin task to {first_agent['name']}: {topic}]\n"
+                    buf_b += f"\nAdmin -> @{cur_agent['name']}: {topic}\n"
 
                 cur_msg = f"Admin instructed you: {topic}"
-                rnd = 1
+                hop = 1
                 while True:
-                    status_msg = f"round {rnd}: {first_agent['name']} working (Esc to stop)..."
-                    st1, reply1 = _drive_single_agent(first, cur_msg, f"\n[R{rnd}] {first_agent['name']}> ", cancel_ev)
-                    if st1 != "ok":
+                    cur_agent = agent_a if cur_side == "A" else agent_b
+                    peer_side = "B" if cur_side == "A" else "A"
+                    peer_agent = agent_b if cur_side == "A" else agent_a
+                    status_msg = f"{cur_agent['name']} working (Esc to stop)..."
+                    label = f"\n[{hop}] {cur_agent['name']}> "
+                    st, reply = _drive_single_agent(cur_side, cur_msg, label, cancel_ev)
+                    if st != "ok":
                         busy = False
-                        if st1 == "stopped":
+                        if st == "stopped":
+                            admin_log.append("[stopped by Admin]")
                             status_msg = "stopped by Admin"
                         _render()
                         return
 
-                    status_msg = f"round {rnd}: {second_agent['name']} reviewing/responding (Esc to stop)..."
-                    peer_prompt = (
-                        f"Admin task: {topic}\n\n{first_agent['name']} reported:\n{reply1}"
-                        if rnd == 1
-                        else f"{first_agent['name']} replied:\n{reply1}"
-                    )
-                    st2, reply2 = _drive_single_agent(
-                        second,
-                        peer_prompt,
-                        f"\n[R{rnd} from {first_agent['name']}] {second_agent['name']}> ",
-                        cancel_ev,
-                    )
-                    if st2 != "ok":
-                        busy = False
-                        if st2 == "stopped":
-                            status_msg = "stopped by Admin"
-                        _render()
-                        return
-
-                    if "[DONE]" in reply1 and "[DONE]" in reply2:
-                        status_msg = f"completed in {rnd} round(s) [DONE] — Admin: next task"
+                    admin_log.append(f"{cur_agent['name']} replied to Admin.")
+                    handoff = _extract_peer_handoff(reply, peer_agent, peer_side) if team_style == "dialogue" else None
+                    if handoff is None:
+                        status_msg = f"ready ({cur_agent['name']} finished — tag @{agent_a['name']}, @{agent_b['name']}, or @all)"
                         break
-                    cur_msg = f"{second_agent['name']} responded:\n{reply2}"
-                    rnd += 1
+
+                    admin_log.append(f"{cur_agent['name']} -> @{peer_agent['name']} (waiting for response)")
+                    if peer_side == "A":
+                        buf_a += f"\n[handoff from @{cur_agent['name']}]: {handoff}\n"
+                    else:
+                        buf_b += f"\n[handoff from @{cur_agent['name']}]: {handoff}\n"
+                    cur_msg = f"{cur_agent['name']} handed off to you:\n{handoff}"
+                    cur_side = peer_side
+                    hop += 1
 
             spin_a_t0 = None
             spin_b_t0 = None
             busy = False
-            if "completed" not in status_msg and "stopped" not in status_msg:
-                status_msg = "ready (Admin: next task, @A/@B, Esc stop, /clear, /back, /quit)"
             _render()
 
         _render()
@@ -1644,6 +1676,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
             if cmd == "/clear":
                 buf_a = ""
                 buf_b = ""
+                admin_log[:] = [f"Cleared. Tag @{agent_a['name']} (@A), @{agent_b['name']} (@B), or @all."]
                 hist_a[:] = hist_a[:1]
                 hist_b[:] = hist_b[:1]
                 status_msg = "cleared"
