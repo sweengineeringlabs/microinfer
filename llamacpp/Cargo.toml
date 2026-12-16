@@ -20,9 +20,9 @@ llama-cpp = ["dep:llama-cpp-2", "dep:encoding_rs"]
 llmserve-api = { path = "../api" }
 inference-backend-api = { package = "inference-backend", path = "../backend-api" }
 inference-generation  = { path = "../generation" }
-llmmodel-tokenizer    = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.9" }
-llmmodel-layers       = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.9" }
-llmmodel-model        = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.9" }
+llmmodel-tokenizer    = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.10" }
+llmmodel-layers       = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.10" }
+llmmodel-model        = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.10" }
 swe-ml-tensor             = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "0e1e437" }
 anyhow = "1"
 log = "0.4"
