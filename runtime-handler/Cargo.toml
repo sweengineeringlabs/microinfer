@@ -9,14 +9,14 @@ description = "Composition-root handler wiring hardware + workload-engine SPIs i
 
 [dependencies]
 inference-runtime = { path = "../runtime" }
-llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.3" }
-llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.3" }
-llmlora-lib = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.1" }
-llmlora-multilora-spi = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.1" }
-infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.1" }
-infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.1" }
-infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.1" }
-infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.1" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.4" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.4" }
+llmlora-lib = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.2" }
+llmlora-multilora-spi = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.2" }
+infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.2" }
+infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.2" }
+infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.2" }
+infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.2" }
 swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }
 anyhow = "1"
 

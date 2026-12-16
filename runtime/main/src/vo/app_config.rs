@@ -110,6 +110,9 @@ pub struct RuntimeSpec {
     pub opt_profile: String,
     #[serde(default)]
     pub threads: usize,
+    /// Workload-engine benchmarking mode (`disabled`, `collect`, `log:<N>`).
+    #[serde(default = "default_bench_workload")]
+    pub bench_workload: String,
 }
 
 impl Default for RuntimeSpec {
@@ -117,12 +120,17 @@ impl Default for RuntimeSpec {
         Self {
             opt_profile: default_opt_profile(),
             threads: 0,
+            bench_workload: default_bench_workload(),
         }
     }
 }
 
 fn default_opt_profile() -> String {
     "optimized".into()
+}
+
+fn default_bench_workload() -> String {
+    "disabled".into()
 }
 
 /// Admission-control provider selection (DI).

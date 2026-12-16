@@ -34,6 +34,8 @@ where
     Router::new()
         .route("/health", get(handle_health::<M, T>))
         .route("/v1/models", get(handle_list_models::<M, T>))
+        .route("/v1/bench", get(handle_bench::<M, T>))
+        .route("/v1/bench/reset", post(handle_bench_reset::<M, T>))
         .route("/v1/chat/completions", post(handle_chat_completions::<M, T>))
         .route("/v1/completions", post(handle_completions::<M, T>))
         .route("/v1/embeddings", post(handle_embeddings::<M, T>))
@@ -66,6 +68,58 @@ where
             "owned_by": "local"
         }]
     }))
+}
+
+async fn handle_bench<M, T>(State(_state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+where
+    M: Model,
+    T: Throttle,
+{
+    match llmmodel_kernel::workload_engine().bench_report() {
+        None => Json(serde_json::json!({
+            "enabled": false,
+            "entries": []
+        })),
+        Some(report) => {
+            let entries: Vec<serde_json::Value> = report
+                .entries()
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "parallel": e.parallel(),
+                        "bandwidth_bound": e.bandwidth_bound(),
+                        "planned_threads": e.planned_threads(),
+                        "calls": e.calls(),
+                        "total_ms": e.total_ns() as f64 / 1e6,
+                        "avg_us": e.avg_ns() as f64 / 1e3,
+                        "min_us": e.min_ns() as f64 / 1e3,
+                        "max_us": e.max_ns() as f64 / 1e3,
+                        "total_items": e.total_items(),
+                        "avg_workers": e.avg_workers(),
+                        "waste_events": e.waste_events(),
+                    })
+                })
+                .collect();
+            Json(serde_json::json!({
+                "enabled": true,
+                "total_calls": report.total_calls(),
+                "total_ms": report.total_ns() as f64 / 1e6,
+                "total_waste_events": report.total_waste_events(),
+                "entries": entries,
+            }))
+        }
+    }
+}
+
+async fn handle_bench_reset<M, T>(
+    State(_state): State<Arc<AppState<M, T>>>,
+) -> Json<serde_json::Value>
+where
+    M: Model,
+    T: Throttle,
+{
+    llmmodel_kernel::workload_engine().reset_bench();
+    Json(serde_json::json!({ "reset": true }))
 }
 
 async fn handle_chat_completions<M, T>(

@@ -58,6 +58,10 @@ pub struct ServeArgs {
     /// Override maximum concurrent inference requests.
     #[arg(long)]
     pub max_concurrent: Option<usize>,
+
+    /// Workload-engine benchmarking mode (`disabled`, `collect`, `log:<N>`).
+    #[arg(long, value_name = "MODE")]
+    pub bench_workload: Option<String>,
 }
 
 #[derive(Subcommand)]
