@@ -118,7 +118,7 @@ impl LlmHandle {
     }
 
     /// Drop the inner model (called by `FfiApi::destroy`).
-    pub(crate) fn clear(&self) {
+    pub fn clear(&self) {
         if let Ok(mut guard) = self.inner.write() {
             guard.take();
         }

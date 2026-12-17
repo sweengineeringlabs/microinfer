@@ -79,23 +79,6 @@ impl InferenceServer for SpiInferenceServer {
                         .await
                         .map_err(|e| ServerError::Backend(Box::new(e)))?;
                 }
-                #[cfg(feature = "backend-llama-cpp")]
-                ModelBackend::LlamaCpp => {
-                    let model = crate::llamacpp::LlamaCppBackendLoader::default()
-                        .load_model(app_cfg.model(), profile, &merged_toml)
-                        .map_err(|e| ServerError::Config(format!("model load failed: {e}")))?;
-                    let state = Arc::new(AppState::new(
-                        model,
-                        throttle,
-                        request_timeout,
-                        app_cfg.generation().spec_ngram(),
-                        app_cfg.generation().max_batch_size(),
-                    ));
-                    RuntimeServer::run_server(state, bind)
-                        .await
-                        .map_err(|e| ServerError::Backend(Box::new(e)))?;
-                }
-                #[cfg(not(feature = "backend-llama-cpp"))]
                 other => {
                     return Err(ServerError::Config(format!(
                         "[model].backend = {:?} is not enabled",

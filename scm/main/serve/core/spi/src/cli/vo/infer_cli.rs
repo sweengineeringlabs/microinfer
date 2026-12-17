@@ -105,17 +105,6 @@ impl InferCli {
                 )?);
                 Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
             }
-            #[cfg(feature = "backend-llama-cpp")]
-            ModelBackend::LlamaCpp => {
-                tracing::info!("Model backend: llama_cpp");
-                let model = crate::llamacpp::LlamaCppBackendLoader::default().load_model(
-                    app_cfg.model(),
-                    profile,
-                    &merged_toml,
-                )?;
-                Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
-            }
-            #[cfg(not(feature = "backend-llama-cpp"))]
             other => bail!(
                 "[model].backend = {:?} is not registered — rebuild with the \
                  appropriate feature flag (e.g. --features backend-llama-cpp)",

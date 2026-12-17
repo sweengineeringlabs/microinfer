@@ -60,17 +60,6 @@ impl FfiApi {
                     );
                     Box::new(LlmHandle::new(model))
                 }
-                #[cfg(feature = "backend-llama-cpp")]
-                ModelBackend::LlamaCpp => {
-                    let model = crate::llamacpp::LlamaCppBackendLoader::default()
-                        .load_model(loaded.app().model(), profile, loaded.merged_toml())
-                        .map_err(|e| {
-                            log::error!("llminference_init: model load failed: {}", e);
-                            LlmError::LoadFailed
-                        })?;
-                    Box::new(LlmHandle::new(model))
-                }
-                #[cfg(not(feature = "backend-llama-cpp"))]
                 other => {
                     log::error!(
                         "llminference_init: [model].backend = {:?} is not enabled",
