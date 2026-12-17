@@ -15,14 +15,14 @@ use swe_ml_embedding::{
     EmbeddingsRequest,
     L2Normalize, Normalize,
 };
-use microinfer_generation_api::{
-    CompleteTextCompleterRequest, CompleteTurnMultimodalStreamTextCompleterRequest,
-    CompletionParams, ToolCallConstraint,
-};
 use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
-use llmmodel_layers::PoolingStrategy;
 
 use crate::error::{DaemonError, DaemonResult};
+use microinfer_serve_api::model::{
+    CompleteInferenceModelRequest, CompleteTurnMultimodalStreamInferenceModelRequest,
+    DecodeInferenceModelRequest, EmbedInferenceModelRequest, EncodeInferenceModelRequest,
+    InferenceModel, ModelCompletionConfig, ModelIdInferenceModelRequest, PoolingMode,
+};
 use microinfer_serve_api::throttle::Throttle;
 use super::*;
 use super::app_state::AppState;
@@ -32,49 +32,63 @@ pub struct HttpRouter;
 
 impl HttpRouter {
     /// Build the axum HTTP router for the inference daemon.
-    pub fn router<T>(state: Arc<AppState<T>>) -> Router
+    pub fn router<M, T>(state: Arc<AppState<M, T>>) -> Router
     where
+        M: InferenceModel + 'static,
         T: Throttle + 'static,
     {
         Router::new()
-            .route("/health", get(Self::handle_health::<T>))
-            .route("/v1/models", get(Self::handle_list_models::<T>))
-            .route("/v1/bench", get(Self::handle_bench::<T>))
-            .route("/v1/bench/reset", post(Self::handle_bench_reset::<T>))
-            .route("/v1/chat/completions", post(Self::handle_chat_completions::<T>))
-            .route("/v1/completions", post(Self::handle_completions::<T>))
-            .route("/v1/embeddings", post(Self::handle_embeddings::<T>))
+            .route("/health", get(Self::handle_health::<M, T>))
+            .route("/v1/models", get(Self::handle_list_models::<M, T>))
+            .route("/v1/bench", get(Self::handle_bench::<M, T>))
+            .route("/v1/bench/reset", post(Self::handle_bench_reset::<M, T>))
+            .route("/v1/chat/completions", post(Self::handle_chat_completions::<M, T>))
+            .route("/v1/completions", post(Self::handle_completions::<M, T>))
+            .route("/v1/embeddings", post(Self::handle_embeddings::<M, T>))
             .with_state(state)
     }
 
     // ── Route handlers ────────────────────────────────────────────────────────────
 
-    async fn handle_health<T>(State(state): State<Arc<AppState<T>>>) -> Json<serde_json::Value>
+    async fn handle_health<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
     where
+        M: InferenceModel,
         T: Throttle,
     {
+        let model_id = state
+            .model()
+            .model_id(ModelIdInferenceModelRequest::new())
+            .map(|r| r.id().to_string())
+            .unwrap_or_default();
         Json(serde_json::json!({
             "status": "ok",
-            "model": state.model().model_id()
+            "model": model_id
         }))
     }
 
-    async fn handle_list_models<T>(State(state): State<Arc<AppState<T>>>) -> Json<serde_json::Value>
+    async fn handle_list_models<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
     where
+        M: InferenceModel,
         T: Throttle,
     {
+        let model_id = state
+            .model()
+            .model_id(ModelIdInferenceModelRequest::new())
+            .map(|r| r.id().to_string())
+            .unwrap_or_default();
         Json(serde_json::json!({
             "object": "list",
             "data": [{
-                "id": state.model().model_id(),
+                "id": model_id,
                 "object": "model",
                 "owned_by": "local"
             }]
         }))
     }
 
-    async fn handle_bench<T>(State(_state): State<Arc<AppState<T>>>) -> Json<serde_json::Value>
+    async fn handle_bench<M, T>(State(_state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
     where
+        M: InferenceModel,
         T: Throttle,
     {
         match llmmodel_kernel::workload_engine().bench_report() {
@@ -115,24 +129,32 @@ impl HttpRouter {
         }
     }
 
-    async fn handle_bench_reset<T>(
-        State(_state): State<Arc<AppState<T>>>,
+    async fn handle_bench_reset<M, T>(
+        State(_state): State<Arc<AppState<M, T>>>,
     ) -> Json<serde_json::Value>
     where
+        M: InferenceModel,
         T: Throttle,
     {
         llmmodel_kernel::workload_engine().reset_bench();
         Json(serde_json::json!({ "reset": true }))
     }
 
-    async fn handle_chat_completions<T>(
-        State(state): State<Arc<AppState<T>>>,
+    async fn handle_chat_completions<M, T>(
+        State(state): State<Arc<AppState<M, T>>>,
         Json(req): Json<ChatCompletionRequest>,
     ) -> DaemonResult<Response>
     where
+        M: InferenceModel + 'static,
         T: Throttle + 'static,
     {
-        Self::validate_requested_model(req.model(), state.model().model_id())?;
+        let model_id = state
+            .model()
+            .model_id(ModelIdInferenceModelRequest::new())
+            .map_err(|e| DaemonError::Internal(e.to_string()))?
+            .id()
+            .to_string();
+        Self::validate_requested_model(req.model(), &model_id)?;
         if req.messages().is_empty() {
             return Err(DaemonError::InvalidRequest(
                 "messages array must not be empty".into(),
@@ -170,31 +192,33 @@ impl HttpRouter {
             .map(|(_, c)| Self::count_tokens(&state, c))
             .sum();
 
-        let params = CompletionParams::from_parts(
+        let (tool_xml, tool_required) = Self::build_tool_flags(&req);
+        let config = ModelCompletionConfig::try_new(
             req.temperature(),
-            req.max_tokens(),
-            req.top_k(),
-            req.top_p(),
-            req.repetition_penalty(),
+            req.max_tokens().max(1),
+            req.top_k().unwrap_or(40),
+            req.top_p().unwrap_or(0.9),
+            req.repetition_penalty().unwrap_or(1.0),
             Self::build_deadline(state.request_timeout()),
             state.spec_ngram(),
-            Self::build_tool_constraint(&req),
-        );
-        let model_id = state.model().model_id().to_string();
-
+            tool_xml,
+            tool_required,
+        )
+        .map_err(DaemonError::InvalidRequest)?;
         let (output, completion_tokens) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let completer = state.model().open_text_completer();
             let messages: Vec<(&str, &str)> = owned_messages
                 .iter()
                 .map(|(r, c)| (r.as_str(), c.as_str()))
                 .collect();
+            let image_slices: Vec<&[u8]> = images.iter().map(Vec::as_slice).collect();
             let start = Instant::now();
             let (tok_tx, _tok_rx) = std::sync::mpsc::channel();
-            let output = completer
+            let output = state
+                .model()
                 .complete_turn_multimodal_stream(
-                    CompleteTurnMultimodalStreamTextCompleterRequest::new(
-                        &messages, &images, &params, tok_tx,
+                    CompleteTurnMultimodalStreamInferenceModelRequest::new(
+                        &messages, &image_slices, config, tok_tx,
                     ),
                 )
                 .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?
@@ -245,11 +269,12 @@ impl HttpRouter {
         Ok(Json(body).into_response())
     }
 
-    async fn handle_chat_stream<T>(
-        state: Arc<AppState<T>>,
+    async fn handle_chat_stream<M, T>(
+        state: Arc<AppState<M, T>>,
         req: ChatCompletionRequest,
     ) -> DaemonResult<Response>
     where
+        M: InferenceModel + 'static,
         T: Throttle + 'static,
     {
         let permit = state
@@ -262,17 +287,25 @@ impl HttpRouter {
             .iter()
             .map(|(_, c)| Self::count_tokens(&state, c))
             .sum();
-        let params = CompletionParams::from_parts(
+        let (tool_xml, tool_required) = Self::build_tool_flags(&req);
+        let config = ModelCompletionConfig::try_new(
             req.temperature(),
-            req.max_tokens(),
-            req.top_k(),
-            req.top_p(),
-            req.repetition_penalty(),
+            req.max_tokens().max(1),
+            req.top_k().unwrap_or(40),
+            req.top_p().unwrap_or(0.9),
+            req.repetition_penalty().unwrap_or(1.0),
             Self::build_deadline(state.request_timeout()),
             state.spec_ngram(),
-            Self::build_tool_constraint(&req),
-        );
-        let model_id = state.model().model_id().to_string();
+            tool_xml,
+            tool_required,
+        )
+        .map_err(DaemonError::InvalidRequest)?;
+        let model_id = state
+            .model()
+            .model_id(ModelIdInferenceModelRequest::new())
+            .map_err(|e| DaemonError::Internal(e.to_string()))?
+            .id()
+            .to_string();
         let completion_id = Self::build_completion_id();
         let created = chrono::Utc::now().timestamp();
         let has_tools = req.tools().as_ref().is_some_and(|t| !t.is_empty());
@@ -283,7 +316,6 @@ impl HttpRouter {
 
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let completer = state.model().open_text_completer();
             let messages: Vec<(&str, &str)> = owned_messages
                 .iter()
                 .map(|(r, c)| (r.as_str(), c.as_str()))
@@ -308,7 +340,11 @@ impl HttpRouter {
                         }
                         gen_ids_ref.push(tok);
                         if !has_tools {
-                            if let Ok(decoded) = state_ref.model().tokenizer().decode(gen_ids_ref) {
+                            if let Ok(decoded) = state_ref
+                                .model()
+                                .decode(DecodeInferenceModelRequest::new(gen_ids_ref))
+                                .map(|r| r.text().to_owned())
+                            {
                                 if decoded.len() > emitted_len {
                                     let delta = &decoded[emitted_len..];
                                     if !delta.contains('\u{FFFD}') {
@@ -333,9 +369,10 @@ impl HttpRouter {
                         }
                     }
                 });
-                completer.complete_turn_multimodal_stream(
-                    CompleteTurnMultimodalStreamTextCompleterRequest::new(
-                        &messages, &images, &params, tok_tx,
+                let image_slices: Vec<&[u8]> = images.iter().map(Vec::as_slice).collect();
+                state.model().complete_turn_multimodal_stream(
+                    CompleteTurnMultimodalStreamInferenceModelRequest::new(
+                        &messages, &image_slices, config, tok_tx,
                     ),
                 )
             });
@@ -436,14 +473,21 @@ impl HttpRouter {
             .into_response())
     }
 
-    async fn handle_completions<T>(
-        State(state): State<Arc<AppState<T>>>,
+    async fn handle_completions<M, T>(
+        State(state): State<Arc<AppState<M, T>>>,
         Json(req): Json<CompletionRequest>,
     ) -> DaemonResult<Json<serde_json::Value>>
     where
+        M: InferenceModel + 'static,
         T: Throttle + 'static,
     {
-        Self::validate_requested_model(req.model(), state.model().model_id())?;
+        let model_id = state
+            .model()
+            .model_id(ModelIdInferenceModelRequest::new())
+            .map_err(|e| DaemonError::Internal(e.to_string()))?
+            .id()
+            .to_string();
+        Self::validate_requested_model(req.model(), &model_id)?;
         if req.prompt().is_empty() {
             return Err(DaemonError::InvalidRequest(
                 "prompt must not be empty".into(),
@@ -471,25 +515,26 @@ impl HttpRouter {
                 .plan(PlanWorkloadEngineRequest::new(spec, desc))
                 .map_err(|e| DaemonError::Internal(e.to_string()))?;
         }
-        let params = CompletionParams::from_parts(
+        let config = ModelCompletionConfig::try_new(
             req.temperature(),
-            req.max_tokens(),
-            req.top_k(),
-            req.top_p(),
-            req.repetition_penalty(),
+            req.max_tokens().max(1),
+            req.top_k().unwrap_or(40),
+            req.top_p().unwrap_or(0.9),
+            req.repetition_penalty().unwrap_or(1.0),
             Self::build_deadline(state.request_timeout()),
             state.spec_ngram(),
-            None,
-        );
-        let model_id = state.model().model_id().to_string();
+            false,
+            false,
+        )
+        .map_err(DaemonError::InvalidRequest)?;
         let prompt = req.into_prompt();
 
         let (text, completion_tokens) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let completer = state.model().open_text_completer();
             let start = Instant::now();
-            let text = completer
-                .complete(CompleteTextCompleterRequest::new(&prompt, &params))
+            let text = state
+                .model()
+                .complete(CompleteInferenceModelRequest::new(&prompt, config))
                 .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?
                 .text()
                 .to_owned();
@@ -516,14 +561,21 @@ impl HttpRouter {
         })))
     }
 
-    async fn handle_embeddings<T>(
-        State(state): State<Arc<AppState<T>>>,
+    async fn handle_embeddings<M, T>(
+        State(state): State<Arc<AppState<M, T>>>,
         Json(req): Json<EmbeddingsRequest>,
     ) -> DaemonResult<Json<serde_json::Value>>
     where
+        M: InferenceModel + 'static,
         T: Throttle + 'static,
     {
-        Self::validate_requested_model(&req.model, state.model().model_id())?;
+        let model_id = state
+            .model()
+            .model_id(ModelIdInferenceModelRequest::new())
+            .map_err(|e| DaemonError::Internal(e.to_string()))?
+            .id()
+            .to_string();
+        Self::validate_requested_model(&req.model, &model_id)?;
         let inputs = req.input.into_vec();
         if inputs.is_empty() {
             return Err(DaemonError::InvalidRequest(
@@ -531,13 +583,15 @@ impl HttpRouter {
             ));
         }
 
-        let tokenizer = state.model().tokenizer();
         let mut all_token_ids: Vec<Vec<u32>> = Vec::with_capacity(inputs.len());
         let mut total_tokens: usize = 0;
         for text in &inputs {
-            let ids = tokenizer
-                .encode(text)
-                .map_err(|e| DaemonError::InvalidRequest(format!("tokenization failed: {}", e)))?;
+            let ids = state
+                .model()
+                .encode(EncodeInferenceModelRequest::new(text))
+                .map_err(|e| DaemonError::InvalidRequest(format!("tokenization failed: {}", e)))?
+                .tokens()
+                .to_vec();
             total_tokens += ids.len();
             all_token_ids.push(ids);
         }
@@ -547,7 +601,6 @@ impl HttpRouter {
             .try_acquire()
             .ok_or_else(|| DaemonError::AtCapacity(state.throttle().capacity()))?;
 
-        let model_id = state.model().model_id().to_string();
         let data: Vec<(usize, Vec<f32>)> = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let start = Instant::now();
@@ -555,8 +608,10 @@ impl HttpRouter {
             for (i, ids) in all_token_ids.iter().enumerate() {
                 let mut vec = state
                     .model()
-                    .embed(ids, PoolingStrategy::Mean)
-                    .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("embedding failed")))?;
+                    .embed(EmbedInferenceModelRequest::new(ids, PoolingMode::Mean))
+                    .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("embedding failed")))?
+                    .embedding()
+                    .to_vec();
                 L2Normalize
                     .normalize(&mut vec)
                     .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("normalization failed")))?;
@@ -643,8 +698,12 @@ impl HttpRouter {
         timeout.map(|d| Instant::now() + d)
     }
 
-    fn count_tokens<T: Throttle>(state: &AppState<T>, text: &str) -> usize {
-        state.model().tokenizer().encode(text).map(|ids| ids.len()).unwrap_or(0)
+    fn count_tokens<M: InferenceModel, T: Throttle>(state: &AppState<M, T>, text: &str) -> usize {
+        state
+            .model()
+            .encode(EncodeInferenceModelRequest::new(text))
+            .map(|r| r.tokens().len())
+            .unwrap_or(0)
     }
 
     fn decode_image_url(url: &str) -> DaemonResult<Vec<u8>> {
@@ -667,22 +726,16 @@ impl HttpRouter {
         }
     }
 
-    fn build_tool_constraint(
-        req: &ChatCompletionRequest,
-    ) -> Option<ToolCallConstraint> {
+    fn build_tool_flags(req: &ChatCompletionRequest) -> (bool, bool) {
         let has_tools = req.tools().as_ref().is_some_and(|t| !t.is_empty());
         if !has_tools {
-            return None;
+            return (false, false);
         }
         match req.tool_choice().as_ref() {
-            Some(v) if v.as_str() == Some("none") => None,
-            Some(v) if v.as_str() == Some("required") => {
-                ToolCallConstraint::try_new(true, true).ok()
-            }
-            Some(v) if v.get("function").is_some() => {
-                ToolCallConstraint::try_new(true, true).ok()
-            }
-            _ => ToolCallConstraint::try_new(true, false).ok(),
+            Some(v) if v.as_str() == Some("none") => (false, false),
+            Some(v) if v.as_str() == Some("required") => (true, true),
+            Some(v) if v.get("function").is_some() => (true, true),
+            _ => (true, false),
         }
     }
 
@@ -1002,24 +1055,26 @@ mod tool_tests {
         };
         let tools = Some(vec![serde_json::json!({"type": "function", "function": {"name": "run_shell"}})]);
 
-        assert!(HttpRouter::build_tool_constraint(&make_req(None, None)).is_none());
-        assert!(HttpRouter::build_tool_constraint(&make_req(tools.clone(), Some(serde_json::json!("none")))).is_none());
-
-        let auto_c = HttpRouter::build_tool_constraint(&make_req(tools.clone(), Some(serde_json::json!("auto")))).unwrap();
-        assert!(auto_c.enforce_tag_closure());
-        assert!(!auto_c.require_tool_call());
-
-        let req_c = HttpRouter::build_tool_constraint(&make_req(tools.clone(), Some(serde_json::json!("required")))).unwrap();
-        assert!(req_c.enforce_tag_closure());
-        assert!(req_c.require_tool_call());
-
-        let named_c = HttpRouter::build_tool_constraint(&make_req(
-            tools,
-            Some(serde_json::json!({"type": "function", "function": {"name": "run_shell"}})),
-        ))
-        .unwrap();
-        assert!(named_c.enforce_tag_closure());
-        assert!(named_c.require_tool_call());
+        assert_eq!(HttpRouter::build_tool_flags(&make_req(None, None)), (false, false));
+        assert_eq!(
+            HttpRouter::build_tool_flags(&make_req(tools.clone(), Some(serde_json::json!("none")))),
+            (false, false)
+        );
+        assert_eq!(
+            HttpRouter::build_tool_flags(&make_req(tools.clone(), Some(serde_json::json!("auto")))),
+            (true, false)
+        );
+        assert_eq!(
+            HttpRouter::build_tool_flags(&make_req(tools.clone(), Some(serde_json::json!("required")))),
+            (true, true)
+        );
+        assert_eq!(
+            HttpRouter::build_tool_flags(&make_req(
+                tools,
+                Some(serde_json::json!({"type": "function", "function": {"name": "run_shell"}})),
+            )),
+            (true, true)
+        );
     }
 
     #[tokio::test]

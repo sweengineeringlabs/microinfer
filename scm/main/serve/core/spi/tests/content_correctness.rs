@@ -51,9 +51,13 @@
 //! download (HF case) or a pre-staged GGUF (llama_cpp case). Worth
 //! the cost — the alternative is shipping silent bugs.
 
-use microinfer_generation_api::{CompleteTurnStreamTextCompleterRequest, CompletionParams};
 use llmmodel_model::OptProfile;
-use microinfer_serve_spi::{LoadedBackendModel, ModelBackend, ModelSource, ModelSpec};
+use microinfer_serve_api::model::{
+    CompleteTurnStreamInferenceModelRequest, InferenceModel, ModelCompletionConfig,
+};
+use microinfer_serve_spi::{
+    ModelBackend, ModelSource, ModelSpec, NativeRustBackendLoader, SpiInferenceModel,
+};
 
 /// Prompts and the substrings we accept as proof of a correct
 /// answer. Each prompt has multiple acceptable substrings to
@@ -99,18 +103,19 @@ fn native_rust_chat_completes_correctly_on_known_prompts() {
         None,
         None,
     );
-    let model = LoadedBackendModel::load(&spec, OptProfile::Optimized, "")
-        .expect("load model from hub");
+    let model = SpiInferenceModel::from(
+        NativeRustBackendLoader::load(&spec, OptProfile::Optimized, "")
+            .expect("load model from hub"),
+    );
 
-    let params = CompletionParams::try_new(0.0, MAX_TOKENS).unwrap();
+    let config = ModelCompletionConfig::try_new(0.0, MAX_TOKENS, 40, 0.9, 1.0, None, None, false, false).unwrap();
 
     for (prompt, expected) in CASES {
-        let completer = model.open_text_completer();
         let messages: &[(&str, &str)] = &[("user", prompt)];
         let (tx, _rx) = std::sync::mpsc::channel();
-        let response = completer
-            .complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
-                messages, &params, tx,
+        let response = model
+            .complete_turn_stream(CompleteTurnStreamInferenceModelRequest::new(
+                messages, config, tx,
             ))
             .unwrap_or_else(|e| panic!("complete_turn_stream failed for {:?}: {}", prompt, e))
             .text()
@@ -141,18 +146,18 @@ fn llama_cpp_chat_completes_correctly_on_known_prompts() {
         Some(gguf_path.to_string_lossy().into_owned()),
         None,
     );
-    let model = LoadedBackendModel::load(&spec, OptProfile::Optimized, "")
+    let model = microinfer_serve_spi::LlamaCppBackendLoader::default()
+        .load_model(&spec, OptProfile::Optimized, "")
         .expect("load gguf via llama_cpp");
 
-    let params = CompletionParams::try_new(0.0, MAX_TOKENS).unwrap();
+    let config = ModelCompletionConfig::try_new(0.0, MAX_TOKENS, 40, 0.9, 1.0, None, None, false, false).unwrap();
 
     for (prompt, expected) in CASES {
-        let completer = model.open_text_completer();
         let messages: &[(&str, &str)] = &[("user", prompt)];
         let (tx, _rx) = std::sync::mpsc::channel();
-        let response = completer
-            .complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
-                messages, &params, tx,
+        let response = model
+            .complete_turn_stream(CompleteTurnStreamInferenceModelRequest::new(
+                messages, config, tx,
             ))
             .unwrap_or_else(|e| panic!("complete_turn_stream failed for {:?}: {}", prompt, e))
             .text()

@@ -9,11 +9,11 @@ mod ffi;
 mod spi;
 mod vo;
 
-pub use backend::{LoadedBackendModel, ModelBackend, ModelSource, ModelSpec};
+pub use backend::{ModelBackend, ModelSource, ModelSpec, NativeRustBackendLoader};
 pub use cli::*;
 pub use error::{DaemonError, DaemonResult};
 pub use ffi::*;
-pub use spi::{SpiInferenceServer, SpiLlmServeSvc, SpiThreadConfig, SpiThrottle};
+pub use spi::{SpiInferenceModel, SpiInferenceServer, SpiLlmServeSvc, SpiThreadConfig, SpiThrottle};
 pub use vo::*;
 
 /// ```compile_fail
@@ -47,7 +47,7 @@ pub fn _prove_vo_is_private() {}
 pub fn _prove_std_is_private() {}
 
 /// ```compile_fail
-/// use microinfer_serve_spi::backend::LoadedBackendModel;
+/// use microinfer_serve_spi::backend::ModelSpec;
 /// ```
 #[doc(hidden)]
 pub fn _prove_backend_is_private() {}

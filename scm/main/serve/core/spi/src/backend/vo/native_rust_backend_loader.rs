@@ -2,15 +2,13 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 
-use llmmodel_loader::{DefaultLoader, LoadModel};
+use llmmodel_loader::{DefaultLoader, LoadModel, LoadedModel};
 use llmmodel_model::OptProfile;
 
-use crate::backend::default_model::DefaultModel;
 use super::{ModelSource, ModelSpec};
 
 /// Native Rust backend loader. Dispatches on `[model].source` to the
-/// SafeTensors or GGUF path of [`llmmodel_loader::DefaultLoader`],
-/// then wraps the resulting `LoadedModel` into [`DefaultModel`].
+/// SafeTensors or GGUF path of [`llmmodel_loader::DefaultLoader`].
 pub struct NativeRustBackendLoader;
 
 impl NativeRustBackendLoader {
@@ -18,7 +16,7 @@ impl NativeRustBackendLoader {
         spec: &ModelSpec,
         profile: OptProfile,
         merged_toml: &str,
-    ) -> Result<DefaultModel> {
+    ) -> Result<LoadedModel> {
         let loader = DefaultLoader::new();
         let loaded = match spec.source() {
             ModelSource::Safetensors => {
@@ -34,6 +32,6 @@ impl NativeRustBackendLoader {
                 loader.load_gguf(&PathBuf::from(path_str), profile)?
             }
         };
-        Ok(loaded.into())
+        Ok(loaded)
     }
 }

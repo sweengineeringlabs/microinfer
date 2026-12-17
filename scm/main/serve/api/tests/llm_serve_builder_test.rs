@@ -1,3 +1,13 @@
+use microinfer_serve_api::model::{
+    CompleteInferenceModelRequest, CompleteInferenceModelResponse,
+    CompleteStreamInferenceModelRequest, CompleteStreamInferenceModelResponse,
+    CompleteTurnMultimodalStreamInferenceModelRequest,
+    CompleteTurnMultimodalStreamInferenceModelResponse, CompleteTurnStreamInferenceModelRequest,
+    CompleteTurnStreamInferenceModelResponse, DecodeInferenceModelRequest,
+    DecodeInferenceModelResponse, EmbedInferenceModelRequest, EmbedInferenceModelResponse,
+    EncodeInferenceModelRequest, EncodeInferenceModelResponse, InferenceModel, ModelError,
+    ModelIdInferenceModelRequest, ModelIdInferenceModelResponse,
+};
 use microinfer_serve_api::server::{
     InferenceServer, ServeInferenceServerRequest, ServeInferenceServerResponse, ServerError,
 };
@@ -39,6 +49,34 @@ impl InferenceServer for StubServer {
     }
 }
 
+struct StubModel(&'static str);
+impl InferenceModel for StubModel {
+    fn model_id(&self, _req: ModelIdInferenceModelRequest) -> Result<ModelIdInferenceModelResponse, ModelError> {
+        Ok(ModelIdInferenceModelResponse::new(self.0.into()))
+    }
+    fn encode(&self, _req: EncodeInferenceModelRequest<'_>) -> Result<EncodeInferenceModelResponse, ModelError> {
+        Ok(EncodeInferenceModelResponse::new(vec![]))
+    }
+    fn decode(&self, _req: DecodeInferenceModelRequest<'_>) -> Result<DecodeInferenceModelResponse, ModelError> {
+        Ok(DecodeInferenceModelResponse::new(String::new()))
+    }
+    fn embed(&self, _req: EmbedInferenceModelRequest<'_>) -> Result<EmbedInferenceModelResponse, ModelError> {
+        Ok(EmbedInferenceModelResponse::new(vec![]))
+    }
+    fn complete(&self, _req: CompleteInferenceModelRequest<'_>) -> Result<CompleteInferenceModelResponse, ModelError> {
+        Ok(CompleteInferenceModelResponse::new(String::new()))
+    }
+    fn complete_stream(&self, _req: CompleteStreamInferenceModelRequest<'_>) -> Result<CompleteStreamInferenceModelResponse, ModelError> {
+        Ok(CompleteStreamInferenceModelResponse::new(String::new()))
+    }
+    fn complete_turn_stream(&self, _req: CompleteTurnStreamInferenceModelRequest<'_>) -> Result<CompleteTurnStreamInferenceModelResponse, ModelError> {
+        Ok(CompleteTurnStreamInferenceModelResponse::new(String::new()))
+    }
+    fn complete_turn_multimodal_stream(&self, _req: CompleteTurnMultimodalStreamInferenceModelRequest<'_>) -> Result<CompleteTurnMultimodalStreamInferenceModelResponse, ModelError> {
+        Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(String::new()))
+    }
+}
+
 struct StubSvc;
 impl LlmServeSvc for StubSvc {
     fn builder<S: BackendSpec>(spec: S) -> impl LlmServeBuilder<BackendSpec = S> {
@@ -53,6 +91,7 @@ impl<S: BackendSpec> LlmServeBuilder for StubBuilder<S> {
     type WithThreadConfig<C: ThreadConfig> = StubBuilder<S>;
     type WithThrottle<T: Throttle> = StubBuilder<S>;
     type WithInferenceServer<I: InferenceServer> = StubBuilder<S>;
+    type WithInferenceModel<M: InferenceModel> = StubBuilder<S>;
 
     fn with_backend_spec<S2: BackendSpec>(self, spec: S2) -> Self::WithBackendSpec<S2> {
         StubBuilder(spec)
@@ -70,6 +109,10 @@ impl<S: BackendSpec> LlmServeBuilder for StubBuilder<S> {
         self
     }
 
+    fn with_inference_model<M: InferenceModel>(self, _model: M) -> Self::WithInferenceModel<M> {
+        self
+    }
+
     fn build(self) -> Result<impl LlmServeSvc, ServeError> {
         Ok(StubSvc)
     }
@@ -78,6 +121,19 @@ impl<S: BackendSpec> LlmServeBuilder for StubBuilder<S> {
 #[test]
 fn test_with_backend_spec_happy() {
     let _b = StubSvc::builder(StubSpec("native_rust")).with_backend_spec(StubSpec("llama_cpp"));
+}
+
+#[test]
+fn test_with_inference_model_happy() {
+    let _b = StubSvc::builder(StubSpec("native_rust")).with_inference_model(StubModel("m"));
+}
+#[test]
+fn test_with_inference_model_error() {
+    let _b = StubSvc::builder(StubSpec("")).with_inference_model(StubModel(""));
+}
+#[test]
+fn test_with_inference_model_edge() {
+    let _b = StubSvc::builder(StubSpec("llama_cpp")).with_inference_model(StubModel("edge"));
 }
 #[test]
 fn test_with_backend_spec_error() {

@@ -4,16 +4,13 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use llmmodel_layers::PoolingStrategy;
 use llmmodel_model::OptProfile;
 
 use super::{LlmError, LlmTokenCallback};
-use crate::backend::LoadedBackendModel;
+use crate::backend::{ModelBackend, NativeRustBackendLoader};
 use crate::ffi::LlmHandle;
-use microinfer_generation_api::{
-    CompleteStreamTextCompleterRequest, CompleteTextCompleterRequest,
-    CompleteTurnStreamTextCompleterRequest, CompletionParams,
-};
+use crate::spi::SpiInferenceModel;
+use microinfer_serve_api::model::ModelCompletionConfig;
 
 /// C-ABI implementation backing `microinfer-ffi`.
 pub struct FfiApi;
@@ -48,17 +45,40 @@ impl FfiApi {
                 LlmError::LoadFailed
             })?;
 
-            let model = LoadedBackendModel::load(
-                loaded.app().model(),
-                profile,
-                loaded.merged_toml(),
-            )
-            .map_err(|e| {
-                log::error!("llminference_init: model load failed: {}", e);
-                LlmError::LoadFailed
-            })?;
-
-            let handle = Box::new(LlmHandle::new(model));
+            let handle = match loaded.app().model().backend() {
+                ModelBackend::NativeRust => {
+                    let model = SpiInferenceModel::from(
+                        NativeRustBackendLoader::load(
+                            loaded.app().model(),
+                            profile,
+                            loaded.merged_toml(),
+                        )
+                        .map_err(|e| {
+                            log::error!("llminference_init: model load failed: {}", e);
+                            LlmError::LoadFailed
+                        })?,
+                    );
+                    Box::new(LlmHandle::new(model))
+                }
+                #[cfg(feature = "backend-llama-cpp")]
+                ModelBackend::LlamaCpp => {
+                    let model = crate::llamacpp::LlamaCppBackendLoader::default()
+                        .load_model(loaded.app().model(), profile, loaded.merged_toml())
+                        .map_err(|e| {
+                            log::error!("llminference_init: model load failed: {}", e);
+                            LlmError::LoadFailed
+                        })?;
+                    Box::new(LlmHandle::new(model))
+                }
+                #[cfg(not(feature = "backend-llama-cpp"))]
+                other => {
+                    log::error!(
+                        "llminference_init: [model].backend = {:?} is not enabled",
+                        other
+                    );
+                    return Err(LlmError::LoadFailed);
+                }
+            };
             unsafe {
                 *out_handle = Box::into_raw(handle);
             }
@@ -76,9 +96,7 @@ impl FfiApi {
         }
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let h = unsafe { &*handle };
-            if let Ok(mut guard) = h.inner().write() {
-                let _ = guard.take();
-            }
+            h.clear();
         }));
     }
 
@@ -97,20 +115,16 @@ impl FfiApi {
             let h = unsafe { handle.as_ref() }.ok_or(LlmError::InvalidInput)?;
             let prompt_str = unsafe { Self::cstr_to_str(prompt)? };
 
-            let guard = h.inner().read().map_err(|_| LlmError::Internal)?;
-            let model = guard.as_ref().ok_or(LlmError::Destroyed)?;
-
-            let completer = model.open_text_completer();
             let max = if max_tokens == 0 { 256 } else { max_tokens as usize };
-            let params = CompletionParams::try_new(temperature, max).map_err(|_| LlmError::InvalidInput)?;
-            let output = completer
-                .complete(CompleteTextCompleterRequest::new(prompt_str, &params))
-                .map_err(|e| {
-                    log::error!("llminference_complete: generate failed: {}", e);
-                    LlmError::Runtime
-                })?
-                .text()
-                .to_owned();
+            if !temperature.is_finite() || temperature < 0.0 {
+                return Err(LlmError::InvalidInput);
+            }
+            let config = ModelCompletionConfig::try_new(temperature, max, 40, 0.9, 1.0, None, None, false, false)
+                .map_err(|_| LlmError::InvalidInput)?;
+            let output = h.complete(prompt_str, config).map_err(|e| {
+                log::error!("llminference_complete: generate failed: {}", e);
+                LlmError::Runtime
+            })?;
 
             let cs = CString::new(output).map_err(|_| LlmError::Internal)?;
             unsafe {
@@ -135,25 +149,21 @@ impl FfiApi {
             let h = unsafe { handle.as_ref() }.ok_or(LlmError::InvalidInput)?;
             let prompt_str = unsafe { Self::cstr_to_str(prompt)? };
 
-            let guard = h.inner().read().map_err(|_| LlmError::Internal)?;
-            let model = guard.as_ref().ok_or(LlmError::Destroyed)?;
-
-            let completer = model.open_text_completer();
             let max = if max_tokens == 0 { 256 } else { max_tokens as usize };
-            let params = CompletionParams::try_new(temperature, max).map_err(|_| LlmError::InvalidInput)?;
+            if !temperature.is_finite() || temperature < 0.0 {
+                return Err(LlmError::InvalidInput);
+            }
+            let config = ModelCompletionConfig::try_new(temperature, max, 40, 0.9, 1.0, None, None, false, false)
+                .map_err(|_| LlmError::InvalidInput)?;
 
             let messages: [(&str, &str); 1] = [("user", prompt_str)];
             let (tx, _rx) = std::sync::mpsc::channel();
-            let output = completer
-                .complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
-                    &messages, &params, tx,
-                ))
+            let output = h
+                .complete_turn_stream(&messages, config, tx)
                 .map_err(|e| {
                     log::error!("llminference_complete_chat: generate_turn_stream failed: {}", e);
                     LlmError::Runtime
-                })?
-                .text()
-                .to_owned();
+                })?;
 
             let cs = CString::new(output).map_err(|_| LlmError::Internal)?;
             unsafe {
@@ -180,27 +190,22 @@ impl FfiApi {
             let prompt_str = unsafe { Self::cstr_to_str(prompt)? };
             let cb = callback;
 
-            let guard = h.inner().read().map_err(|_| LlmError::Internal)?;
-            let model = guard.as_ref().ok_or(LlmError::Destroyed)?;
-
             struct Ctx(*mut c_void);
             unsafe impl Send for Ctx {}
             let ctx = Ctx(user_data);
 
-            let tokenizer = model.tokenizer();
-            let completer = model.open_text_completer();
             let max = if max_tokens == 0 { 256 } else { max_tokens as usize };
-            let params = CompletionParams::try_new(temperature, max).map_err(|_| LlmError::InvalidInput)?;
+            if !temperature.is_finite() || temperature < 0.0 {
+                return Err(LlmError::InvalidInput);
+            }
+            let config = ModelCompletionConfig::try_new(temperature, max, 40, 0.9, 1.0, None, None, false, false)
+                .map_err(|_| LlmError::InvalidInput)?;
 
             let (tx, rx) = std::sync::mpsc::channel();
             let res = std::thread::scope(|s| {
-                let handle = s.spawn(move || {
-                    completer.complete_stream(CompleteStreamTextCompleterRequest::new(
-                        prompt_str, &params, tx,
-                    ))
-                });
+                let handle = s.spawn(move || h.complete_stream(prompt_str, config, tx));
                 while let Ok(token_id) = rx.recv() {
-                    let piece = match tokenizer.decode(&[token_id]) {
+                    let piece = match h.decode(&[token_id]) {
                         Ok(s) => s,
                         Err(e) => {
                             log::warn!(
@@ -229,7 +234,7 @@ impl FfiApi {
                 }
                 drop(rx);
                 handle.join().unwrap_or_else(|_| {
-                    Err(microinfer_generation_api::GenerationError::Generation(
+                    Err(microinfer_serve_api::model::ModelError::Execution(
                         "complete_stream worker panicked".into(),
                     ))
                 })
@@ -257,20 +262,15 @@ impl FfiApi {
             let h = unsafe { handle.as_ref() }.ok_or(LlmError::InvalidInput)?;
             let text_str = unsafe { Self::cstr_to_str(text)? };
 
-            let guard = h.inner().read().map_err(|_| LlmError::Internal)?;
-            let model = guard.as_ref().ok_or(LlmError::Destroyed)?;
-
-            let ids = model.tokenizer().encode(text_str).map_err(|e| {
+            let ids = h.encode(text_str).map_err(|e| {
                 log::error!("llminference_embed: tokenize failed: {}", e);
                 LlmError::Runtime
             })?;
 
-            let vec = model
-                .embed(&ids, PoolingStrategy::Mean)
-                .map_err(|e| {
-                    log::error!("llminference_embed: embed failed: {}", e);
-                    LlmError::Runtime
-                })?;
+            let vec = h.embed(&ids).map_err(|e| {
+                log::error!("llminference_embed: embed failed: {}", e);
+                LlmError::Runtime
+            })?;
             let dim = vec.len();
             let mut boxed = vec.into_boxed_slice();
             let p = boxed.as_mut_ptr();
@@ -297,10 +297,7 @@ impl FfiApi {
             let h = unsafe { handle.as_ref() }.ok_or(LlmError::InvalidInput)?;
             let text_str = unsafe { Self::cstr_to_str(text)? };
 
-            let guard = h.inner().read().map_err(|_| LlmError::Internal)?;
-            let model = guard.as_ref().ok_or(LlmError::Destroyed)?;
-
-            let ids = model.tokenizer().encode(text_str).map_err(|e| {
+            let ids = h.encode(text_str).map_err(|e| {
                 log::error!("llminference_tokenize: tokenize failed: {}", e);
                 LlmError::Runtime
             })?;
@@ -329,9 +326,7 @@ impl FfiApi {
         Self::wrap(|| {
             let h = unsafe { handle.as_ref() }.ok_or(LlmError::InvalidInput)?;
             let text_str = unsafe { Self::cstr_to_str(text)? };
-            let guard = h.inner().read().map_err(|_| LlmError::Internal)?;
-            let model = guard.as_ref().ok_or(LlmError::Destroyed)?;
-            let ids = model.tokenizer().encode(text_str).map_err(|e| {
+            let ids = h.encode(text_str).map_err(|e| {
                 log::error!("llminference_token_count: tokenize failed: {}", e);
                 LlmError::Runtime
             })?;

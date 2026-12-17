@@ -59,8 +59,19 @@ use llama_cpp_2::mtmd::{
     MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText, mtmd_default_marker,
 };
 use llama_cpp_2::token::LlamaToken;
-use microinfer_serve_spi::{Model, ModelSource, ModelSpec};
-use microinfer_generation_api::{CompletionParams, GenerationError, GenerationResult};
+use crate::backend::{ModelSource, ModelSpec};
+use microinfer_generation_api::{CompletionParams, GenerationError, GenerationResult, ToolCallConstraint};
+use microinfer_serve_api::model::{
+    CompleteInferenceModelRequest, CompleteInferenceModelResponse,
+    CompleteStreamInferenceModelRequest, CompleteStreamInferenceModelResponse,
+    CompleteTurnMultimodalStreamInferenceModelRequest,
+    CompleteTurnMultimodalStreamInferenceModelResponse, CompleteTurnStreamInferenceModelRequest,
+    CompleteTurnStreamInferenceModelResponse, DecodeInferenceModelRequest,
+    DecodeInferenceModelResponse, EmbedInferenceModelRequest, EmbedInferenceModelResponse,
+    EncodeInferenceModelRequest, EncodeInferenceModelResponse, InferenceModel,
+    ModelCompletionConfig, ModelError as ServeModelError, ModelIdInferenceModelRequest,
+    ModelIdInferenceModelResponse, PoolingMode,
+};
 use llmmodel_layers::PoolingStrategy;
 use llmmodel_model::{ModelError, ModelResult, OptProfile};
 use llmmodel_tokenizer::{Tokenizer, TokenizerResult};
@@ -177,11 +188,11 @@ impl LlamaCppModel {
         })
     }
 
-    pub fn acquire_context(&self) -> Result<PooledContext<'_>, GenerationError> {
+    fn acquire_context(&self) -> Result<PooledContext<'_>, GenerationError> {
         self.acquire_context_for_tokens(&[])
     }
 
-    pub fn acquire_context_for_tokens(
+    fn acquire_context_for_tokens(
         &self,
         prompt_tokens: &[LlamaToken],
     ) -> Result<PooledContext<'_>, GenerationError> {
@@ -213,7 +224,7 @@ impl LlamaCppModel {
     /// Pre-warm the context pool: allocate one context and run a single-token
     /// decode pass so the first real request doesn't pay context-allocation +
     /// JIT cost. The warmed context is returned to the pool on success.
-    pub fn warmup(&self) {
+    fn warmup(&self) {
         let start = std::time::Instant::now();
         let mut owned = match self.build_context() {
             Ok(c) => c,
@@ -240,20 +251,135 @@ impl LlamaCppModel {
     }
 }
 
-impl LlamaCppModel {
-    pub fn model_id_str(&self) -> &str {
-        &self.model_id
+impl InferenceModel for LlamaCppModel {
+    fn model_id(
+        &self,
+        _req: ModelIdInferenceModelRequest,
+    ) -> std::result::Result<ModelIdInferenceModelResponse, ServeModelError> {
+        Ok(ModelIdInferenceModelResponse::new(self.model_id.clone()))
     }
 
-    pub fn open_completer(&self) -> Box<dyn TextCompleter + '_> {
-        Box::new(LlamaCppTextCompleter {
+    fn encode(
+        &self,
+        req: EncodeInferenceModelRequest<'_>,
+    ) -> std::result::Result<EncodeInferenceModelResponse, ServeModelError> {
+        let tokens = Tokenizer::encode(self, req.text())
+            .map_err(|e| ServeModelError::Tokenizer(e.to_string()))?;
+        Ok(EncodeInferenceModelResponse::new(tokens))
+    }
+
+    fn decode(
+        &self,
+        req: DecodeInferenceModelRequest<'_>,
+    ) -> std::result::Result<DecodeInferenceModelResponse, ServeModelError> {
+        let text = Tokenizer::decode(self, req.tokens())
+            .map_err(|e| ServeModelError::Tokenizer(e.to_string()))?;
+        Ok(DecodeInferenceModelResponse::new(text))
+    }
+
+    fn embed(
+        &self,
+        req: EmbedInferenceModelRequest<'_>,
+    ) -> std::result::Result<EmbedInferenceModelResponse, ServeModelError> {
+        let strategy = match req.pooling() {
+            PoolingMode::Mean => PoolingStrategy::Mean,
+            PoolingMode::Cls => PoolingStrategy::Cls,
+        };
+        let out = self
+            .embed(req.token_ids(), strategy)
+            .map_err(|e| ServeModelError::Execution(e.to_string()))?;
+        Ok(EmbedInferenceModelResponse::new(out))
+    }
+
+    fn complete(
+        &self,
+        req: CompleteInferenceModelRequest<'_>,
+    ) -> std::result::Result<CompleteInferenceModelResponse, ServeModelError> {
+        let params = Self::to_params(req.config());
+        let c = LlamaCppTextCompleter {
             model: self,
             template: self.template.as_ref(),
-        })
+        };
+        let text = c
+            .run_decode(req.prompt(), true, &params, None)
+            .map_err(|e| ServeModelError::Execution(e.to_string()))?;
+        Ok(CompleteInferenceModelResponse::new(text))
+    }
+
+    fn complete_stream(
+        &self,
+        req: CompleteStreamInferenceModelRequest<'_>,
+    ) -> std::result::Result<CompleteStreamInferenceModelResponse, ServeModelError> {
+        let params = Self::to_params(req.config());
+        let c = LlamaCppTextCompleter {
+            model: self,
+            template: self.template.as_ref(),
+        };
+        let tx = req.token_tx().clone();
+        let mut cb = |tok: u32| tx.send(tok).is_ok();
+        let text = c
+            .run_decode(req.prompt(), true, &params, Some(&mut cb))
+            .map_err(|e| ServeModelError::Execution(e.to_string()))?;
+        Ok(CompleteStreamInferenceModelResponse::new(text))
+    }
+
+    fn complete_turn_stream(
+        &self,
+        req: CompleteTurnStreamInferenceModelRequest<'_>,
+    ) -> std::result::Result<CompleteTurnStreamInferenceModelResponse, ServeModelError> {
+        let params = Self::to_params(req.config());
+        let c = LlamaCppTextCompleter {
+            model: self,
+            template: self.template.as_ref(),
+        };
+        let prompt = c
+            .format_chat_prompt(req.messages())
+            .map_err(|e| ServeModelError::Execution(e.to_string()))?;
+        let tx = req.token_tx().clone();
+        let mut cb = |tok: u32| tx.send(tok).is_ok();
+        let text = c
+            .run_decode(&prompt, false, &params, Some(&mut cb))
+            .map_err(|e| ServeModelError::Execution(e.to_string()))?;
+        Ok(CompleteTurnStreamInferenceModelResponse::new(text))
+    }
+
+    fn complete_turn_multimodal_stream(
+        &self,
+        req: CompleteTurnMultimodalStreamInferenceModelRequest<'_>,
+    ) -> std::result::Result<CompleteTurnMultimodalStreamInferenceModelResponse, ServeModelError> {
+        let params = Self::to_params(req.config());
+        let c = LlamaCppTextCompleter {
+            model: self,
+            template: self.template.as_ref(),
+        };
+        let tx = req.token_tx().clone();
+        let mut cb = |tok: u32| tx.send(tok).is_ok();
+        let text = c
+            .run_multimodal_decode(req.messages(), req.images(), &params, Some(&mut cb))
+            .map_err(|e| ServeModelError::Execution(e.to_string()))?;
+        Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(text))
     }
 }
 
-// `impl Model for LlamaCppModel` lives in `crate::llamacpp::spi::std_model`.
+impl LlamaCppModel {
+    fn to_params(cfg: &ModelCompletionConfig) -> CompletionParams {
+        let constraint = if cfg.tool_xml() {
+            ToolCallConstraint::try_new(true, cfg.tool_required()).ok()
+        } else {
+            None
+        };
+        CompletionParams::from_parts(
+            cfg.temperature(),
+            cfg.max_tokens(),
+            Some(cfg.top_k()),
+            Some(cfg.top_p()),
+            Some(cfg.repetition_penalty()),
+            cfg.deadline(),
+            cfg.spec_ngram(),
+            constraint,
+        )
+    }
+}
 
 impl Tokenizer for LlamaCppModel {
     fn encode(&self, text: &str) -> TokenizerResult<Vec<u32>> {
@@ -293,7 +419,7 @@ pub(crate) struct LlamaCppTextCompleter<'a> {
 }
 
 impl LlamaCppTextCompleter<'_> {
-    pub fn run_decode(
+    fn run_decode(
         &self,
         prompt: &str,
         add_special: bool,
@@ -390,7 +516,7 @@ impl LlamaCppTextCompleter<'_> {
         res
     }
 
-    pub fn decode_loop(
+    fn decode_loop(
         &self,
         ctx: &mut LlamaContext<'static>,
         start_pos: i32,
@@ -455,7 +581,7 @@ impl LlamaCppTextCompleter<'_> {
         Ok(out)
     }
 
-    pub fn format_chat_prompt(&self, messages: &[(&str, &str)]) -> GenerationResult<String> {
+    fn format_chat_prompt(&self, messages: &[(&str, &str)]) -> GenerationResult<String> {
         let template = self.template.ok_or_else(|| {
             GenerationError::Generation(
                 "llama_cpp backend: GGUF file has no embedded chat template; \
@@ -508,7 +634,7 @@ impl LlamaCppTextCompleter<'_> {
 }
 
 impl LlamaCppModel {
-    pub fn format_gemma4_turns(messages: &[(&str, &str)]) -> String {
+    fn format_gemma4_turns(messages: &[(&str, &str)]) -> String {
         let mut out = String::new();
         for (role, content) in messages {
             let mapped = if *role == "assistant" { "model" } else { *role };
@@ -520,7 +646,7 @@ impl LlamaCppModel {
 }
 
 impl LlamaCppTextCompleter<'_> {
-    pub fn run_multimodal_decode(
+    fn run_multimodal_decode(
         &self,
         messages: &[(&str, &str)],
         images: &[&[u8]],
@@ -599,12 +725,12 @@ impl LlamaCppTextCompleter<'_> {
 }
 
 impl LlamaCppModel {
-    pub fn common_prefix_len(a: &[LlamaToken], b: &[LlamaToken]) -> usize {
+    fn common_prefix_len(a: &[LlamaToken], b: &[LlamaToken]) -> usize {
         a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
     }
 
     /// Greedy sampler. Returns the token id with the highest logit.
-    pub fn argmax(logits: &[f32]) -> i32 {
+    fn argmax(logits: &[f32]) -> i32 {
         let mut best_i: i32 = 0;
         let mut best_v: f32 = f32::NEG_INFINITY;
         for (i, &v) in logits.iter().enumerate() {
@@ -650,7 +776,7 @@ pub(crate) struct TomlConfig {
 }
 
 impl LlamaCppModel {
-    pub fn parse_kv_cache_type(s: &str) -> llama_cpp_2::context::params::KvCacheType {
+    fn parse_kv_cache_type(s: &str) -> llama_cpp_2::context::params::KvCacheType {
         use llama_cpp_2::context::params::KvCacheType;
         match s.to_lowercase().as_str() {
             "f32"  => KvCacheType::F32,
@@ -666,14 +792,14 @@ impl LlamaCppModel {
     }
 
     /// Parse llama.cpp-specific config from the merged application.toml.
-    pub fn read_llamacpp_config(merged_toml: &str) -> LlamaCppConfig {
+    fn read_llamacpp_config(merged_toml: &str) -> LlamaCppConfig {
         toml::from_str::<TomlConfig>(merged_toml)
             .ok()
             .and_then(|c| c.model)
             .unwrap_or_default()
     }
 
-    pub fn load(
+    pub(crate) fn load(
         backend: Arc<LlamaBackend>,
         spec: &ModelSpec,
         profile: OptProfile,

@@ -7,7 +7,8 @@ use microinfer_serve_api::server::{
 use microinfer_serve_api::thread_config::ThreadConfig;
 use microinfer_serve_api::throttle::Throttle;
 
-use super::super::{SpiThreadConfig, SpiThrottle};
+use super::super::{SpiInferenceModel, SpiThreadConfig, SpiThrottle};
+use crate::backend::{ModelBackend, NativeRustBackendLoader};
 use crate::cli::InferCli;
 use crate::vo::{AppState, LoadedConfig, RuntimeServer, ServeArgs};
 
@@ -45,9 +46,7 @@ impl InferenceServer for SpiInferenceServer {
             let _ = profile.apply();
             let _ = SpiThreadConfig::default().apply();
 
-            let model = InferCli::load_model(&app_cfg, profile, &loader)
-                .map_err(|e| ServerError::Config(format!("model load failed: {e}")))?;
-            let model_id = model.model_id().to_string();
+            let merged_toml = LoadedConfig::load_merged_toml(&loader);
             let throttle: SpiThrottle = InferCli::build_throttle(&app_cfg)
                 .map_err(|e| ServerError::Config(format!("throttle failed: {e}")))?;
             let request_timeout = if app_cfg.generation().request_timeout_secs() == 0 {
@@ -58,17 +57,52 @@ impl InferenceServer for SpiInferenceServer {
                 ))
             };
             let _cap = throttle.capacity();
-            let state = Arc::new(AppState::new(
-                model,
-                throttle,
-                request_timeout,
-                app_cfg.generation().spec_ngram(),
-                app_cfg.generation().max_batch_size(),
-            ));
             let bind = format!("{}:{}", app_cfg.server().host(), app_cfg.server().port());
-            RuntimeServer::run_server(state, bind)
-                .await
-                .map_err(|e| ServerError::Backend(Box::new(e)))?;
+            let model_id = app_cfg.model().id().unwrap_or("local").to_string();
+            match app_cfg.model().backend() {
+                ModelBackend::NativeRust => {
+                    let loaded = NativeRustBackendLoader::load(
+                        app_cfg.model(),
+                        profile,
+                        &merged_toml,
+                    )
+                    .map_err(|e| ServerError::Config(format!("model load failed: {e}")))?;
+                    let model = SpiInferenceModel::from(loaded);
+                    let state = Arc::new(AppState::new(
+                        model,
+                        throttle,
+                        request_timeout,
+                        app_cfg.generation().spec_ngram(),
+                        app_cfg.generation().max_batch_size(),
+                    ));
+                    RuntimeServer::run_server(state, bind)
+                        .await
+                        .map_err(|e| ServerError::Backend(Box::new(e)))?;
+                }
+                #[cfg(feature = "backend-llama-cpp")]
+                ModelBackend::LlamaCpp => {
+                    let model = crate::llamacpp::LlamaCppBackendLoader::default()
+                        .load_model(app_cfg.model(), profile, &merged_toml)
+                        .map_err(|e| ServerError::Config(format!("model load failed: {e}")))?;
+                    let state = Arc::new(AppState::new(
+                        model,
+                        throttle,
+                        request_timeout,
+                        app_cfg.generation().spec_ngram(),
+                        app_cfg.generation().max_batch_size(),
+                    ));
+                    RuntimeServer::run_server(state, bind)
+                        .await
+                        .map_err(|e| ServerError::Backend(Box::new(e)))?;
+                }
+                #[cfg(not(feature = "backend-llama-cpp"))]
+                other => {
+                    return Err(ServerError::Config(format!(
+                        "[model].backend = {:?} is not enabled",
+                        other
+                    )));
+                }
+            }
             Ok(ServeInferenceServerResponse::new(model_id))
         })
     }

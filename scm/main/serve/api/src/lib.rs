@@ -5,6 +5,7 @@
 
 mod builder;
 mod error;
+pub mod model;
 pub mod server;
 pub mod thread_config;
 pub mod throttle;

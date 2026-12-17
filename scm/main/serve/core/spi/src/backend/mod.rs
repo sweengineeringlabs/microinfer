@@ -6,9 +6,6 @@
 //! Model-selection config VOs (`ModelSpec`, `ModelSource`, `ModelBackend`)
 //! and [`LoadedBackendModel`] for `llmserve`.
 
-mod default_model;
-mod loaded_backend_model;
 mod vo;
 
-pub use loaded_backend_model::LoadedBackendModel;
-pub use vo::{ModelBackend, ModelSource, ModelSpec};
+pub use vo::{ModelBackend, ModelSource, ModelSpec, NativeRustBackendLoader};

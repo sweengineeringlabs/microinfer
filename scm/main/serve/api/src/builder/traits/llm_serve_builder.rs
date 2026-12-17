@@ -1,4 +1,5 @@
 use crate::builder::error::BuilderError;
+use crate::model::InferenceModel;
 use crate::server::InferenceServer;
 use crate::thread_config::ThreadConfig;
 use crate::throttle::Throttle;
@@ -30,6 +31,12 @@ use crate::traits::{BackendSpec, LlmServeSvc};
 ///     let _ = b.with_inference_server(42u32);
 /// }
 /// ```
+/// ```compile_fail
+/// use microinfer_serve_api::LlmServeBuilder;
+/// fn bad<B: LlmServeBuilder>(b: B) {
+///     let _ = b.with_inference_model(42u32);
+/// }
+/// ```
 pub trait LlmServeBuilder: Sized {
     /// Installed [`BackendSpec`] slot type.
     type BackendSpec: BackendSpec;
@@ -41,6 +48,8 @@ pub trait LlmServeBuilder: Sized {
     type WithThrottle<T: Throttle>: LlmServeBuilder<BackendSpec = Self::BackendSpec>;
     /// Type-changing builder state after attaching an [`InferenceServer`].
     type WithInferenceServer<I: InferenceServer>: LlmServeBuilder<BackendSpec = Self::BackendSpec>;
+    /// Type-changing builder state after attaching an [`InferenceModel`].
+    type WithInferenceModel<M: InferenceModel>: LlmServeBuilder<BackendSpec = Self::BackendSpec>;
 
     /// Attach a [`BackendSpec`] capability.
     fn with_backend_spec<S: BackendSpec>(self, spec: S) -> Self::WithBackendSpec<S>;
@@ -53,6 +62,9 @@ pub trait LlmServeBuilder: Sized {
 
     /// Attach an [`InferenceServer`] capability.
     fn with_inference_server<I: InferenceServer>(self, server: I) -> Self::WithInferenceServer<I>;
+
+    /// Attach an [`InferenceModel`] capability.
+    fn with_inference_model<M: InferenceModel>(self, model: M) -> Self::WithInferenceModel<M>;
 
     /// Build and validate the assembled [`LlmServeSvc`].
     fn build(self) -> Result<impl LlmServeSvc, BuilderError>;

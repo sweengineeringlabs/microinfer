@@ -4,8 +4,8 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 
-use configbuilder::SectionLoaderImpl;
-use crate::backend::{LoadedBackendModel, ModelBackend, ModelSource, ModelSpec};
+use crate::backend::{ModelBackend, ModelSource, ModelSpec, NativeRustBackendLoader};
+use microinfer_serve_api::model::{InferenceModel, ModelIdInferenceModelRequest};
 use microinfer_serve_api::thread_config::ThreadConfig;
 use llmmodel_model::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
@@ -14,7 +14,7 @@ use crate::vo::{
     AppConfig, AppState, LoadReport, LoadedConfig, RuntimeServer, SemaphoreThrottleSpec,
     ServeArgs, ServerConfig, ThrottleSpec,
 };
-use crate::spi::SpiThrottle;
+use crate::spi::{SpiInferenceModel, SpiThrottle};
 use microinfer_serve_api::throttle::Throttle;
 
 /// `infer` — inference HTTP daemon CLI.
@@ -86,8 +86,7 @@ impl InferCli {
             tracing::debug!("thread_cfg.apply(): {}", e);
         }
 
-        let model = Self::load_model(&app_cfg, profile, &loader)?;
-        let model_id = model.model_id().to_string();
+        let merged_toml = LoadedConfig::load_merged_toml(&loader);
         let throttle = Self::build_throttle(&app_cfg)?;
 
         let request_timeout = if app_cfg.generation().request_timeout_secs() == 0 {
@@ -95,6 +94,47 @@ impl InferCli {
         } else {
             Some(Duration::from_secs(app_cfg.generation().request_timeout_secs()))
         };
+
+        match app_cfg.model().backend() {
+            ModelBackend::NativeRust => {
+                tracing::info!("Model backend: native_rust");
+                let model = SpiInferenceModel::from(NativeRustBackendLoader::load(
+                    app_cfg.model(),
+                    profile,
+                    &merged_toml,
+                )?);
+                Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
+            }
+            #[cfg(feature = "backend-llama-cpp")]
+            ModelBackend::LlamaCpp => {
+                tracing::info!("Model backend: llama_cpp");
+                let model = crate::llamacpp::LlamaCppBackendLoader::default().load_model(
+                    app_cfg.model(),
+                    profile,
+                    &merged_toml,
+                )?;
+                Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
+            }
+            #[cfg(not(feature = "backend-llama-cpp"))]
+            other => bail!(
+                "[model].backend = {:?} is not registered — rebuild with the \
+                 appropriate feature flag (e.g. --features backend-llama-cpp)",
+                other
+            ),
+        }
+    }
+
+    pub async fn serve_loaded_model<M: InferenceModel + 'static>(
+        model: M,
+        app_cfg: &AppConfig,
+        throttle: SpiThrottle,
+        request_timeout: Option<Duration>,
+    ) -> Result<()> {
+        let model_id = model
+            .model_id(ModelIdInferenceModelRequest::new())
+            .map_err(|e| anyhow::anyhow!("model_id failed: {}", e))?
+            .id()
+            .to_string();
 
         tracing::info!(
             "infer: model='{}', max_concurrent={}, request_timeout={}",
@@ -131,15 +171,6 @@ impl InferCli {
                 other
             ),
         }
-    }
-
-    pub fn load_model(
-        cfg: &AppConfig,
-        profile: OptProfile,
-        section_loader: &SectionLoaderImpl,
-    ) -> Result<LoadedBackendModel> {
-        let merged_toml = LoadedConfig::load_merged_toml(section_loader);
-        LoadedBackendModel::load(cfg.model(), profile, &merged_toml)
     }
 
     pub fn build_throttle(cfg: &AppConfig) -> Result<SpiThrottle> {

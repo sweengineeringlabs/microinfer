@@ -5,7 +5,7 @@ use crate::backend::ModelSpec;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llmmodel_model::OptProfile;
 
-use crate::llamacpp::LlamaCppModel;
+use crate::spi::LlamaCppModel;
 
 /// Loads GGUF models via `llama-cpp-2`.
 #[derive(Default)]

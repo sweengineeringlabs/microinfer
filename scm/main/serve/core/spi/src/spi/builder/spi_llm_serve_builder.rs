@@ -1,3 +1,4 @@
+use microinfer_serve_api::model::InferenceModel;
 use microinfer_serve_api::server::InferenceServer;
 use microinfer_serve_api::thread_config::ThreadConfig;
 use microinfer_serve_api::throttle::Throttle;
@@ -20,6 +21,7 @@ impl<S: BackendSpec> LlmServeBuilder for SpiLlmServeBuilder<S> {
     type WithThreadConfig<C: ThreadConfig> = SpiLlmServeBuilder<S>;
     type WithThrottle<T: Throttle> = SpiLlmServeBuilder<S>;
     type WithInferenceServer<I: InferenceServer> = SpiLlmServeBuilder<S>;
+    type WithInferenceModel<M: InferenceModel> = SpiLlmServeBuilder<S>;
 
     fn with_backend_spec<S2: BackendSpec>(self, spec: S2) -> Self::WithBackendSpec<S2> {
         SpiLlmServeBuilder(spec)
@@ -34,6 +36,10 @@ impl<S: BackendSpec> LlmServeBuilder for SpiLlmServeBuilder<S> {
     }
 
     fn with_inference_server<I: InferenceServer>(self, _server: I) -> Self::WithInferenceServer<I> {
+        self
+    }
+
+    fn with_inference_model<M: InferenceModel>(self, _model: M) -> Self::WithInferenceModel<M> {
         self
     }
 
