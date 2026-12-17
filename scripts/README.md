@@ -2,7 +2,7 @@
 
 Unified interactive client and apples-to-apples benchmark suite targeting any OpenAI-compatible `/v1/chat/completions` endpoint.
 
-## Script
+## Scripts
 
 - **`inference_engine.py`** — Single consolidated client supporting:
   - **Interactive arrow-key dropdowns (`↑`/`↓` + `Enter`, `←`/`→` pagination, `/` live search, `Backspace` edit, `Esc` clear, `1-9` quick select, graceful `Ctrl+C` exit):**
@@ -15,6 +15,9 @@ Unified interactive client and apples-to-apples benchmark suite targeting any Op
        - For `ollama`: paginated, searchable dropdown of `ollama list` models.
     3. **Task Mode:** `chat / essay` (token-by-token SSE streaming, `max_tokens=4096` default) or `tool_call` (non-streaming agentic loop with `run_shell`, `read_file`, `write_file`, `edit_file`, `list_files`, up to `6` rounds).
   - **Benchmark Mode (`--bench` or menu option `4`):** sequential apples-to-apples comparison across backends with progress bar and `display` / `json` / `html` / `all` reports.
+
+- **`benches/three_way_backend_bench.py`** — Automated 3-way multi-turn `tool_call` (`"hi"`, `"how you doing?"`) + `GET /v1/bench` + individual-agent `@Architect hi` / `@Reviewer hi` dialogue benchmark runner.
+- **`benches/ffi_bench.py`** — FFI C-ABI direct benchmark script (moved from `examples/ffi/bench.py`).
 
 ## Starting `inf serve`
 
@@ -50,4 +53,10 @@ python3 inference_engine.py --bench --suite tool_call --bench-backends all --lla
 # Single-backend non-interactive runs
 python3 inference_engine.py --suite tool_call --backend native_rust --workdir ~/workspace/llmodel -p "Run pwd using run_shell"
 python3 inference_engine.py --suite essay --backend ollama --model nvidia-nemotron-3.5-bolt-e4b-q8_0 --max-tokens 128
+
+# 3-way multi-turn + WorkloadEngine /v1/bench + dialogue individual-agent suite
+python3 scripts/benches/three_way_backend_bench.py --out /tmp/bench_3way_result.json
+
+# FFI C-ABI benchmark
+python3 scripts/benches/ffi_bench.py --count 10 --prompt "Hello" --json
 ```
