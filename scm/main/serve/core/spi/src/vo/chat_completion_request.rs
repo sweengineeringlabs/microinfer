@@ -90,11 +90,11 @@ impl ChatCompletionRequest {
         self.tool_choice.as_ref()
     }
 
-    fn default_max_tokens() -> usize {
+    pub fn default_max_tokens() -> usize {
         4096
     }
 
-    fn default_temperature() -> f32 {
+    pub fn default_temperature() -> f32 {
         0.8
     }
 }

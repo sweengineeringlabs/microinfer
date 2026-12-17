@@ -23,11 +23,11 @@ impl ServerConfig {
         self.port
     }
 
-    fn default_host() -> String {
+    pub fn default_host() -> String {
         "127.0.0.1".into()
     }
 
-    fn default_port() -> u16 {
+    pub fn default_port() -> u16 {
         8080
     }
 }

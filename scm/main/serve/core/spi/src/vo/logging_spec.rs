@@ -12,7 +12,7 @@ impl LoggingSpec {
         &self.level
     }
 
-    fn default_log_level() -> String {
+    pub fn default_log_level() -> String {
         "info".into()
     }
 }

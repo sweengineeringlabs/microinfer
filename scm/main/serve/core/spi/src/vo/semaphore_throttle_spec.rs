@@ -16,7 +16,7 @@ impl SemaphoreThrottleSpec {
         self.max_concurrent
     }
 
-    fn default_max_concurrent() -> usize {
+    pub fn default_max_concurrent() -> usize {
         2
     }
 }

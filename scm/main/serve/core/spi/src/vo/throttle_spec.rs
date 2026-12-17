@@ -29,7 +29,7 @@ impl ThrottleSpec {
         &self.semaphore
     }
 
-    fn default_throttle_provider() -> String {
+    pub fn default_throttle_provider() -> String {
         "semaphore".into()
     }
 }

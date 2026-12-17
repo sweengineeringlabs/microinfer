@@ -25,11 +25,11 @@ impl RuntimeSpec {
         &self.bench_workload
     }
 
-    fn default_opt_profile() -> String {
+    pub fn default_opt_profile() -> String {
         "optimized".into()
     }
 
-    fn default_bench_workload() -> String {
+    pub fn default_bench_workload() -> String {
         "disabled".into()
     }
 }

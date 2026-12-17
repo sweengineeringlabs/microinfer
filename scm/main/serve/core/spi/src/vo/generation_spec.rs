@@ -25,7 +25,7 @@ impl GenerationSpec {
         self.max_batch_size
     }
 
-    fn default_max_batch_size() -> usize {
+    pub fn default_max_batch_size() -> usize {
         4
     }
 }

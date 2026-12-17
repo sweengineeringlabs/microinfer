@@ -4,7 +4,8 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use llmmodel_tokenizer::{BpeTokenizer, ByteTokenizer, GgufTokenizer, HFTokenizer};
 
-use super::tokenizer_args::{TokenizerArgs, TokenizerCommand};
+use super::tokenizer_args::TokenizerArgs;
+use super::tokenizer_command::TokenizerCommand;
 
 /// Tokenizer backend selection (exactly one required).
 #[derive(Args)]
@@ -28,7 +29,7 @@ pub struct Backend {
 }
 
 impl Backend {
-    pub(super) fn run(&self, command: &TokenizerCommand) -> Result<()> {
+    pub fn run(&self, command: &TokenizerCommand) -> Result<()> {
         if let Some(path) = &self.gguf {
             eprintln!("Loading GGUF tokenizer from {}", path.display());
             let gguf_file = llmmodel_gguf::GGUFFile::parse_header(path)
