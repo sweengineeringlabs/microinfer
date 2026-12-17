@@ -7,12 +7,15 @@ use llmmodel_tokenizer::Tokenizer;
 use swe_ml_tensor::{DType, Tensor, f32_vec_to_bytes};
 
 use microinfer_generation_api::{CompletionParams, GenerationError, GenerationResult, ToolCallConstraint};
-use super::{PrefixCacheEntry, SamplingBuffer, SharedPrefixCache, TemplateSegment};
+use microinfer_prefix_cache_api::{
+    PrefixCache, StorePrefixCacheRequest, TakeLongestPrefixPrefixCacheRequest,
+};
+use super::{PrefixCacheEntry, SamplingBuffer, TemplateSegment};
 /// High-level generator combining a model, tokenizer, and sampling parameters.
 ///
 /// Supports greedy/sampling generation, streaming output, beam search, and
 /// chat template application.
-pub struct Generator<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> {
+pub struct Generator<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> {
     model: &'a M,
     tokenizer: &'a T,
     temperature: f32,
@@ -30,12 +33,12 @@ pub struct Generator<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync +
     /// Optional `(ngram_size, draft_k)` for greedy prompt-lookup speculative decoding.
     speculative_ngram: Option<(usize, usize)>,
     /// Optional shared KV/SSM prefix cache across requests.
-    prefix_cache: Option<SharedPrefixCache>,
+    prefix_cache: Option<C>,
     /// Optional logit-level tool-call tag/closure guard.
     tool_constraint: Option<ToolCallConstraint>,
 }
 
-impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generator<'a, M, T> {
+impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> Generator<'a, M, T, C> {
     pub fn new(
         model: &'a M,
         tokenizer: &'a T,
@@ -70,7 +73,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generat
         bos_token_id: Option<u32>,
         chat_template: Option<String>,
         context_len_override: Option<usize>,
-        prefix_cache: Option<SharedPrefixCache>,
+        prefix_cache: Option<C>,
     ) -> Self {
         Self {
             model,
@@ -903,8 +906,12 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generat
         let prompt_len = tokens.len();
         let mut reuse_start = 0usize;
         let mut cache = if let Some(ref pc) = self.prefix_cache {
-            if let Some(entry) = pc.lock().ok().and_then(|mut g| g.take()) {
-                let (entry_tokens, mut c, entry_snap) = entry.into_parts();
+            if let Some((entry_tokens, entry)) = pc
+                .take_longest_prefix(TakeLongestPrefixPrefixCacheRequest::new(&tokens))
+                .ok()
+                .and_then(|res| res.entry().lock().ok().and_then(|mut g| g.take()))
+            {
+                let (mut c, entry_snap) = entry.into_parts();
                 let lcp = entry_tokens.iter()
                     .zip(tokens.iter())
                     .take_while(|(a, b)| a == b)
@@ -1049,9 +1056,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generat
 
         if self.is_stop_token(next_token, &end_of_turn_ids) {
             if let Some(ref pc) = self.prefix_cache {
-                if let Ok(mut g) = pc.lock() {
-                    *g = Some(PrefixCacheEntry::new(tokens, cache, prompt_snapshot));
-                }
+                let _ = pc.store(StorePrefixCacheRequest::new(tokens, PrefixCacheEntry::new(cache, prompt_snapshot)));
             }
             return Ok(String::new());
         }
@@ -1067,9 +1072,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generat
             .decode(&tokens[prompt_len..])
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
             if let Some(ref pc) = self.prefix_cache {
-                if let Ok(mut g) = pc.lock() {
-                    *g = Some(PrefixCacheEntry::new(tokens, cache, prompt_snapshot));
-                }
+                let _ = pc.store(StorePrefixCacheRequest::new(tokens, PrefixCacheEntry::new(cache, prompt_snapshot)));
             }
             return Ok(decoded);
         }
@@ -1117,15 +1120,13 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generat
             .decode(&tokens[prompt_len..])
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
         if let Some(ref pc) = self.prefix_cache {
-            if let Ok(mut g) = pc.lock() {
-                    *g = Some(PrefixCacheEntry::new(tokens, cache, prompt_snapshot));
-                }
+            let _ = pc.store(StorePrefixCacheRequest::new(tokens, PrefixCacheEntry::new(cache, prompt_snapshot)));
         }
         Ok(decoded)
     }
 }
 
-impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generator<'a, M, T> {
+impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> Generator<'a, M, T, C> {
     /// Apply per-request sampling parameters to this Generator's fields.
     ///
     /// Called at the start of each `TextCompleter` method. Model-level

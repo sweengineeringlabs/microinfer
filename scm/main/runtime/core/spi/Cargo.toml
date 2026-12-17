@@ -27,6 +27,7 @@ backend-llama-cpp = []
 
 [dependencies]
 microinfer-generation-api = { path = "../../../generation/api" }
+microinfer-generation-handler = { path = "../../../generation/handler" }
 microinfer-generation-spi = { path = "../../../generation/core/spi" }
 microinfer-model-api = { path = "../../../model/api" }
 microinfer-model-spi = { path = "../../../model/core/spi" }

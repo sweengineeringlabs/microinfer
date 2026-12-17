@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 microinfer-generation-api = { path = "../../api" }
 microinfer-generation-lib = { path = "../lib" }
+microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }

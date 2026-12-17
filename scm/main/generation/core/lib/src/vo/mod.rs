@@ -4,6 +4,6 @@ mod sampling_buffer;
 mod template_segment;
 
 pub use generator::Generator;
-pub use prefix_cache_entry::{PrefixCacheEntry, SharedPrefixCache};
+pub use prefix_cache_entry::PrefixCacheEntry;
 pub use sampling_buffer::SamplingBuffer;
 pub use template_segment::TemplateSegment;

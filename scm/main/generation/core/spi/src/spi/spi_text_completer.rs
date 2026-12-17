@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use llmmodel_model::{LanguageModel, OptProfile};
 use llmmodel_tokenizer::Tokenizer;
@@ -9,7 +9,9 @@ use microinfer_generation_api::{
     CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
     CompleteTurnStreamTextCompleterResponse, GenerationError, GenerationResult, TextCompleter,
 };
-use microinfer_generation_lib::{Generator, PrefixCacheEntry};
+use microinfer_generation_lib::Generator;
+
+use crate::vo::PrefixCacheSlot;
 
 pub(crate) struct CompleterState<'a> {
     model: &'a (dyn LanguageModel + Sync + 'a),
@@ -18,12 +20,12 @@ pub(crate) struct CompleterState<'a> {
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
     chat_template: Option<String>,
-    prefix_cache: Arc<Mutex<Option<PrefixCacheEntry>>>,
-    generator: Option<Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a>>,
+    prefix_cache: Option<PrefixCacheSlot>,
+    generator: Option<Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a, PrefixCacheSlot>>,
 }
 
 impl<'a> CompleterState<'a> {
-    fn generator(&mut self) -> &Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a> {
+    fn generator(&mut self) -> &Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a, PrefixCacheSlot> {
         if self.generator.is_none() {
             let _ = self.profile;
             self.generator = Some(Generator::from_config(
@@ -34,7 +36,7 @@ impl<'a> CompleterState<'a> {
                 self.bos_token_id,
                 self.chat_template.take(),
                 Some(self.model.max_sequence_length()),
-                Some(Arc::clone(&self.prefix_cache)),
+                self.prefix_cache.clone(),
             ));
         }
         self.generator.as_ref().expect("initialized above")
@@ -73,7 +75,7 @@ impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
             eos_token_id,
             bos_token_id,
             chat_template,
-            prefix_cache: Arc::new(Mutex::new(None)),
+            prefix_cache: None,
             generator: None,
         }))
     }
@@ -87,7 +89,7 @@ impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
         Option<u32>,
         Option<u32>,
         Option<String>,
-        Arc<Mutex<Option<PrefixCacheEntry>>>,
+        Option<PrefixCacheSlot>,
     )> for SpiTextCompleter<'a>
 {
     fn from(
@@ -98,7 +100,7 @@ impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
             Option<u32>,
             Option<u32>,
             Option<String>,
-            Arc<Mutex<Option<PrefixCacheEntry>>>,
+            Option<PrefixCacheSlot>,
         ),
     ) -> Self {
         let model_dyn: &'a (dyn LanguageModel + Sync) = model;

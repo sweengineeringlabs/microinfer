@@ -1,4 +1,5 @@
 mod builder;
+mod spi_prefix_cache;
 mod spi_text_completer;
 mod svc;
 

@@ -1,5 +1,3 @@
-use std::sync::{Arc, Mutex};
-
 use llmmodel_layers::PoolingStrategy;
 use llmmodel_loader::LoadedModel;
 use llmmodel_model::{LlmModel, OptProfile};
@@ -9,8 +7,7 @@ use microinfer_generation_api::{
     CompleteTurnMultimodalStreamTextCompleterRequest, CompleteTurnStreamTextCompleterRequest,
     CompletionParams, TextCompleter, ToolCallConstraint,
 };
-use microinfer_generation_lib::SharedPrefixCache;
-use microinfer_generation_spi::SpiTextCompleter;
+use microinfer_generation_spi::{PrefixCacheSlot, SpiTextCompleter};
 use microinfer_model_api::{
     CompleteInferenceModelRequest, CompleteInferenceModelResponse,
     CompleteStreamInferenceModelRequest, CompleteStreamInferenceModelResponse,
@@ -33,7 +30,7 @@ pub struct SpiInferenceModel {
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
     profile: OptProfile,
-    prefix_cache: SharedPrefixCache,
+    prefix_cache: Option<PrefixCacheSlot>,
 }
 
 impl From<LoadedModel> for SpiInferenceModel {
@@ -48,8 +45,16 @@ impl From<LoadedModel> for SpiInferenceModel {
             eos_token_id,
             bos_token_id,
             profile,
-            prefix_cache: Arc::new(Mutex::new(None)),
+            prefix_cache: None,
         }
+    }
+}
+
+impl From<(LoadedModel, PrefixCacheSlot)> for SpiInferenceModel {
+    fn from((l, cache): (LoadedModel, PrefixCacheSlot)) -> Self {
+        let mut m = Self::from(l);
+        m.prefix_cache = Some(cache);
+        m
     }
 }
 
@@ -62,7 +67,7 @@ impl SpiInferenceModel {
             self.eos_token_id,
             self.bos_token_id,
             self.chat_template.clone(),
-            Arc::clone(&self.prefix_cache),
+            self.prefix_cache.clone(),
         ))
     }
 

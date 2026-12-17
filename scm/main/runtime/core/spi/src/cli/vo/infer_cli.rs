@@ -5,6 +5,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 
 use crate::backend::{ModelBackend, ModelSource, ModelSpec};
+use microinfer_generation_handler::GeneratorHandler;
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
 use microinfer_thread_config_api::ThreadConfig;
@@ -107,11 +108,9 @@ impl InferCli {
                     app_cfg.model().id(),
                     app_cfg.model().path(),
                 );
-                let model = SpiInferenceModel::from(NativeRustModelLoader::load(
-                    &src_spec,
-                    profile,
-                    &merged_toml,
-                )?);
+                let prefix_cache = GeneratorHandler::open_prefix_cache(1);
+                let loaded = NativeRustModelLoader::load(&src_spec, profile, &merged_toml)?;
+                let model = SpiInferenceModel::from((loaded, prefix_cache));
                 Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
             }
             other => bail!(

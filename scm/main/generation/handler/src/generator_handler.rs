@@ -1,7 +1,8 @@
 use llmmodel_model::{LanguageModel, OptProfile};
 use llmmodel_tokenizer::Tokenizer;
 use microinfer_generation_api::{BuilderError, GeneratorBuilder, GeneratorSvc, TextCompleter};
-use microinfer_generation_spi::{SpiGeneratorSvc, SpiTextCompleter};
+use microinfer_generation_spi::{PrefixCacheSlot, SpiGeneratorSvc, SpiTextCompleter};
+use microinfer_prefix_cache_handler::PrefixCacheHandler;
 
 /// Entry point for assembling a [`GeneratorSvc`] or opening a [`TextCompleter`].
 pub struct GeneratorHandler;
@@ -28,6 +29,12 @@ impl GeneratorHandler {
             bos_token_id,
             chat_template,
         ))
+    }
+
+    /// Open a bounded in-memory [`PrefixCacheSlot`] with the given slot capacity.
+    pub fn open_prefix_cache(capacity: usize) -> PrefixCacheSlot {
+        let cache = PrefixCacheHandler::open_in_memory(capacity);
+        PrefixCacheSlot::from_cache(cache)
     }
 
     /// Assemble a [`GeneratorSvc`] from a [`TextCompleter`].

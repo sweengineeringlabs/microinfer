@@ -2451,6 +2451,8 @@ dependencies = [
  "llmmodel-tokenizer",
  "microinfer-generation-api",
  "microinfer-generation-spi",
+ "microinfer-prefix-cache-api",
+ "microinfer-prefix-cache-handler",
 ]
 
 [[package]]
@@ -2469,6 +2471,7 @@ dependencies = [
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
  "log",
  "microinfer-generation-api",
+ "microinfer-prefix-cache-api",
  "rand 0.8.6",
 ]
 
@@ -2489,6 +2492,7 @@ dependencies = [
  "log",
  "microinfer-generation-api",
  "microinfer-generation-lib",
+ "microinfer-prefix-cache-api",
  "rand 0.8.6",
 ]
 
@@ -2521,9 +2525,30 @@ dependencies = [
  "llmmodel-tokenizer",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
  "microinfer-generation-api",
- "microinfer-generation-lib",
  "microinfer-generation-spi",
  "microinfer-model-api",
+]
+
+[[package]]
+name = "microinfer-prefix-cache-api"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "microinfer-prefix-cache-handler"
+version = "0.1.0"
+dependencies = [
+ "microinfer-prefix-cache-api",
+ "microinfer-prefix-cache-std",
+]
+
+[[package]]
+name = "microinfer-prefix-cache-std"
+version = "0.1.0"
+dependencies = [
+ "microinfer-prefix-cache-api",
 ]
 
 [[package]]
@@ -2594,6 +2619,7 @@ dependencies = [
  "llmweights",
  "log",
  "microinfer-generation-api",
+ "microinfer-generation-handler",
  "microinfer-generation-spi",
  "microinfer-model-api",
  "microinfer-model-spi",

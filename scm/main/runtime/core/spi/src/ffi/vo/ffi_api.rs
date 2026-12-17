@@ -9,6 +9,7 @@ use llmmodel_model::OptProfile;
 use super::{LlmError, LlmTokenCallback};
 use crate::backend::{ModelBackend, ModelSource};
 use crate::ffi::LlmHandle;
+use microinfer_generation_handler::GeneratorHandler;
 use microinfer_model_api::ModelCompletionConfig;
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
 
@@ -55,17 +56,17 @@ impl FfiApi {
                         loaded.app().model().id(),
                         loaded.app().model().path(),
                     );
-                    let model = SpiInferenceModel::from(
-                        NativeRustModelLoader::load(
-                            &src_spec,
-                            profile,
-                            loaded.merged_toml(),
-                        )
-                        .map_err(|e| {
-                            log::error!("llminference_init: model load failed: {}", e);
-                            LlmError::LoadFailed
-                        })?,
-                    );
+                    let prefix_cache = GeneratorHandler::open_prefix_cache(1);
+                    let loaded_model = NativeRustModelLoader::load(
+                        &src_spec,
+                        profile,
+                        loaded.merged_toml(),
+                    )
+                    .map_err(|e| {
+                        log::error!("llminference_init: model load failed: {}", e);
+                        LlmError::LoadFailed
+                    })?;
+                    let model = SpiInferenceModel::from((loaded_model, prefix_cache));
                     Box::new(LlmHandle::new(model))
                 }
                 other => {

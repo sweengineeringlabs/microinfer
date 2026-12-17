@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use microinfer_generation_handler::GeneratorHandler;
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
 use microinfer_runtime_api::ServeError;
 use microinfer_runtime_api::server::{
@@ -78,7 +79,8 @@ impl InferenceServer for SpiInferenceServer {
                         &merged_toml,
                     )
                     .map_err(|e| ServeError::Config(format!("model load failed: {e}")))?;
-                    let model = SpiInferenceModel::from(loaded);
+                    let prefix_cache = GeneratorHandler::open_prefix_cache(1);
+                    let model = SpiInferenceModel::from((loaded, prefix_cache));
                     let state = Arc::new(AppState::new(
                         model,
                         throttle,

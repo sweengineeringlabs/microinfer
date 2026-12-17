@@ -1,0 +1,18 @@
+[package]
+name = "microinfer-prefix-cache-api"
+description = "Pure domain contract for prefix_cache."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror = "2"
+
+[package.metadata.arch]
+package_kind = "api"
+domain = "prefix_cache"
+
+[lints]
+workspace = true

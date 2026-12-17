@@ -6,4 +6,4 @@
 
 mod vo;
 
-pub use vo::{Generator, PrefixCacheEntry, SamplingBuffer, SharedPrefixCache};
+pub use vo::{Generator, PrefixCacheEntry, SamplingBuffer};
