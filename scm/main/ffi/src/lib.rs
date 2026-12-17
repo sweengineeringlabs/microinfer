@@ -7,7 +7,7 @@ pub use microinfer_runtime_handler::{LlmError, LlmHandle, LlmTokenCallback};
 /// Load the model specified by `application.toml`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn llminference_init(out_handle: *mut *mut LlmHandle) -> c_int {
-    microinfer_runtime_handler::FfiHandler::init(out_handle)
+    microinfer_runtime_handler::FfiHandler::open(out_handle)
 }
 
 /// Destroy a handle, releasing the inner model.

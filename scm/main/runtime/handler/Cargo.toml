@@ -8,7 +8,8 @@ repository.workspace = true
 description = "Composition-root handler wiring hardware + workload-engine SPIs into inference-runtime"
 
 [dependencies]
-microinfer-runtime-spi = { path = "../core/spi" }
+microinfer-generation-handler = { path = "../../generation/handler" }
+microinfer-runtime-spi = { path = "../core/axum-spi" }
 llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
 llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }

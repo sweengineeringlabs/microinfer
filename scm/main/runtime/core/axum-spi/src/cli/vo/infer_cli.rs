@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 
 use crate::backend::{ModelBackend, ModelSource, ModelSpec};
-use microinfer_generation_handler::GeneratorHandler;
+use microinfer_generation_spi::PrefixCacheSlot;
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
 use microinfer_thread_config_api::ThreadConfig;
@@ -55,18 +55,37 @@ enum Command {
 
 impl SweCli for InferCli {
     fn dispatch(self) -> Result<()> {
-        install_panic_hook();
-        let InferCli { verbosity, command } = self;
-        match command {
-            Command::Serve(args) => Self::run_serve(verbosity, args),
-            Command::Bench { url } => Self::run_bench(url),
-        }
+        self.dispatch_with_prefix_cache(None)
     }
 }
 
 impl InferCli {
+    /// Parse CLI arguments and dispatch with an injected [`PrefixCacheSlot`].
+    pub fn run_with_prefix_cache(prefix_cache: PrefixCacheSlot) -> Result<()> {
+        let cli = <Self as Parser>::parse();
+        cli.dispatch_with_prefix_cache(Some(prefix_cache))
+    }
+
+    /// Dispatch CLI with an optional persistent [`PrefixCacheSlot`] injected by the handler.
+    pub fn dispatch_with_prefix_cache(self, prefix_cache: Option<PrefixCacheSlot>) -> Result<()> {
+        install_panic_hook();
+        let InferCli { verbosity, command } = self;
+        match command {
+            Command::Serve(args) => Self::run_serve_with_prefix_cache(verbosity, args, prefix_cache),
+            Command::Bench { url } => Self::run_bench(url),
+        }
+    }
+
+    pub fn run_serve(verbosity: VerbosityArgs, args: ServeArgs) -> Result<()> {
+        Self::run_serve_with_prefix_cache(verbosity, args, None)
+    }
+
     #[tokio::main(flavor = "multi_thread")]
-    pub async fn run_serve(verbosity: VerbosityArgs, args: ServeArgs) -> Result<()> {
+    pub async fn run_serve_with_prefix_cache(
+        verbosity: VerbosityArgs,
+        args: ServeArgs,
+        prefix_cache: Option<PrefixCacheSlot>,
+    ) -> Result<()> {
         let loader = LoadedConfig::build_loader()
             .map_err(|e| anyhow::anyhow!("Config load failed: {}", e))?;
 
@@ -108,9 +127,11 @@ impl InferCli {
                     app_cfg.model().id(),
                     app_cfg.model().path(),
                 );
-                let prefix_cache = GeneratorHandler::open_prefix_cache(1);
                 let loaded = NativeRustModelLoader::load(&src_spec, profile, &merged_toml)?;
-                let model = SpiInferenceModel::from((loaded, prefix_cache));
+                let model = match prefix_cache {
+                    Some(slot) => SpiInferenceModel::from((loaded, slot)),
+                    None => SpiInferenceModel::from(loaded),
+                };
                 Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
             }
             other => bail!(

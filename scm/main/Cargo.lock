@@ -2575,6 +2575,7 @@ dependencies = [
  "llmmodel-kernel",
  "llmmodel-layers",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
+ "microinfer-generation-handler",
  "microinfer-runtime-spi",
  "swe-cli",
 ]
@@ -2619,7 +2620,6 @@ dependencies = [
  "llmweights",
  "log",
  "microinfer-generation-api",
- "microinfer-generation-handler",
  "microinfer-generation-spi",
  "microinfer-model-api",
  "microinfer-model-spi",

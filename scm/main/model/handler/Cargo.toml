@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 microinfer-model-api = { path = "../api" }
-microinfer-model-spi = { path = "../core/spi" }
+microinfer-model-spi = { path = "../core/rust-spi" }
 llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 anyhow = "1"
 

@@ -27,15 +27,14 @@ backend-llama-cpp = []
 
 [dependencies]
 microinfer-generation-api = { path = "../../../generation/api" }
-microinfer-generation-handler = { path = "../../../generation/handler" }
-microinfer-generation-spi = { path = "../../../generation/core/spi" }
+microinfer-generation-spi = { path = "../../../generation/core/local-spi" }
 microinfer-model-api = { path = "../../../model/api" }
-microinfer-model-spi = { path = "../../../model/core/spi" }
+microinfer-model-spi = { path = "../../../model/core/rust-spi" }
 microinfer-runtime-api = { path = "../../api" }
 microinfer-thread-config-api = { path = "../../../thread_config/api" }
-microinfer-thread-config-spi = { path = "../../../thread_config/core/spi" }
+microinfer-thread-config-spi = { path = "../../../thread_config/core/rayon-spi" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
-microinfer-throttle-spi = { path = "../../../throttle/core/spi" }
+microinfer-throttle-spi = { path = "../../../throttle/core/tokio-spi" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-gguf = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }

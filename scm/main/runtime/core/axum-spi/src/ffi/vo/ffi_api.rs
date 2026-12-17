@@ -9,7 +9,7 @@ use llmmodel_model::OptProfile;
 use super::{LlmError, LlmTokenCallback};
 use crate::backend::{ModelBackend, ModelSource};
 use crate::ffi::LlmHandle;
-use microinfer_generation_handler::GeneratorHandler;
+use microinfer_generation_spi::PrefixCacheSlot;
 use microinfer_model_api::ModelCompletionConfig;
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
 
@@ -21,7 +21,7 @@ impl FfiApi {
     ///
     /// # Safety
     /// `out_handle` must point to writable memory holding a pointer.
-    pub fn init(out_handle: *mut *mut LlmHandle) -> c_int {
+    pub fn open(out_handle: *mut *mut LlmHandle, prefix_cache: PrefixCacheSlot) -> c_int {
         Self::wrap(|| {
             if out_handle.is_null() {
                 return Err(LlmError::InvalidInput);
@@ -56,7 +56,6 @@ impl FfiApi {
                         loaded.app().model().id(),
                         loaded.app().model().path(),
                     );
-                    let prefix_cache = GeneratorHandler::open_prefix_cache(1);
                     let loaded_model = NativeRustModelLoader::load(
                         &src_spec,
                         profile,

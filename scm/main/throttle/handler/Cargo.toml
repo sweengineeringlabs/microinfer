@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 microinfer-throttle-api = { path = "../api" }
-microinfer-throttle-spi = { path = "../core/spi" }
+microinfer-throttle-spi = { path = "../core/tokio-spi" }
 
 [package.metadata.arch]
 package_kind = "handler"

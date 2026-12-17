@@ -11,14 +11,17 @@ pub struct FfiHandler;
 
 impl FfiHandler {
     /// Probe host hardware, register the workload engine, and load the model specified by `application.toml`.
-    pub fn init(out_handle: *mut *mut LlmHandle) -> c_int {
+    pub fn open(out_handle: *mut *mut LlmHandle) -> c_int {
         if let Ok(profile) = SpiHardwareSvc::builder(SpiHardwareSvc).build().probe_profile() {
             llmmodel_kernel::register_hardware_profile(profile.clone());
             swe_ml_tensor::register_hardware_profile(profile);
             let engine = StdWorkloadEngineSvc::builder(llmmodel_kernel::LlmodelWorkloadClassifier).build();
             InferCli::register_workload_engine(engine);
         }
-        FfiApi::init(out_handle)
+        FfiApi::open(
+            out_handle,
+            microinfer_generation_handler::GeneratorHandler::open_prefix_cache(1),
+        )
     }
 
     /// Destroy a handle, releasing the inner model.

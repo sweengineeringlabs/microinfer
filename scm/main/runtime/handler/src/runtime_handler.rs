@@ -67,7 +67,10 @@ impl RuntimeHandler {
 
     /// Run default `InferCli` with environment configuration passed from the `bin` boundary.
     pub fn run_with_env(bench_env: Option<String>, lora_specs: Option<String>) -> anyhow::Result<()> {
-        Self::run_cli_with_env::<microinfer_runtime_spi::InferCli>(bench_env, lora_specs)
+        Self::init_runtime(bench_env, lora_specs)?;
+        microinfer_runtime_spi::InferCli::run_with_prefix_cache(
+            microinfer_generation_handler::GeneratorHandler::open_prefix_cache(1),
+        )
     }
 
     /// Probe host hardware, register workload/LoRA SPIs, and run any [`swe_cli::Cli`].
@@ -81,6 +84,11 @@ impl RuntimeHandler {
         bench_env: Option<String>,
         lora_specs: Option<String>,
     ) -> anyhow::Result<()> {
+        Self::init_runtime(bench_env, lora_specs)?;
+        <C as swe_cli::Cli>::run()
+    }
+
+    fn init_runtime(bench_env: Option<String>, lora_specs: Option<String>) -> anyhow::Result<()> {
         let profile = SpiHardwareSvc::builder(SpiHardwareSvc)
             .build()
             .probe_profile()
@@ -109,7 +117,7 @@ impl RuntimeHandler {
             llmmodel_layers::register_lora_provider(provider);
         }
 
-        <C as swe_cli::Cli>::run()
+        Ok(())
     }
 }
 
