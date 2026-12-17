@@ -79,6 +79,43 @@ impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
     }
 }
 
+impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
+    From<(
+        &'a M,
+        &'a T,
+        OptProfile,
+        Option<u32>,
+        Option<u32>,
+        Option<String>,
+        Arc<Mutex<Option<PrefixCacheEntry>>>,
+    )> for SpiTextCompleter<'a>
+{
+    fn from(
+        (model, tokenizer, profile, eos_token_id, bos_token_id, chat_template, prefix_cache): (
+            &'a M,
+            &'a T,
+            OptProfile,
+            Option<u32>,
+            Option<u32>,
+            Option<String>,
+            Arc<Mutex<Option<PrefixCacheEntry>>>,
+        ),
+    ) -> Self {
+        let model_dyn: &'a (dyn LanguageModel + Sync) = model;
+        let tokenizer_dyn: &'a (dyn Tokenizer + Sync) = tokenizer;
+        Self(Mutex::new(CompleterState {
+            model: model_dyn,
+            tokenizer: tokenizer_dyn,
+            profile,
+            eos_token_id,
+            bos_token_id,
+            chat_template,
+            prefix_cache,
+            generator: None,
+        }))
+    }
+}
+
 impl<'a> TextCompleter for SpiTextCompleter<'a> {
     fn complete(
         &self,

@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 microinfer-generation-api = { path = "../../../generation/api" }
+microinfer-generation-lib = { path = "../../../generation/core/lib" }
 microinfer-generation-spi = { path = "../../../generation/core/spi" }
 microinfer-model-api = { path = "../../api" }
 llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }

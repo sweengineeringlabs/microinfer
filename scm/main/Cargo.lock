@@ -2521,6 +2521,7 @@ dependencies = [
  "llmmodel-tokenizer",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
  "microinfer-generation-api",
+ "microinfer-generation-lib",
  "microinfer-generation-spi",
  "microinfer-model-api",
 ]
