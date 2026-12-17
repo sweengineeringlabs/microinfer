@@ -1,5 +1,5 @@
 [package]
-name = "microinfer-ffi"
+name = "microinfer-runtime-ingress-gateway"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,13 +12,13 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-microinfer-runtime-handler = { path = "../runtime/handler" }
+microinfer-runtime-handler = { path = "../../handler" }
 
 [build-dependencies]
 cbindgen = "0.28"
 
 [package.metadata.arch]
-package_kind = "gateway"
+package_kind = "ingress"
 domain = "runtime"
 
 [lints]

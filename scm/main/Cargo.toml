@@ -20,8 +20,8 @@ members = [
     "runtime/api",
     "runtime/core/axum-spi",
     "runtime/handler",
-    "bin",
-    "ffi",
+    "runtime/bin",
+    "runtime/gateway/ffi",
 ]
 
 [workspace.metadata.arch]

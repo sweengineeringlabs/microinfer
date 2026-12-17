@@ -16,7 +16,7 @@ name = "mictl"
 path = "src/bin/mictl.rs"
 
 [dependencies]
-microinfer-runtime-handler = { path = "../runtime/handler" }
+microinfer-runtime-handler = { path = "../handler" }
 
 anyhow = "1"
 

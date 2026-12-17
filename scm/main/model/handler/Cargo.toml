@@ -10,6 +10,8 @@ repository.workspace = true
 [dependencies]
 microinfer-model-api = { path = "../api" }
 microinfer-model-spi = { path = "../core/rust-spi" }
+microinfer-prefix-cache-handler = { path = "../../prefix_cache/handler" }
+llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 anyhow = "1"
 

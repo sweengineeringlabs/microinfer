@@ -20,7 +20,28 @@ impl FfiHandler {
         }
         FfiApi::open(
             out_handle,
-            microinfer_generation_handler::GeneratorHandler::open_prefix_cache(1),
+            |source, id, path, profile, merged_toml| {
+                let kind = match source {
+                    microinfer_runtime_spi::ModelSource::Safetensors => {
+                        microinfer_model_handler::ModelSourceKind::Safetensors
+                    }
+                    microinfer_runtime_spi::ModelSource::Gguf => {
+                        microinfer_model_handler::ModelSourceKind::Gguf
+                    }
+                };
+                microinfer_model_handler::ModelHandler::load_native_with_cache(
+                    kind,
+                    id,
+                    path,
+                    profile,
+                    merged_toml,
+                    1,
+                )
+                .map_err(|e| {
+                    eprintln!("llminference_init: model load failed: {}", e);
+                    microinfer_runtime_spi::LlmError::LoadFailed
+                })
+            },
         )
     }
 

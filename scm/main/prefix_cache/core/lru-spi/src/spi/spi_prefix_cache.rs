@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use microinfer_prefix_cache_api::{
     PrefixCache, PrefixCacheError, StorePrefixCacheRequest, StorePrefixCacheResponse,
@@ -9,7 +9,16 @@ use microinfer_prefix_cache_api::{
 /// Bounded in-memory LRU token-prefix cache.
 pub struct SpiPrefixCache<V: Send + Sync> {
     capacity: usize,
-    entries: Mutex<VecDeque<(Vec<u32>, V)>>,
+    entries: Arc<Mutex<VecDeque<(Vec<u32>, V)>>>,
+}
+
+impl<V: Send + Sync> Clone for SpiPrefixCache<V> {
+    fn clone(&self) -> Self {
+        Self {
+            capacity: self.capacity,
+            entries: Arc::clone(&self.entries),
+        }
+    }
 }
 
 impl<V: Send + Sync> Default for SpiPrefixCache<V> {
@@ -22,7 +31,7 @@ impl<V: Send + Sync> From<usize> for SpiPrefixCache<V> {
     fn from(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
-            entries: Mutex::new(VecDeque::with_capacity(capacity.max(1))),
+            entries: Arc::new(Mutex::new(VecDeque::with_capacity(capacity.max(1)))),
         }
     }
 }

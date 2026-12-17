@@ -9,13 +9,7 @@ description = "Inference HTTP daemon — OpenAI-compatible chat + embedding endp
 [lib]
 path = "src/lib.rs"
 
-# Content-correctness regression tests. Live under main/tests/
-# because the crate uses a nested layout (lib.rs is in main/src/);
-# Cargo's tests/ auto-discovery doesn't reach that dir, so each
-# integration test needs an explicit [[test]] entry.
-[[test]]
-name = "content_correctness"
-path = "tests/content_correctness.rs"
+# Content-correctness regression tests live in runtime/handler/tests/.
 
 [features]
 default = []
@@ -27,18 +21,15 @@ backend-llama-cpp = []
 
 [dependencies]
 microinfer-generation-api = { path = "../../../generation/api" }
-microinfer-generation-spi = { path = "../../../generation/core/local-spi" }
+microinfer-generation-lib = { path = "../../../generation/core/lib" }
 microinfer-model-api = { path = "../../../model/api" }
-microinfer-model-spi = { path = "../../../model/core/rust-spi" }
+microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 microinfer-runtime-api = { path = "../../api" }
 microinfer-thread-config-api = { path = "../../../thread_config/api" }
-microinfer-thread-config-spi = { path = "../../../thread_config/core/rayon-spi" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
-microinfer-throttle-spi = { path = "../../../throttle/core/tokio-spi" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-gguf = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-io = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-arch-llama = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-arch-gpt2 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-arch-falcon = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
@@ -50,7 +41,6 @@ llmmodel-arch-nomic-bert = { git = "https://github.com/sweengineeringlabs/llmode
 llmmodel-arch-qwen35 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmweights = { git = "https://github.com/sweengineeringlabs/llmweights", tag = "v0.17.0" }
 num_cpus = "1.16"
-unicode-normalization = "0.1"
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -69,14 +59,11 @@ swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", re
 llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-tokio-stream = "0.1"
 futures-util = "0.3"
 swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }
 configbuilder = "0.9.0"
 reqwest = { version = "0.12", features = ["json"] }
 tracing = "0.1"
-tracing-subscriber = "0.3"
 toml = "0.8"
 futures = "0.3"
 dirs = "6"

@@ -9,9 +9,7 @@ use llmmodel_model::OptProfile;
 use super::{LlmError, LlmTokenCallback};
 use crate::backend::{ModelBackend, ModelSource};
 use crate::ffi::LlmHandle;
-use microinfer_generation_spi::PrefixCacheSlot;
-use microinfer_model_api::ModelCompletionConfig;
-use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
+use microinfer_model_api::{InferenceModel, ModelCompletionConfig};
 
 /// C-ABI implementation backing `microinfer-ffi`.
 pub struct FfiApi;
@@ -21,7 +19,11 @@ impl FfiApi {
     ///
     /// # Safety
     /// `out_handle` must point to writable memory holding a pointer.
-    pub fn open(out_handle: *mut *mut LlmHandle, prefix_cache: PrefixCacheSlot) -> c_int {
+    pub fn open<M, FLoad>(out_handle: *mut *mut LlmHandle, load_model: FLoad) -> c_int
+    where
+        M: InferenceModel + 'static,
+        FLoad: FnOnce(ModelSource, Option<&str>, Option<&str>, OptProfile, &str) -> Result<M, LlmError>,
+    {
         Self::wrap(|| {
             if out_handle.is_null() {
                 return Err(LlmError::InvalidInput);
@@ -48,24 +50,13 @@ impl FfiApi {
 
             let handle = match loaded.app().model().backend() {
                 ModelBackend::NativeRust => {
-                    let src_spec = ModelSourceSpec::new(
-                        match loaded.app().model().source() {
-                            ModelSource::Safetensors => ModelSourceKind::Safetensors,
-                            ModelSource::Gguf => ModelSourceKind::Gguf,
-                        },
+                    let model = load_model(
+                        loaded.app().model().source(),
                         loaded.app().model().id(),
                         loaded.app().model().path(),
-                    );
-                    let loaded_model = NativeRustModelLoader::load(
-                        &src_spec,
                         profile,
                         loaded.merged_toml(),
-                    )
-                    .map_err(|e| {
-                        log::error!("llminference_init: model load failed: {}", e);
-                        LlmError::LoadFailed
-                    })?;
-                    let model = SpiInferenceModel::from((loaded_model, prefix_cache));
+                    )?;
                     Box::new(LlmHandle::new(model))
                 }
                 other => {

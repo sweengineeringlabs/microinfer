@@ -6,7 +6,26 @@ fn test_serve_e2e_happy() {
     let _: fn(&dyn InferenceServer, ServeInferenceServerRequest) = |s, r| {
         let _ = s.serve(r);
     };
-    let _ = &SpiInferenceServer;
+    let _: fn((
+        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmmodel_model::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
+        fn(&microinfer_runtime_spi::AppConfig) -> Result<StubThrottle, microinfer_runtime_api::ServeError>,
+        fn(),
+    )) -> SpiInferenceServer<
+        StubModel,
+        StubThrottle,
+        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmmodel_model::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
+        fn(&microinfer_runtime_spi::AppConfig) -> Result<StubThrottle, microinfer_runtime_api::ServeError>,
+        fn(),
+    > = SpiInferenceServer::from;
+}
+
+struct StubModel;
+struct StubThrottle;
+impl microinfer_throttle_api::Throttle for StubThrottle {
+    type Permit = ();
+    fn try_acquire(&self) -> Option<Self::Permit> { Some(()) }
+    fn capacity(&self) -> usize { 1 }
+    fn available(&self) -> usize { 1 }
 }
 
 #[test]

@@ -1,24 +1,51 @@
+use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
-use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
+use llmmodel_model::OptProfile;
+use microinfer_model_api::InferenceModel;
 use microinfer_runtime_api::ServeError;
 use microinfer_runtime_api::server::{
     InferenceServer, ServeInferenceServerRequest, ServeInferenceServerResponse,
 };
-use microinfer_thread_config_api::ThreadConfig;
-use microinfer_thread_config_spi::SpiThreadConfig;
 use microinfer_throttle_api::Throttle;
-use microinfer_throttle_spi::SpiThrottle;
 
 use crate::backend::{ModelBackend, ModelSource};
 use crate::cli::InferCli;
-use crate::vo::{AppState, LoadedConfig, RuntimeServer, ServeArgs};
+use crate::vo::{AppConfig, AppState, LoadedConfig, RuntimeServer, ServeArgs};
 
-/// SPI [`InferenceServer`] implementation.
-pub struct SpiInferenceServer;
+/// SPI [`InferenceServer`] implementation wired with injected dependencies.
+pub struct SpiInferenceServer<M, T, FLoad, FThrottle, FThread> {
+    load_model: FLoad,
+    build_throttle: FThrottle,
+    apply_threads: FThread,
+    _marker: PhantomData<fn() -> (M, T)>,
+}
 
-impl InferenceServer for SpiInferenceServer {
+impl<M, T, FLoad, FThrottle, FThread> From<(FLoad, FThrottle, FThread)>
+    for SpiInferenceServer<M, T, FLoad, FThrottle, FThread>
+{
+    fn from((load_model, build_throttle, apply_threads): (FLoad, FThrottle, FThread)) -> Self {
+        Self {
+            load_model,
+            build_throttle,
+            apply_threads,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<M, T, FLoad, FThrottle, FThread> InferenceServer
+    for SpiInferenceServer<M, T, FLoad, FThrottle, FThread>
+where
+    M: InferenceModel + 'static,
+    T: Throttle + 'static,
+    FLoad: Fn(ModelSource, Option<&str>, Option<&str>, OptProfile, &str) -> Result<M, ServeError>
+        + Send
+        + Sync,
+    FThrottle: Fn(&AppConfig) -> Result<T, ServeError> + Send + Sync,
+    FThread: Fn() + Send + Sync,
+{
     fn serve(
         &self,
         req: ServeInferenceServerRequest,
@@ -28,7 +55,7 @@ impl InferenceServer for SpiInferenceServer {
             .build()
             .map_err(|e| ServeError::Backend(e.to_string()))?;
 
-        rt.block_on(async move {
+        rt.block_on(async {
             let loader = LoadedConfig::build_loader()
                 .map_err(|e| ServeError::Config(format!("Config load failed: {e}")))?;
             let app_cfg = LoadedConfig::load_app_config(&loader)
@@ -47,11 +74,10 @@ impl InferenceServer for SpiInferenceServer {
             let profile = InferCli::parse_opt_profile(app_cfg.runtime().opt_profile())
                 .map_err(|e| ServeError::Config(format!("opt_profile failed: {e}")))?;
             let _ = profile.apply();
-            let _ = SpiThreadConfig::default().apply();
+            (self.apply_threads)();
 
             let merged_toml = LoadedConfig::load_merged_toml(&loader);
-            let throttle: SpiThrottle = InferCli::build_throttle(&app_cfg)
-                .map_err(|e| ServeError::Config(format!("throttle failed: {e}")))?;
+            let throttle = (self.build_throttle)(&app_cfg)?;
             let request_timeout = if app_cfg.generation().request_timeout_secs() == 0 {
                 None
             } else {
@@ -64,21 +90,13 @@ impl InferenceServer for SpiInferenceServer {
             let model_id = app_cfg.model().id().unwrap_or("local").to_string();
             match app_cfg.model().backend() {
                 ModelBackend::NativeRust => {
-                    let src_spec = ModelSourceSpec::new(
-                        match app_cfg.model().source() {
-                            ModelSource::Safetensors => ModelSourceKind::Safetensors,
-                            ModelSource::Gguf => ModelSourceKind::Gguf,
-                        },
+                    let model = (self.load_model)(
+                        app_cfg.model().source(),
                         app_cfg.model().id(),
                         app_cfg.model().path(),
-                    );
-                    let loaded = NativeRustModelLoader::load(
-                        &src_spec,
                         profile,
                         &merged_toml,
-                    )
-                    .map_err(|e| ServeError::Config(format!("model load failed: {e}")))?;
-                    let model = SpiInferenceModel::from(loaded);
+                    )?;
                     let state = Arc::new(AppState::new(
                         model,
                         throttle,

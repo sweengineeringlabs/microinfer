@@ -62,14 +62,52 @@ impl RuntimeHandler {
 
     /// Run the `mictl` CLI entrypoint.
     pub fn run_mictl() -> anyhow::Result<()> {
-        Self::run_cli_with_env::<microinfer_runtime_spi::Cli>(None, None)
+        Self::init_runtime(None, None)?;
+        let cache = microinfer_prefix_cache_handler::PrefixCacheHandler::open_in_memory(1);
+        microinfer_runtime_spi::Cli::run_with(
+            |path| {
+                use llmmodel_io::LoadTensors;
+                Ok(llmmodel_io::SafeTensorsStore.load(path)?)
+            },
+            cache,
+        )
     }
 
     /// Run default `InferCli` with environment configuration passed from the `bin` boundary.
     pub fn run_with_env(bench_env: Option<String>, lora_specs: Option<String>) -> anyhow::Result<()> {
         Self::init_runtime(bench_env, lora_specs)?;
-        microinfer_runtime_spi::InferCli::run_with_prefix_cache(
-            microinfer_generation_handler::GeneratorHandler::open_prefix_cache(1),
+        microinfer_runtime_spi::InferCli::run_with(
+            |source, id, path, profile, merged_toml| {
+                let kind = match source {
+                    microinfer_runtime_spi::ModelSource::Safetensors => {
+                        microinfer_model_handler::ModelSourceKind::Safetensors
+                    }
+                    microinfer_runtime_spi::ModelSource::Gguf => {
+                        microinfer_model_handler::ModelSourceKind::Gguf
+                    }
+                };
+                microinfer_model_handler::ModelHandler::load_native_with_cache(
+                    kind,
+                    id,
+                    path,
+                    profile,
+                    merged_toml,
+                    1,
+                )
+            },
+            |cfg| match cfg.throttle().provider() {
+                "semaphore" => Ok(microinfer_throttle_handler::ThrottleHandler::with_capacity(
+                    cfg.throttle().semaphore().max_concurrent(),
+                )),
+                other => anyhow::bail!(
+                    "Unknown [throttle].provider '{}' (expected: semaphore)",
+                    other
+                ),
+            },
+            || {
+                use microinfer_thread_config_api::ThreadConfig;
+                let _ = microinfer_thread_config_handler::ThreadConfigHandler::with_threads(0).apply();
+            },
         )
     }
 

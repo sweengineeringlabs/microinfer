@@ -5,11 +5,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 
 use crate::backend::{ModelBackend, ModelSource, ModelSpec};
-use microinfer_generation_spi::PrefixCacheSlot;
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
-use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
-use microinfer_thread_config_api::ThreadConfig;
-use microinfer_thread_config_spi::SpiThreadConfig;
 use llmmodel_model::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
 
@@ -55,37 +51,67 @@ enum Command {
 
 impl SweCli for InferCli {
     fn dispatch(self) -> Result<()> {
-        self.dispatch_with_prefix_cache(None)
+        bail!("InferCli must be launched via RuntimeHandler")
     }
 }
 
 impl InferCli {
-    /// Parse CLI arguments and dispatch with an injected [`PrefixCacheSlot`].
-    pub fn run_with_prefix_cache(prefix_cache: PrefixCacheSlot) -> Result<()> {
+    /// Parse CLI arguments and dispatch with dependencies injected by the handler.
+    pub fn run_with<M, T, FLoad, FThrottle, FThread>(
+        load_model: FLoad,
+        build_throttle: FThrottle,
+        apply_threads: FThread,
+    ) -> Result<()>
+    where
+        M: InferenceModel + 'static,
+        T: Throttle + 'static,
+        FLoad: FnOnce(ModelSource, Option<&str>, Option<&str>, OptProfile, &str) -> Result<M>,
+        FThrottle: FnOnce(&AppConfig) -> Result<T>,
+        FThread: FnOnce(),
+    {
         let cli = <Self as Parser>::parse();
-        cli.dispatch_with_prefix_cache(Some(prefix_cache))
+        cli.dispatch_with(load_model, build_throttle, apply_threads)
     }
 
-    /// Dispatch CLI with an optional persistent [`PrefixCacheSlot`] injected by the handler.
-    pub fn dispatch_with_prefix_cache(self, prefix_cache: Option<PrefixCacheSlot>) -> Result<()> {
+    /// Dispatch CLI with dependencies injected by the handler.
+    pub fn dispatch_with<M, T, FLoad, FThrottle, FThread>(
+        self,
+        load_model: FLoad,
+        build_throttle: FThrottle,
+        apply_threads: FThread,
+    ) -> Result<()>
+    where
+        M: InferenceModel + 'static,
+        T: Throttle + 'static,
+        FLoad: FnOnce(ModelSource, Option<&str>, Option<&str>, OptProfile, &str) -> Result<M>,
+        FThrottle: FnOnce(&AppConfig) -> Result<T>,
+        FThread: FnOnce(),
+    {
         install_panic_hook();
         let InferCli { verbosity, command } = self;
         match command {
-            Command::Serve(args) => Self::run_serve_with_prefix_cache(verbosity, args, prefix_cache),
+            Command::Serve(args) => {
+                Self::run_serve_with(verbosity, args, load_model, build_throttle, apply_threads)
+            }
             Command::Bench { url } => Self::run_bench(url),
         }
     }
 
-    pub fn run_serve(verbosity: VerbosityArgs, args: ServeArgs) -> Result<()> {
-        Self::run_serve_with_prefix_cache(verbosity, args, None)
-    }
-
     #[tokio::main(flavor = "multi_thread")]
-    pub async fn run_serve_with_prefix_cache(
+    pub async fn run_serve_with<M, T, FLoad, FThrottle, FThread>(
         verbosity: VerbosityArgs,
         args: ServeArgs,
-        prefix_cache: Option<PrefixCacheSlot>,
-    ) -> Result<()> {
+        load_model: FLoad,
+        build_throttle: FThrottle,
+        apply_threads: FThread,
+    ) -> Result<()>
+    where
+        M: InferenceModel + 'static,
+        T: Throttle + 'static,
+        FLoad: FnOnce(ModelSource, Option<&str>, Option<&str>, OptProfile, &str) -> Result<M>,
+        FThrottle: FnOnce(&AppConfig) -> Result<T>,
+        FThread: FnOnce(),
+    {
         let loader = LoadedConfig::build_loader()
             .map_err(|e| anyhow::anyhow!("Config load failed: {}", e))?;
 
@@ -102,13 +128,10 @@ impl InferCli {
             tracing::warn!("profile.apply() failed: {}", e);
         }
 
-        let thread_cfg = SpiThreadConfig::default();
-        if let Err(e) = thread_cfg.apply() {
-            tracing::debug!("thread_cfg.apply(): {}", e);
-        }
+        apply_threads();
 
         let merged_toml = LoadedConfig::load_merged_toml(&loader);
-        let throttle = Self::build_throttle(&app_cfg)?;
+        let throttle = build_throttle(&app_cfg)?;
 
         let request_timeout = if app_cfg.generation().request_timeout_secs() == 0 {
             None
@@ -119,19 +142,13 @@ impl InferCli {
         match app_cfg.model().backend() {
             ModelBackend::NativeRust => {
                 tracing::info!("Model backend: native_rust");
-                let src_spec = ModelSourceSpec::new(
-                    match app_cfg.model().source() {
-                        ModelSource::Safetensors => ModelSourceKind::Safetensors,
-                        ModelSource::Gguf => ModelSourceKind::Gguf,
-                    },
+                let model = load_model(
+                    app_cfg.model().source(),
                     app_cfg.model().id(),
                     app_cfg.model().path(),
-                );
-                let loaded = NativeRustModelLoader::load(&src_spec, profile, &merged_toml)?;
-                let model = match prefix_cache {
-                    Some(slot) => SpiInferenceModel::from((loaded, slot)),
-                    None => SpiInferenceModel::from(loaded),
-                };
+                    profile,
+                    &merged_toml,
+                )?;
                 Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
             }
             other => bail!(
@@ -142,10 +159,10 @@ impl InferCli {
         }
     }
 
-    pub async fn serve_loaded_model<M: InferenceModel + 'static>(
+    pub async fn serve_loaded_model<M: InferenceModel + 'static, T: Throttle + 'static>(
         model: M,
         app_cfg: &AppConfig,
-        throttle: microinfer_throttle_spi::SpiThrottle,
+        throttle: T,
         request_timeout: Option<Duration>,
     ) -> Result<()> {
         let model_id = model
@@ -186,18 +203,6 @@ impl InferCli {
             "aggressive" => Ok(OptProfile::Aggressive),
             other => bail!(
                 "Unknown runtime.opt_profile '{}' (expected: optimized, baseline, aggressive)",
-                other
-            ),
-        }
-    }
-
-    pub fn build_throttle(cfg: &AppConfig) -> Result<microinfer_throttle_spi::SpiThrottle> {
-        match cfg.throttle().provider() {
-            "semaphore" => Ok(microinfer_throttle_spi::SpiThrottle::from(
-                cfg.throttle().semaphore().max_concurrent(),
-            )),
-            other => bail!(
-                "Unknown [throttle].provider '{}' (expected: semaphore)",
                 other
             ),
         }

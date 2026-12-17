@@ -9,10 +9,10 @@ repository.workspace = true
 
 [dependencies]
 microinfer-generation-api = { path = "../../../generation/api" }
-microinfer-generation-spi = { path = "../../../generation/core/local-spi" }
+microinfer-generation-lib = { path = "../../../generation/core/lib" }
 microinfer-model-api = { path = "../../api" }
+microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }

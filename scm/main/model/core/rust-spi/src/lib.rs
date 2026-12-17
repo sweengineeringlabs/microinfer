@@ -16,4 +16,4 @@ mod spi;
 mod vo;
 
 pub use spi::{SpiInferenceModel, SpiModelSvc};
-pub use vo::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader};
+pub use vo::{ModelSourceKind, ModelSourceSpec};

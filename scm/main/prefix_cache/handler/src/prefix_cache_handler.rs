@@ -6,7 +6,7 @@ pub struct PrefixCacheHandler;
 
 impl PrefixCacheHandler {
     /// Open an in-memory LRU [`PrefixCache`] with the given slot capacity.
-    pub fn open_in_memory<V: Send + Sync + 'static>(capacity: usize) -> impl PrefixCache<V> {
+    pub fn open_in_memory<V: Send + Sync + 'static>(capacity: usize) -> impl PrefixCache<V> + Clone {
         SpiPrefixCache::from(capacity)
     }
 

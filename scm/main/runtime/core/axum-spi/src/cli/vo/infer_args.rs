@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -8,18 +9,14 @@ use clap::Args;
 
 use llmmodel_gguf::GGUFFile;
 use llmweights::{Download, EdgeHttpDownload};
-use llmmodel_io::{LoadTensors, SafeTensorsStore};
 use llmmodel_model::{
     LanguageModel, ModelBuilderRegistry, OptProfile, convert_tensors,
     gguf_config_to_model_config,
 };
-use microinfer_generation_api::{
-    CompleteStreamTextCompleterRequest, CompleteTextCompleterRequest,
-    CompleteTurnMultimodalStreamTextCompleterRequest, CompleteTurnStreamTextCompleterRequest,
-    CompletionParams, TextCompleter,
-};
+use microinfer_generation_api::CompletionParams;
+use microinfer_generation_lib::Generator;
 use llmmodel_tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
-use microinfer_generation_spi::SpiTextCompleter;
+use swe_ml_tensor::Tensor;
 
 impl InferArgs {
 pub fn create_registry() -> ModelBuilderRegistry {
@@ -197,7 +194,11 @@ pub fn parse_opt_profile(s: &str) -> Result<OptProfile> {
     }
 }
 
-pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
+pub fn run_generation<
+    M: LanguageModel + Sync,
+    T: Tokenizer + Sync,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+>(
     model: &M,
     tokenizer: &T,
     args: &InferArgs,
@@ -206,6 +207,7 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
     bos_token_id: Option<u32>,
     chat_template: Option<String>,
     profile: OptProfile,
+    cache: C,
 ) -> Result<()> {
     // Interactive mode auto-enables chat.
     let use_chat = args.chat || args.interactive;
@@ -264,14 +266,17 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
         cache_mb, n_layers, n_kv_heads, effective_ctx, head_dim
     );
 
-    let completer = SpiTextCompleter::from((
+    let _ = profile;
+    let generator = Generator::from_config(
         model,
         tokenizer,
-        profile,
+        0.0,
         eos_token_id,
         bos_token_id,
         if use_chat { chat_template } else { None },
-    ));
+        Some(model.max_sequence_length()),
+        Some(cache),
+    );
     let deadline = args.timeout.map(|secs| {
         eprintln!("  Timeout: {:.1}s", secs);
         Instant::now() + Duration::from_secs_f64(secs)
@@ -288,8 +293,10 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
     );
 
     if args.interactive {
-        return InferArgs::run_interactive(&completer, tokenizer, &params);
+        return InferArgs::run_interactive(&generator, tokenizer, &params);
     }
+
+    let g = generator.configured(&params);
 
     if is_batch {
         let prompt_refs: Vec<&str> = prompts.iter().map(|s| s.as_str()).collect();
@@ -299,12 +306,7 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
         let gen_start = Instant::now();
         let mut results = Vec::with_capacity(prompt_refs.len());
         for p in &prompt_refs {
-            results.push(
-                completer
-                    .complete(CompleteTextCompleterRequest::new(p, &params))?
-                    .text()
-                    .to_owned(),
-            );
+            results.push(g.generate(p, params.max_tokens())?);
         }
         let elapsed = gen_start.elapsed();
 
@@ -353,24 +355,19 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
                     );
                 }
             }
-            let (tx, _rx) = std::sync::mpsc::channel();
-            let resp = completer.complete_turn_multimodal_stream(
-                CompleteTurnMultimodalStreamTextCompleterRequest::new(
-                    &[("user", prompt.as_str())],
-                    &media_bytes,
-                    &params,
-                    tx,
-                ),
+            let resp = g.generate_turn_multimodal_stream(
+                &[("user", prompt.as_str())],
+                &media_bytes,
+                params.max_tokens(),
+                |_| true,
             )?;
-            println!("{}", resp.text());
+            println!("{resp}");
         } else if args.stream {
             let mut token_count: usize = 0;
             let (tx, rx) = std::sync::mpsc::channel();
             let _output = std::thread::scope(|s| {
                 let handle = s.spawn(|| {
-                    completer.complete_stream(CompleteStreamTextCompleterRequest::new(
-                        prompt, &params, tx,
-                    ))
+                    g.generate_stream(prompt, params.max_tokens(), |tok| tx.send(tok).is_ok())
                 });
                 while let Ok(token_id) = rx.recv() {
                     token_count += 1;
@@ -401,8 +398,7 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
                 tps
             );
         } else {
-            let resp = completer.complete(CompleteTextCompleterRequest::new(prompt, &params))?;
-            let output = resp.text();
+            let output = g.generate(prompt, params.max_tokens())?;
             let elapsed = gen_start.elapsed();
             println!("{output}");
             eprintln!("---");
@@ -413,8 +409,12 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
     Ok(())
 }
 
-pub fn run_interactive<C: TextCompleter + ?Sized, T: llmmodel_tokenizer::Tokenizer + Sync>(
-    completer: &C,
+pub fn run_interactive<
+    M: LanguageModel + Sync,
+    T: llmmodel_tokenizer::Tokenizer + Sync,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+>(
+    generator: &Generator<'_, M, T, C>,
     tokenizer: &T,
     params: &CompletionParams,
 ) -> Result<()> {
@@ -470,12 +470,13 @@ pub fn run_interactive<C: TextCompleter + ?Sized, T: llmmodel_tokenizer::Tokeniz
         let gen_start = Instant::now();
         let mut token_count: usize = 0;
 
+        let g = generator.configured(params);
         let (tx, rx) = std::sync::mpsc::channel();
         let response = std::thread::scope(|s| {
             let handle = s.spawn(|| {
-                completer.complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
-                    &messages, params, tx,
-                ))
+                g.generate_turn_stream(&messages, params.max_tokens(), |tok| {
+                    tx.send(tok).is_ok()
+                })
             });
             while let Ok(token_id) = rx.recv() {
                 token_count += 1;
@@ -491,9 +492,7 @@ pub fn run_interactive<C: TextCompleter + ?Sized, T: llmmodel_tokenizer::Tokeniz
                 .join()
                 .map_err(|_| anyhow::anyhow!("interactive stream worker panicked"))?
                 .map_err(anyhow::Error::from)
-        })?
-        .text()
-        .to_owned();
+        })?;
         println!();
 
         let elapsed = gen_start.elapsed();
@@ -517,7 +516,11 @@ pub fn run_interactive<C: TextCompleter + ?Sized, T: llmmodel_tokenizer::Tokeniz
     Ok(())
 }
 
-pub fn run(self) -> Result<()> {
+pub fn run_with<FLoad, C>(self, load_tensors: FLoad, cache: C) -> Result<()>
+where
+    FLoad: FnOnce(&std::path::Path) -> Result<HashMap<String, Tensor>>,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+{
     let args = &self;
     let batch_contents = InferArgs::validate_args(&args)?;
     let profile = InferArgs::parse_opt_profile(&args.opt_profile)?;
@@ -528,19 +531,25 @@ pub fn run(self) -> Result<()> {
     eprintln!("  Optimization profile: {:?}", profile);
 
     if let Some(ref model_id) = args.safetensors {
-        InferArgs::run_safetensors(model_id, &args, batch_contents, profile)
+        InferArgs::run_safetensors(model_id, &args, batch_contents, profile, load_tensors, cache)
     } else {
         let gguf_path = args.gguf_path.as_ref().unwrap();
-        InferArgs::run_gguf(gguf_path, &args, batch_contents, profile)
+        InferArgs::run_gguf(gguf_path, &args, batch_contents, profile, cache)
     }
 }
 
-pub fn run_safetensors(
+pub fn run_safetensors<FLoad, C>(
     model_id: &str,
     args: &InferArgs,
     batch_contents: Option<String>,
     profile: OptProfile,
-) -> Result<()> {
+    load_tensors: FLoad,
+    cache: C,
+) -> Result<()>
+where
+    FLoad: FnOnce(&std::path::Path) -> Result<HashMap<String, Tensor>>,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+{
     let downloader = EdgeHttpDownload::new();
     let bundle = match downloader.get_cached(model_id) {
         Some(b) => {
@@ -570,8 +579,7 @@ pub fn run_safetensors(
     );
 
     eprintln!("  Loading SafeTensors weights...");
-    let weights = SafeTensorsStore
-        .load(&bundle.weights_path())
+    let weights = load_tensors(&bundle.weights_path())
         .with_context(|| "Failed to load SafeTensors weights")?;
     eprintln!("  {} tensors loaded", weights.len());
 
@@ -638,6 +646,7 @@ pub fn run_safetensors(
             config.bos_token_id,
             config.chat_template.clone(),
             profile,
+            cache,
         )
     } else {
         let bpe = BpeTokenizer::from_files(bundle.vocab_path(), bundle.merges_path())
@@ -652,15 +661,19 @@ pub fn run_safetensors(
             config.bos_token_id,
             config.chat_template.clone(),
             profile,
+            cache,
         )
     }
 }
 
-pub fn run_gguf(
+pub fn run_gguf<
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+>(
     gguf_path: &PathBuf,
     args: &InferArgs,
     batch_contents: Option<String>,
     profile: OptProfile,
+    cache: C,
 ) -> Result<()> {
     eprintln!("Loading GGUF: {}", gguf_path.display());
     let gguf = GGUFFile::parse_header(gguf_path)
@@ -717,7 +730,7 @@ pub fn run_gguf(
     eprintln!("  Building model...");
     let mut config = config;
     config.architecture = gguf_config.architecture.clone();
-    let registry = llmmodel_loader::DefaultLoader::create_registry();
+    let registry = Self::create_registry();
     let mut model = if is_qwen4_or_nemotron {
         registry.build_model_preremapped(&config, tensors)
     } else {
@@ -763,6 +776,7 @@ pub fn run_gguf(
         config.bos_token_id,
         chat_template,
         profile,
+        cache,
     )
 }
 }

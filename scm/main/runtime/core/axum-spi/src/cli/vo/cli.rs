@@ -18,8 +18,23 @@ pub struct Cli {
     command: Command,
 }
 
-impl SweCli for Cli {
-    fn dispatch(self) -> Result<()> {
+impl Cli {
+    /// Parse and dispatch `mictl` with handler-injected SafeTensors loader and prefix cache.
+    pub fn run_with<FLoad, C>(load_tensors: FLoad, cache: C) -> Result<()>
+    where
+        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, swe_ml_tensor::Tensor>>,
+        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+    {
+        let cli = <Self as Parser>::parse();
+        cli.dispatch_with(load_tensors, cache)
+    }
+
+    /// Dispatch a parsed `Cli` with handler-injected SafeTensors loader and prefix cache.
+    pub fn dispatch_with<FLoad, C>(self, load_tensors: FLoad, cache: C) -> Result<()>
+    where
+        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, swe_ml_tensor::Tensor>>,
+        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+    {
         apply_logging_filter(&self.verbosity.resolve("info"));
         init_env_logger();
         install_panic_hook();
@@ -42,9 +57,15 @@ impl SweCli for Cli {
         match self.command {
             Command::Gguf(cmd) => GgufCommand::execute(cmd),
             Command::Tokenizer(args) => args.run(),
-            Command::Infer(args) => args.run(),
+            Command::Infer(args) => args.run_with(load_tensors, cache),
             Command::Load(args) => args.run(),
         }
+    }
+}
+
+impl SweCli for Cli {
+    fn dispatch(self) -> Result<()> {
+        anyhow::bail!("mictl infer must be launched via RuntimeHandler::run_mictl")
     }
 }
 

@@ -1,14 +1,46 @@
-use anyhow::Result;
+use std::path::PathBuf;
+
+use anyhow::{Result, anyhow};
+use llmmodel_loader::{DefaultLoader, LoadModel};
 use llmmodel_model::OptProfile;
 use microinfer_model_api::{BuilderError, InferenceModel, ModelBuilder, ModelSvc};
-use microinfer_model_spi::{
-    ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel, SpiModelSvc,
-};
+use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, SpiInferenceModel, SpiModelSvc};
+use microinfer_prefix_cache_handler::PrefixCacheHandler;
 
 /// Entry point for loading [`InferenceModel`] instances and assembling [`ModelSvc`].
 pub struct ModelHandler;
 
 impl ModelHandler {
+    /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF with a
+    /// bounded prefix cache of `prefix_cache_capacity` slots.
+    pub fn load_native_with_cache(
+        source: ModelSourceKind,
+        id: Option<&str>,
+        path: Option<&str>,
+        profile: OptProfile,
+        merged_toml: &str,
+        prefix_cache_capacity: usize,
+    ) -> Result<impl InferenceModel + use<>> {
+        let spec = ModelSourceSpec::new(source, id, path);
+        let loader = DefaultLoader::new();
+        let loaded = match spec.source() {
+            ModelSourceKind::Safetensors => {
+                let target = spec.path().or(spec.id()).ok_or_else(|| {
+                    anyhow!("[model].source = \"safetensors\" requires [model].path or [model].id")
+                })?;
+                loader.load_safetensors(target, profile, merged_toml)?
+            }
+            ModelSourceKind::Gguf => {
+                let path_str = spec.path().ok_or_else(|| {
+                    anyhow!("[model].source = \"gguf\" requires [model].path")
+                })?;
+                loader.load_gguf(&PathBuf::from(path_str), profile)?
+            }
+        };
+        let cache = PrefixCacheHandler::open_in_memory(prefix_cache_capacity);
+        Ok(SpiInferenceModel::from((loaded.into_parts(), cache)))
+    }
+
     /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF.
     pub fn load_native(
         source: ModelSourceKind,
@@ -16,10 +48,8 @@ impl ModelHandler {
         path: Option<&str>,
         profile: OptProfile,
         merged_toml: &str,
-    ) -> Result<impl InferenceModel> {
-        let spec = ModelSourceSpec::new(source, id, path);
-        let loaded = NativeRustModelLoader::load(&spec, profile, merged_toml)?;
-        Ok(SpiInferenceModel::from(loaded))
+    ) -> Result<impl InferenceModel + use<>> {
+        Self::load_native_with_cache(source, id, path, profile, merged_toml, 1)
     }
 
     /// Assemble a [`ModelSvc`] from an [`InferenceModel`].

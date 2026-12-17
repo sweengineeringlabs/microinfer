@@ -28,6 +28,16 @@ impl Throttle for StubThrottle {
     fn available(&self) -> usize { 1 }
 }
 
+struct StubServer;
+impl microinfer_runtime_api::server::InferenceServer for StubServer {
+    fn serve(
+        &self,
+        _req: microinfer_runtime_api::server::ServeInferenceServerRequest,
+    ) -> Result<microinfer_runtime_api::server::ServeInferenceServerResponse, microinfer_runtime_api::ServeError> {
+        Ok(microinfer_runtime_api::server::ServeInferenceServerResponse::new("stub".to_string()))
+    }
+}
+
 #[test]
 fn test_with_backend_spec_int_happy() {
     let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_backend_spec(StubSpec("llama_cpp"));
@@ -69,15 +79,15 @@ fn test_with_throttle_int_edge() {
 
 #[test]
 fn test_with_inference_server_int_happy() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_inference_server(microinfer_runtime_spi::SpiInferenceServer);
+    let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_inference_server(StubServer);
 }
 #[test]
 fn test_with_inference_server_int_error() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("")).with_inference_server(microinfer_runtime_spi::SpiInferenceServer).build().is_ok());
+    assert!(SpiLlmServeSvc::builder(StubSpec("")).with_inference_server(StubServer).build().is_ok());
 }
 #[test]
 fn test_with_inference_server_int_edge() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("llama_cpp")).with_inference_server(microinfer_runtime_spi::SpiInferenceServer);
+    let _b = SpiLlmServeSvc::builder(StubSpec("llama_cpp")).with_inference_server(StubServer);
 }
 
 #[test]

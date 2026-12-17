@@ -1,12 +1,10 @@
 use std::time::Duration;
 
 use microinfer_model_api::InferenceModel;
-use microinfer_model_spi::SpiInferenceModel;
 use microinfer_throttle_api::Throttle;
-use microinfer_throttle_spi::SpiThrottle;
 
 /// Shared application state behind `Arc` for axum handlers.
-pub struct AppState<M: InferenceModel = SpiInferenceModel, T: Throttle = SpiThrottle> {
+pub struct AppState<M: InferenceModel, T: Throttle> {
     model: M,
     throttle: T,
     /// Per-request wall-clock cap. `None` means no deadline (preserves

@@ -55,9 +55,7 @@ use llmmodel_model::OptProfile;
 use microinfer_model_api::{
     CompleteTurnStreamInferenceModelRequest, InferenceModel, ModelCompletionConfig,
 };
-use microinfer_model_spi::{
-    ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel,
-};
+use microinfer_model_handler::{ModelHandler, ModelSourceKind};
 
 /// Prompts and the substrings we accept as proof of a correct
 /// answer. Each prompt has multiple acceptable substrings to
@@ -96,15 +94,14 @@ fn native_rust_chat_completes_correctly_on_known_prompts() {
     let model_id = std::env::var("LLMINFERENCE_CC_HF_ID")
         .expect("LLMINFERENCE_CC_HF_ID must be set to an HF model id");
 
-    let src_spec = ModelSourceSpec::new(
+    let model = ModelHandler::load_native(
         ModelSourceKind::Safetensors,
         Some(model_id.as_str()),
         None,
-    );
-    let model = SpiInferenceModel::from(
-        NativeRustModelLoader::load(&src_spec, OptProfile::Optimized, "")
-            .expect("load model from hub"),
-    );
+        OptProfile::Optimized,
+        "",
+    )
+    .expect("load model from hub");
 
     let config = ModelCompletionConfig::try_new(0.0, MAX_TOKENS, 40, 0.9, 1.0, None, None, false, false).unwrap();
 

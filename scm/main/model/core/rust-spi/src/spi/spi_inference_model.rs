@@ -1,13 +1,8 @@
 use llmmodel_layers::PoolingStrategy;
-use llmmodel_loader::LoadedModel;
-use llmmodel_model::{LlmModel, OptProfile};
+use llmmodel_model::{LanguageModel, LlmModel, OptProfile};
 use llmmodel_tokenizer::{Tokenizer, TokenizerResult};
-use microinfer_generation_api::{
-    CompleteStreamTextCompleterRequest, CompleteTextCompleterRequest,
-    CompleteTurnMultimodalStreamTextCompleterRequest, CompleteTurnStreamTextCompleterRequest,
-    CompletionParams, TextCompleter, ToolCallConstraint,
-};
-use microinfer_generation_spi::{PrefixCacheSlot, SpiTextCompleter};
+use microinfer_generation_api::{CompletionParams, ToolCallConstraint};
+use microinfer_generation_lib::{Generator, PrefixCacheEntry};
 use microinfer_model_api::{
     CompleteInferenceModelRequest, CompleteInferenceModelResponse,
     CompleteStreamInferenceModelRequest, CompleteStreamInferenceModelResponse,
@@ -19,10 +14,21 @@ use microinfer_model_api::{
     ModelCompletionConfig, ModelError, ModelIdInferenceModelRequest,
     ModelIdInferenceModelResponse, PoolingMode,
 };
+use microinfer_prefix_cache_api::PrefixCache;
 use swe_ml_tensor::{DType, Tensor, f32_vec_to_bytes};
 
+type LoadedParts = (
+    LlmModel,
+    Box<dyn Tokenizer + Send + Sync>,
+    String,
+    Option<String>,
+    Option<u32>,
+    Option<u32>,
+    OptProfile,
+);
+
 /// Native Rust inference model implementation of [`InferenceModel`].
-pub struct SpiInferenceModel {
+pub struct SpiInferenceModel<C: PrefixCache<PrefixCacheEntry> + Clone> {
     model: LlmModel,
     tokenizer: Box<dyn Tokenizer + Send + Sync>,
     model_id: String,
@@ -30,13 +36,11 @@ pub struct SpiInferenceModel {
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
     profile: OptProfile,
-    prefix_cache: Option<PrefixCacheSlot>,
+    prefix_cache: C,
 }
 
-impl From<LoadedModel> for SpiInferenceModel {
-    fn from(l: LoadedModel) -> Self {
-        let (model, tokenizer, model_id, chat_template, eos_token_id, bos_token_id, profile) =
-            l.into_parts();
+impl<C: PrefixCache<PrefixCacheEntry> + Clone> From<(LoadedParts, C)> for SpiInferenceModel<C> {
+    fn from(((model, tokenizer, model_id, chat_template, eos_token_id, bos_token_id, profile), cache): (LoadedParts, C)) -> Self {
         Self {
             model,
             tokenizer,
@@ -45,30 +49,24 @@ impl From<LoadedModel> for SpiInferenceModel {
             eos_token_id,
             bos_token_id,
             profile,
-            prefix_cache: None,
+            prefix_cache: cache,
         }
     }
 }
 
-impl From<(LoadedModel, PrefixCacheSlot)> for SpiInferenceModel {
-    fn from((l, cache): (LoadedModel, PrefixCacheSlot)) -> Self {
-        let mut m = Self::from(l);
-        m.prefix_cache = Some(cache);
-        m
-    }
-}
-
-impl SpiInferenceModel {
-    fn completer(&self) -> SpiTextCompleter<'_> {
-        SpiTextCompleter::from((
+impl<C: PrefixCache<PrefixCacheEntry> + Clone> SpiInferenceModel<C> {
+    fn generator(&self) -> Generator<'_, LlmModel, Self, C> {
+        let _ = self.profile;
+        Generator::from_config(
             &self.model,
             self,
-            self.profile,
+            0.0,
             self.eos_token_id,
             self.bos_token_id,
             self.chat_template.clone(),
-            self.prefix_cache.clone(),
-        ))
+            Some(self.model.max_sequence_length()),
+            Some(self.prefix_cache.clone()),
+        )
     }
 
     fn to_params(cfg: &ModelCompletionConfig) -> CompletionParams {
@@ -90,7 +88,7 @@ impl SpiInferenceModel {
     }
 }
 
-impl Tokenizer for SpiInferenceModel {
+impl<C: PrefixCache<PrefixCacheEntry> + Clone> Tokenizer for SpiInferenceModel<C> {
     fn encode(&self, text: &str) -> TokenizerResult<Vec<u32>> {
         self.tokenizer.encode(text)
     }
@@ -108,7 +106,7 @@ impl Tokenizer for SpiInferenceModel {
     }
 }
 
-impl InferenceModel for SpiInferenceModel {
+impl<C: PrefixCache<PrefixCacheEntry> + Clone + 'static> InferenceModel for SpiInferenceModel<C> {
     fn model_id(
         &self,
         _req: ModelIdInferenceModelRequest,
@@ -162,11 +160,11 @@ impl InferenceModel for SpiInferenceModel {
         req: CompleteInferenceModelRequest<'_>,
     ) -> Result<CompleteInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
-        let res = self
-            .completer()
-            .complete(CompleteTextCompleterRequest::new(req.prompt(), &params))
+        let g = self.generator().configured(&params);
+        let text = g
+            .generate(req.prompt(), params.max_tokens())
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteInferenceModelResponse::new(res.text().to_owned()))
+        Ok(CompleteInferenceModelResponse::new(text))
     }
 
     fn complete_stream(
@@ -174,17 +172,12 @@ impl InferenceModel for SpiInferenceModel {
         req: CompleteStreamInferenceModelRequest<'_>,
     ) -> Result<CompleteStreamInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
-        let res = self
-            .completer()
-            .complete_stream(CompleteStreamTextCompleterRequest::new(
-                req.prompt(),
-                &params,
-                req.token_tx().clone(),
-            ))
+        let g = self.generator().configured(&params);
+        let tx = req.token_tx();
+        let text = g
+            .generate_stream(req.prompt(), params.max_tokens(), |tok| tx.send(tok).is_ok())
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteStreamInferenceModelResponse::new(
-            res.text().to_owned(),
-        ))
+        Ok(CompleteStreamInferenceModelResponse::new(text))
     }
 
     fn complete_turn_stream(
@@ -192,17 +185,14 @@ impl InferenceModel for SpiInferenceModel {
         req: CompleteTurnStreamInferenceModelRequest<'_>,
     ) -> Result<CompleteTurnStreamInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
-        let res = self
-            .completer()
-            .complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
-                req.messages(),
-                &params,
-                req.token_tx().clone(),
-            ))
+        let g = self.generator().configured(&params);
+        let tx = req.token_tx();
+        let text = g
+            .generate_turn_stream(req.messages(), params.max_tokens(), |tok| {
+                tx.send(tok).is_ok()
+            })
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteTurnStreamInferenceModelResponse::new(
-            res.text().to_owned(),
-        ))
+        Ok(CompleteTurnStreamInferenceModelResponse::new(text))
     }
 
     fn complete_turn_multimodal_stream(
@@ -210,21 +200,18 @@ impl InferenceModel for SpiInferenceModel {
         req: CompleteTurnMultimodalStreamInferenceModelRequest<'_>,
     ) -> Result<CompleteTurnMultimodalStreamInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
+        let g = self.generator().configured(&params);
+        let tx = req.token_tx();
         let imgs: Vec<Vec<u8>> = req.images().iter().map(|s| s.to_vec()).collect();
-        let res = self
-            .completer()
-            .complete_turn_multimodal_stream(
-                CompleteTurnMultimodalStreamTextCompleterRequest::new(
-                    req.messages(),
-                    &imgs,
-                    &params,
-                    req.token_tx().clone(),
-                ),
+        let text = g
+            .generate_turn_multimodal_stream(
+                req.messages(),
+                &imgs,
+                params.max_tokens(),
+                |tok| tx.send(tok).is_ok(),
             )
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(
-            res.text().to_owned(),
-        ))
+        Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(text))
     }
 }
 
