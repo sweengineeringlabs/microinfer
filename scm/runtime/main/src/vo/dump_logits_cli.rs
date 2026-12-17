@@ -19,7 +19,6 @@ use llmmodel_model::{LanguageModel, OptProfile};
 use swe_ml_tensor::{DType, Tensor};
 use llmmodel_loader::{DefaultLoader, LoadModel};
 use inference_backend_api::ModelSource;
-use configbuilder::{ConfigLoaderFactory, ConfigSection, Loader};
 
 const FIXED_TOKENS: &[u32] = &[2, 9259, 235269]; // <bos> Hello ,
 

@@ -27,7 +27,7 @@ log = "0.4"
 cbindgen = "0.28"
 
 [package.metadata.arch]
-package_kind = "std"
+package_kind = "egress"
 domain = "llmserve"
 
 [lints]

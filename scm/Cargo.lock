@@ -1842,15 +1842,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "inference-compute"
-version = "0.1.0"
-dependencies = [
- "llmserve-api",
- "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
- "log",
-]
-
-[[package]]
 name = "inference-ffi"
 version = "0.1.0"
 dependencies = [

@@ -1128,7 +1128,7 @@ impl<'a> Generator<'a> {
         &self,
         messages: &[(&str, &str)],
         max_tokens: usize,
-        mut callback: F,
+        callback: F,
     ) -> GenerationResult<String> {
         self.validate_params()?;
         let mut tokens = self.encode_conversation(messages)?;

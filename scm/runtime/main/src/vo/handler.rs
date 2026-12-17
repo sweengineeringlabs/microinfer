@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use swe_ml_embedding::{
-    EmbeddingData, EmbeddingInput, EmbeddingUsage, EmbeddingsRequest, EmbeddingsResponse,
+    EmbeddingsRequest,
     L2Normalize, Normalize,
 };
 use inference_generation::CompletionParams;

@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand};
 
-use configbuilder::{ConfigLoaderFactory, Loader, SectionLoaderImpl};
+use configbuilder::SectionLoaderImpl;
 use inference_backend_api::{Model, ModelBackend, ModelBackendLoader, ModelSource, ModelSpec};
 use inference_thread_config::ThreadConfig;
 use llmmodel_model::OptProfile;

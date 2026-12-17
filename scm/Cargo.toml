@@ -5,7 +5,6 @@ members = [
     "generation",
     "prefill",
     "thread-config",
-    "compute",
     "backend-api",
     "runtime",
     "runtime-handler",
@@ -25,6 +24,11 @@ repository = "https://github.com/sweengineeringlabs/microinfer"
 
 [workspace.lints.rust]
 dead_code = "deny"
+unused_variables = "deny"
+unused_imports = "deny"
+unused_mut = "deny"
+unused_assignments = "deny"
+unused_must_use = "deny"
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"

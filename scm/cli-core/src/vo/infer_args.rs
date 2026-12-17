@@ -10,7 +10,7 @@ use llmmodel_gguf::GGUFFile;
 use llmweights::{Download, EdgeHttpDownload};
 use llmmodel_io::{LoadTensors, SafeTensorsStore};
 use llmmodel_model::{
-    LanguageModel, LlmModel, ModelBuilderRegistry, OptProfile, convert_tensors,
+    LanguageModel, ModelBuilderRegistry, OptProfile, convert_tensors,
     gguf_config_to_model_config,
 };
 use inference_generation::Generator;
