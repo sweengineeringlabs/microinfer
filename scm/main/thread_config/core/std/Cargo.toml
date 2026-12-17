@@ -1,0 +1,19 @@
+[package]
+name = "microinfer-thread-config-std"
+description = "Standard rayon ThreadConfig implementation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+microinfer-thread-config-api = { path = "../../api" }
+rayon = "1.8"
+
+[package.metadata.arch]
+package_kind = "std"
+domain = "thread_config"
+
+[lints]
+workspace = true

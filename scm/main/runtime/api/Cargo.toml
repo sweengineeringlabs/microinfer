@@ -1,0 +1,21 @@
+[package]
+name = "microinfer-runtime-api"
+description = "Domain contract for microinfer runtime — LlmServeSvc, LlmServeBuilder, and InferenceServer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+microinfer-model-api = { path = "../../model/api" }
+microinfer-thread-config-api = { path = "../../thread_config/api" }
+microinfer-throttle-api = { path = "../../throttle/api" }
+thiserror = "2.0"
+
+[package.metadata.arch]
+package_kind = "api"
+domain = "runtime"
+
+[lints]
+workspace = true

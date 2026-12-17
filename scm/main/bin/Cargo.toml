@@ -16,13 +16,13 @@ name = "mictl"
 path = "src/bin/mictl.rs"
 
 [dependencies]
-microinfer-serve-handler = { path = "../serve/handler" }
+microinfer-runtime-handler = { path = "../runtime/handler" }
 
 anyhow = "1"
 
 [package.metadata.arch]
 package_kind = "bin"
-domain = "serve"
+domain = "runtime"
 
 [lints]
 workspace = true

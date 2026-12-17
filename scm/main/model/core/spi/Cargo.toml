@@ -1,0 +1,26 @@
+[package]
+name = "microinfer-model-spi"
+description = "Core SPI implementation of InferenceModel for microinfer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+microinfer-generation-api = { path = "../../../generation/api" }
+microinfer-generation-spi = { path = "../../../generation/core/spi" }
+microinfer-model-api = { path = "../../api" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
+anyhow = "1"
+
+[package.metadata.arch]
+package_kind = "spi"
+domain = "model"
+
+[lints]
+workspace = true

@@ -12,14 +12,14 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-microinfer-serve-handler = { path = "../serve/handler" }
+microinfer-runtime-handler = { path = "../runtime/handler" }
 
 [build-dependencies]
 cbindgen = "0.28"
 
 [package.metadata.arch]
 package_kind = "gateway"
-domain = "serve"
+domain = "runtime"
 
 [lints]
 workspace = true

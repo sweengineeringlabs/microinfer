@@ -1,0 +1,18 @@
+[package]
+name = "microinfer-throttle-api"
+description = "Admission control contract for microinfer — Throttle, ThrottleSvc, and ThrottleBuilder."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror = "2.0"
+
+[package.metadata.arch]
+package_kind = "api"
+domain = "throttle"
+
+[lints]
+workspace = true

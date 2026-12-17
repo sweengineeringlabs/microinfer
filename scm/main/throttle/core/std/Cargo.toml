@@ -1,0 +1,19 @@
+[package]
+name = "microinfer-throttle-std"
+description = "Standard semaphore-backed Throttle implementation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+microinfer-throttle-api = { path = "../../api" }
+tokio = { version = "1", features = ["sync"] }
+
+[package.metadata.arch]
+package_kind = "std"
+domain = "throttle"
+
+[lints]
+workspace = true

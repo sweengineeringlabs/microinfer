@@ -1,0 +1,19 @@
+[package]
+name = "microinfer-throttle-handler"
+description = "Composition-root handler for throttle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+microinfer-throttle-api = { path = "../api" }
+microinfer-throttle-std = { path = "../core/std" }
+
+[package.metadata.arch]
+package_kind = "handler"
+domain = "throttle"
+
+[lints]
+workspace = true

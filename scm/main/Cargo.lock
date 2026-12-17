@@ -2424,7 +2424,7 @@ name = "microinfer-bin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "microinfer-serve-handler",
+ "microinfer-runtime-handler",
 ]
 
 [[package]]
@@ -2432,7 +2432,7 @@ name = "microinfer-ffi"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
- "microinfer-serve-handler",
+ "microinfer-runtime-handler",
 ]
 
 [[package]]
@@ -2493,7 +2493,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "microinfer-serve-api"
+name = "microinfer-model-api"
 version = "0.1.0"
 dependencies = [
  "proptest",
@@ -2501,7 +2501,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "microinfer-serve-handler"
+name = "microinfer-model-handler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "llmmodel-model",
+ "microinfer-model-api",
+ "microinfer-model-spi",
+]
+
+[[package]]
+name = "microinfer-model-spi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "llmmodel-layers",
+ "llmmodel-loader",
+ "llmmodel-model",
+ "llmmodel-tokenizer",
+ "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
+ "microinfer-generation-api",
+ "microinfer-generation-spi",
+ "microinfer-model-api",
+]
+
+[[package]]
+name = "microinfer-runtime-api"
+version = "0.1.0"
+dependencies = [
+ "microinfer-model-api",
+ "microinfer-thread-config-api",
+ "microinfer-throttle-api",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "microinfer-runtime-handler"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2514,12 +2549,12 @@ dependencies = [
  "llmmodel-kernel",
  "llmmodel-layers",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
- "microinfer-serve-spi",
+ "microinfer-runtime-spi",
  "swe-cli",
 ]
 
 [[package]]
-name = "microinfer-serve-spi"
+name = "microinfer-runtime-spi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2559,7 +2594,13 @@ dependencies = [
  "log",
  "microinfer-generation-api",
  "microinfer-generation-spi",
- "microinfer-serve-api",
+ "microinfer-model-api",
+ "microinfer-model-spi",
+ "microinfer-runtime-api",
+ "microinfer-thread-config-api",
+ "microinfer-thread-config-std",
+ "microinfer-throttle-api",
+ "microinfer-throttle-std",
  "num_cpus",
  "rand 0.8.6",
  "rayon",
@@ -2576,6 +2617,52 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "uuid",
+]
+
+[[package]]
+name = "microinfer-thread-config-api"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "microinfer-thread-config-handler"
+version = "0.1.0"
+dependencies = [
+ "microinfer-thread-config-api",
+ "microinfer-thread-config-std",
+]
+
+[[package]]
+name = "microinfer-thread-config-std"
+version = "0.1.0"
+dependencies = [
+ "microinfer-thread-config-api",
+ "rayon",
+]
+
+[[package]]
+name = "microinfer-throttle-api"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "microinfer-throttle-handler"
+version = "0.1.0"
+dependencies = [
+ "microinfer-throttle-api",
+ "microinfer-throttle-std",
+]
+
+[[package]]
+name = "microinfer-throttle-std"
+version = "0.1.0"
+dependencies = [
+ "microinfer-throttle-api",
+ "tokio",
 ]
 
 [[package]]

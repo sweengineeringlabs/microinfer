@@ -1,0 +1,21 @@
+[package]
+name = "microinfer-model-handler"
+description = "Composition-root handler for model loading and InferenceModel assembly."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+microinfer-model-api = { path = "../api" }
+microinfer-model-spi = { path = "../core/spi" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+anyhow = "1"
+
+[package.metadata.arch]
+package_kind = "handler"
+domain = "model"
+
+[lints]
+workspace = true
