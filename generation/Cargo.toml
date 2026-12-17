@@ -12,10 +12,10 @@ path = "main/src/lib.rs"
 
 [dependencies]
 llmserve-api = { path = "../api" }
-llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.18" }
-llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.18" }
-llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.18" }
-llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.18" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
 thiserror = "2"
