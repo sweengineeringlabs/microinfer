@@ -17,7 +17,7 @@ use llmmodel_layers::{KVCache, RecurrentSnapshot};
 
 /// A segment of a chat template: either a special token (looked up by name),
 /// a special token with a known ID, or plain text (encoded normally by the tokenizer).
-enum TemplateSegment {
+pub(crate) enum TemplateSegment {
     Special(String),
     /// Special token with a known ID (bypasses tokenizer lookup).
     SpecialId(u32),
@@ -25,13 +25,13 @@ enum TemplateSegment {
 }
 
 
-use super::prefix_cache_entry::{PrefixCacheEntry, SharedPrefixCache};
+use crate::generation::vo::{PrefixCacheEntry, SharedPrefixCache};
 
 /// High-level generator combining a model, tokenizer, and sampling parameters.
 ///
 /// Supports greedy/sampling generation, streaming output, beam search, and
 /// chat template application.
-pub struct Generator<'a> {
+pub(crate) struct Generator<'a> {
     model: &'a (dyn LanguageModel + Sync),
     tokenizer: &'a (dyn Tokenizer + Sync),
     temperature: f32,
@@ -55,7 +55,7 @@ pub struct Generator<'a> {
 }
 
 impl<'a> Generator<'a> {
-    pub fn new(
+    pub(crate) fn new(
         model: &'a (dyn LanguageModel + Sync),
         tokenizer: &'a (dyn Tokenizer + Sync),
         temperature: f32,
@@ -79,47 +79,43 @@ impl<'a> Generator<'a> {
         }
     }
 
-    pub fn with_top_k(mut self, k: usize) -> Self {
+    pub(crate) fn with_top_k(mut self, k: usize) -> Self {
         self.top_k = Some(k);
         self
     }
 
-    pub fn with_top_p(mut self, p: f32) -> Self {
+    pub(crate) fn with_top_p(mut self, p: f32) -> Self {
         self.top_p = Some(p);
         self
     }
 
-    pub fn with_repetition_penalty(mut self, penalty: f32) -> Self {
+    pub(crate) fn with_repetition_penalty(mut self, penalty: f32) -> Self {
         self.repetition_penalty = Some(penalty);
         self
     }
 
-    pub fn with_eos_token(mut self, eos: u32) -> Self {
+    pub(crate) fn with_eos_token(mut self, eos: u32) -> Self {
         self.eos_token_id = Some(eos);
         self
     }
 
-    pub fn with_bos_token(mut self, bos: u32) -> Self {
+    pub(crate) fn with_bos_token(mut self, bos: u32) -> Self {
         self.bos_token_id = Some(bos);
         self
     }
 
-    pub fn with_chat_template(mut self, template: Option<String>) -> Self {
+    pub(crate) fn with_chat_template(mut self, template: Option<String>) -> Self {
         self.chat_template = template;
         self
     }
 
-    pub fn with_deadline(mut self, deadline: Instant) -> Self {
-        self.deadline = Some(deadline);
-        self
-    }
 
-    pub fn with_timeout(mut self, duration: Duration) -> Self {
+    pub(crate) fn with_timeout(mut self, duration: Duration) -> Self {
         self.deadline = Some(Instant::now() + duration);
         self
     }
 
-    pub fn with_context_len(mut self, context_len: usize) -> Self {
+    pub(crate) fn with_context_len(mut self, context_len: usize) -> Self {
         self.context_len_override = Some(context_len);
         self
     }
@@ -127,13 +123,13 @@ impl<'a> Generator<'a> {
     /// Toggle buffered sampling. When true (default), reuses pre-allocated
     /// buffers for logits and top-p sorting. When false, allocates fresh
     /// each token (baseline path for A/B benchmarking).
-    pub fn with_buffered_sampling(mut self, enabled: bool) -> Self {
+    pub(crate) fn with_buffered_sampling(mut self, enabled: bool) -> Self {
         self.use_buffered_sampling = enabled;
         self
     }
 
     /// Apply an optimization profile to this generator's sampling behavior.
-    pub fn with_optimization_profile(self, profile: swe_ml_tensor::OptProfile) -> Self {
+    pub(crate) fn with_optimization_profile(self, profile: swe_ml_tensor::OptProfile) -> Self {
         self.with_buffered_sampling(profile.use_buffered_sampling())
     }
 
@@ -141,12 +137,13 @@ impl<'a> Generator<'a> {
     ///
     /// Active when `temperature == 0.0` and `repetition_penalty.is_none()`.
     /// Produces bit-for-bit identical output to standard greedy decoding.
-    pub fn with_speculative_ngram(mut self, ngram_size: usize, draft_k: usize) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_speculative_ngram(mut self, ngram_size: usize, draft_k: usize) -> Self {
         self.speculative_ngram = Some((ngram_size.max(1), draft_k.max(1)));
         self
     }
 
-    pub fn with_prefix_cache(mut self, prefix_cache: SharedPrefixCache) -> Self {
+    pub(crate) fn with_prefix_cache(mut self, prefix_cache: SharedPrefixCache) -> Self {
         self.prefix_cache = Some(prefix_cache);
         self
     }
@@ -332,7 +329,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Generate text from a prompt. Returns the full output (prompt + generated).
-    pub fn generate(&self, prompt: &str, max_tokens: usize) -> GenerationResult<String> {
+    pub(crate) fn generate(&self, prompt: &str, max_tokens: usize) -> GenerationResult<String> {
         self.validate_params()?;
         let mut tokens = self.encode_prompt(prompt)?;
         if let Some(bos) = self.bos_token_id {
@@ -411,7 +408,7 @@ impl<'a> Generator<'a> {
 
     /// Generate with a streaming callback. The callback receives each new token ID
     /// and returns `true` to continue or `false` to stop early.
-    pub fn generate_stream<F: FnMut(u32) -> bool>(
+    pub(crate) fn generate_stream<F: FnMut(u32) -> bool>(
         &self,
         prompt: &str,
         max_tokens: usize,
@@ -487,7 +484,8 @@ impl<'a> Generator<'a> {
 
     /// Beam search generation. Maintains `beam_width` candidate sequences
     /// and returns the highest-scoring completed sequence.
-    pub fn generate_beam(
+    #[cfg(test)]
+    pub(crate) fn generate_beam(
         &self,
         prompt: &str,
         max_tokens: usize,
@@ -577,7 +575,8 @@ impl<'a> Generator<'a> {
     }
 
     /// Generate completions for multiple prompts sequentially.
-    pub fn generate_batch(
+    #[cfg(test)]
+    pub(crate) fn generate_batch(
         &self,
         prompts: &[&str],
         max_tokens: usize,
@@ -697,7 +696,7 @@ impl<'a> Generator<'a> {
     /// Generate completions for multiple prompts in parallel via `worker-engine`.
     ///
     /// Requires the model and tokenizer to be Sync (most implementations are).
-    pub fn generate_batch_parallel(
+    pub(crate) fn generate_batch_parallel(
         &self,
         prompts: &[&str],
         max_tokens: usize,
@@ -749,7 +748,8 @@ impl<'a> Generator<'a> {
     /// Prompts are grouped by encoded token length so equal-length requests share
     /// weight reads in a single batched forward pass while preserving output order.
     /// Non-greedy calls (`temperature >= 1e-7`) fall back to `generate_batch`.
-    pub fn generate_batch_continuous(
+    #[cfg(test)]
+    pub(crate) fn generate_batch_continuous(
         &self,
         prompts: &[&str],
         max_tokens: usize,
@@ -867,7 +867,7 @@ impl<'a> Generator<'a> {
 
     /// Encode a multi-turn conversation, applying the chat template.
     /// Messages are `(role, content)` pairs where role is `"user"` or `"assistant"`.
-    pub fn encode_conversation(&self, messages: &[(&str, &str)]) -> GenerationResult<Vec<u32>> {
+    pub(crate) fn encode_conversation(&self, messages: &[(&str, &str)]) -> GenerationResult<Vec<u32>> {
         let template = match self.chat_template {
             Some(ref tmpl) => tmpl,
             None => {
@@ -951,7 +951,7 @@ impl<'a> Generator<'a> {
     /// Encodes the full conversation history, runs prefill + decode with the
     /// streaming callback, and returns only the assistant's new response text.
     /// Stops on EOS or template-specific end-of-turn tokens.
-    pub fn generate_turn_stream<F: FnMut(u32) -> bool>(
+    pub(crate) fn generate_turn_stream<F: FnMut(u32) -> bool>(
         &self,
         messages: &[(&str, &str)],
         max_tokens: usize,
@@ -1027,7 +1027,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Generate a multimodal chat-turn completion with image/video frame byte buffers.
-    pub fn generate_turn_multimodal_stream<F: FnMut(u32) -> bool>(
+    pub(crate) fn generate_turn_multimodal_stream<F: FnMut(u32) -> bool>(
         &self,
         messages: &[(&str, &str)],
         images: &[Vec<u8>],
@@ -1175,7 +1175,8 @@ impl<'a> Generator<'a> {
     }
 }
 
-struct BeamHypothesis {
+#[cfg(test)]
+pub(crate) struct BeamHypothesis {
     tokens: Vec<u32>,
     log_prob: f32,
     cache: KVCache,
@@ -1438,7 +1439,7 @@ mod tests {
     use llmmodel_layers::PositionEncoding;
 
     /// A trivial tokenizer for testing: maps bytes to token IDs.
-    struct ByteTokenizer;
+    pub(crate) struct ByteTokenizer;
 
     impl Tokenizer for ByteTokenizer {
         fn encode(&self, text: &str) -> llmmodel_tokenizer::TokenizerResult<Vec<u32>> {

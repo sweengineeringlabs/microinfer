@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use llmmodel_tokenizer::{BpeTokenizer, ByteTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
+use llmmodel_tokenizer::{BpeTokenizer, ByteTokenizer, GgufTokenizer, HFTokenizer};
+
+use super::tokenizer_args::{TokenizerArgs, TokenizerCommand};
 
 /// Tokenizer backend selection (exactly one required).
 #[derive(Args)]
@@ -26,19 +28,19 @@ pub struct Backend {
 }
 
 impl Backend {
-    pub fn load(&self) -> Result<Box<dyn Tokenizer>> {
+    pub(super) fn run(&self, command: &TokenizerCommand) -> Result<()> {
         if let Some(path) = &self.gguf {
             eprintln!("Loading GGUF tokenizer from {}", path.display());
             let gguf_file = llmmodel_gguf::GGUFFile::parse_header(path)
                 .with_context(|| format!("Failed to parse GGUF file: {}", path.display()))?;
             let tok = GgufTokenizer::from_gguf(&gguf_file)
                 .with_context(|| "Failed to build GGUF tokenizer")?;
-            Ok(Box::new(tok))
+            TokenizerArgs::execute(command, &tok)
         } else if let Some(path) = &self.hf {
             eprintln!("Loading HuggingFace tokenizer from {}", path.display());
             let tok = HFTokenizer::from_file(path)
                 .with_context(|| format!("Failed to load HF tokenizer: {}", path.display()))?;
-            Ok(Box::new(tok))
+            TokenizerArgs::execute(command, &tok)
         } else if let Some(paths) = &self.bpe {
             let vocab = &paths[0];
             let merges = &paths[1];
@@ -49,10 +51,10 @@ impl Backend {
             );
             let tok = BpeTokenizer::from_files(vocab, merges)
                 .with_context(|| "Failed to load BPE tokenizer")?;
-            Ok(Box::new(tok))
+            TokenizerArgs::execute(command, &tok)
         } else if self.byte {
             eprintln!("Using byte-level tokenizer");
-            Ok(Box::new(ByteTokenizer))
+            TokenizerArgs::execute(command, &ByteTokenizer)
         } else {
             bail!("No tokenizer backend specified");
         }

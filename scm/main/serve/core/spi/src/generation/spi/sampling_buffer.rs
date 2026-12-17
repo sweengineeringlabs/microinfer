@@ -6,14 +6,14 @@ use rand::Rng;
 
 /// Pre-allocated buffers for the sampling pipeline, reused across decode steps
 /// to avoid per-token heap allocations.
-pub struct SamplingBuffer {
+pub(crate) struct SamplingBuffer {
     logits: Vec<f32>,
     sort_buf: Vec<(f32, usize)>,
 }
 
 impl SamplingBuffer {
     /// Create a new sampling buffer sized for the given vocabulary.
-    pub fn new(vocab_size: usize) -> Self {
+    pub(crate) fn new(vocab_size: usize) -> Self {
         Self {
             logits: Vec::with_capacity(vocab_size),
             sort_buf: Vec::with_capacity(vocab_size),
@@ -21,12 +21,12 @@ impl SamplingBuffer {
     }
 
     /// Mutable access to `(logits, sort_buf)` for buffered sampling.
-    pub fn parts_mut(&mut self) -> (&mut Vec<f32>, &mut Vec<(f32, usize)>) {
+    pub(crate) fn parts_mut(&mut self) -> (&mut Vec<f32>, &mut Vec<(f32, usize)>) {
         (&mut self.logits, &mut self.sort_buf)
     }
 
     /// Return the index of the maximum value in the logit slice.
-    pub fn argmax(logits: &[f32]) -> u32 {
+    pub(crate) fn argmax(logits: &[f32]) -> u32 {
     let mut best = 0u32;
     let mut max_val = f32::NEG_INFINITY;
     for (i, &v) in logits.iter().enumerate() {
@@ -41,7 +41,7 @@ impl SamplingBuffer {
 /// Apply repetition penalty (HuggingFace convention):
 /// - positive logits are divided by `penalty`
 /// - negative logits are multiplied by `penalty`
-pub fn apply_repetition_penalty(logits: &mut [f32], past_tokens: &[u32], penalty: f32) {
+pub(crate) fn apply_repetition_penalty(logits: &mut [f32], past_tokens: &[u32], penalty: f32) {
     for &tok in past_tokens {
         let idx = tok as usize;
         if idx < logits.len() {
@@ -59,7 +59,7 @@ pub fn apply_repetition_penalty(logits: &mut [f32], past_tokens: &[u32], penalty
 ///
 /// For small k (<=1024), uses a compact buffer instead of copying the full
 /// vocab, reducing allocation from ~1 MB to ~8 KB for typical vocab sizes.
-pub fn apply_top_k(logits: &mut [f32], k: usize) {
+pub(crate) fn apply_top_k(logits: &mut [f32], k: usize) {
     if k >= logits.len() {
         return;
     }
@@ -102,7 +102,7 @@ pub fn apply_top_k(logits: &mut [f32], k: usize) {
 /// cumulative probability exceeds `p`, mask the rest to NEG_INFINITY.
 ///
 /// Uses a single `Vec<(f32, usize)>` allocation instead of 4 separate Vecs.
-pub fn apply_top_p(logits: &mut [f32], p: f32) {
+pub(crate) fn apply_top_p(logits: &mut [f32], p: f32) {
     if p >= 1.0 {
         return;
     }
@@ -140,7 +140,7 @@ pub fn apply_top_p(logits: &mut [f32], p: f32) {
 
 /// Like `apply_top_p` but reuses a caller-provided sort buffer to avoid
 /// per-token allocation of the `(prob, index)` pairs.
-pub fn apply_top_p_buffered(logits: &mut [f32], p: f32, sort_buf: &mut Vec<(f32, usize)>) {
+pub(crate) fn apply_top_p_buffered(logits: &mut [f32], p: f32, sort_buf: &mut Vec<(f32, usize)>) {
     if p >= 1.0 {
         return;
     }
@@ -178,7 +178,7 @@ pub fn apply_top_p_buffered(logits: &mut [f32], p: f32, sort_buf: &mut Vec<(f32,
 ///
 /// Zero-allocation: uses two streaming passes instead of materializing
 /// `exps` and `probs` Vecs (saves ~2 MB per call for 256K vocab).
-pub fn sample_categorical<R: Rng>(logits: &[f32], rng: &mut R) -> u32 {
+pub(crate) fn sample_categorical<R: Rng>(logits: &[f32], rng: &mut R) -> u32 {
     let max_val = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
 
     // First pass: compute sum(exp(logit - max))
@@ -197,7 +197,8 @@ pub fn sample_categorical<R: Rng>(logits: &[f32], rng: &mut R) -> u32 {
 }
 
 /// Compute log-softmax of logits: log(softmax(x))
-pub fn compute_log_probs(logits: &[f32]) -> Vec<f32> {
+#[cfg(test)]
+pub(crate) fn compute_log_probs(logits: &[f32]) -> Vec<f32> {
     let max_val = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let log_sum_exp = logits
         .iter()
@@ -209,7 +210,8 @@ pub fn compute_log_probs(logits: &[f32]) -> Vec<f32> {
 }
 
     /// Return indices of the top-n values in descending order.
-    pub fn top_n_indices(values: &[f32], n: usize) -> Vec<usize> {
+    #[cfg(test)]
+    pub(crate) fn top_n_indices(values: &[f32], n: usize) -> Vec<usize> {
         let mut indexed: Vec<(usize, f32)> = values.iter().copied().enumerate().collect();
         indexed.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
         indexed.iter().take(n).map(|&(i, _)| i).collect()

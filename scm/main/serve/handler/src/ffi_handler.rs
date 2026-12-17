@@ -1,13 +1,23 @@
 use std::os::raw::{c_char, c_int, c_void};
 
-use microinfer_serve_spi::{FfiApi, LlmHandle, LlmTokenCallback};
+use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
+use infer_hardware_spi::SpiHardwareSvc;
+use infer_workload_engine_api::{WorkloadEngineBuilder, WorkloadEngineSvc};
+use infer_workload_engine_std::StdWorkloadEngineSvc;
+use microinfer_serve_spi::{FfiApi, InferCli, LlmHandle, LlmTokenCallback};
 
 /// Handler facade delegating C-ABI calls from `microinfer-ffi` to [`FfiApi`].
 pub struct FfiHandler;
 
 impl FfiHandler {
-    /// Load the model specified by `application.toml`.
+    /// Probe host hardware, register the workload engine, and load the model specified by `application.toml`.
     pub fn init(out_handle: *mut *mut LlmHandle) -> c_int {
+        if let Ok(profile) = SpiHardwareSvc::builder(SpiHardwareSvc).build().probe_profile() {
+            llmmodel_kernel::register_hardware_profile(profile.clone());
+            swe_ml_tensor::register_hardware_profile(profile);
+            let engine = StdWorkloadEngineSvc::builder(llmmodel_kernel::LlmodelWorkloadClassifier).build();
+            InferCli::register_workload_engine(engine);
+        }
         FfiApi::init(out_handle)
     }
 

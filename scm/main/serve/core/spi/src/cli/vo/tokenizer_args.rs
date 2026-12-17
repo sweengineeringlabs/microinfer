@@ -16,7 +16,7 @@ pub struct TokenizerArgs {
 }
 
 #[derive(Subcommand)]
-enum TokenizerCommand {
+pub(super) enum TokenizerCommand {
     /// Encode text into token IDs.
     Encode {
         /// Text to encode (reads from stdin if omitted and --file not given).
@@ -94,9 +94,14 @@ impl TokenizerArgs {
 }
 
     pub fn run(self) -> Result<()> {
-        let tokenizer = self.backend.load()?;
+        self.backend.run(&self.command)
+    }
 
-        match &self.command {
+    pub(super) fn execute<T: llmmodel_tokenizer::Tokenizer>(
+        command: &TokenizerCommand,
+        tokenizer: &T,
+    ) -> Result<()> {
+        match command {
             TokenizerCommand::Encode { text, file, json } => {
                 let input = Self::read_text(text.as_deref(), file.as_ref())?;
             let ids = tokenizer

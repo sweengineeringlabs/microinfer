@@ -13,7 +13,7 @@ use llmmodel_model::{
     LanguageModel, ModelBuilderRegistry, OptProfile, convert_tensors,
     gguf_config_to_model_config,
 };
-use crate::Generator;
+use crate::generation::Generator;
 use llmmodel_tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
 
 impl InferArgs {
@@ -192,9 +192,9 @@ pub fn parse_opt_profile(s: &str) -> Result<OptProfile> {
     }
 }
 
-pub fn run_generation(
-    model: &(dyn LanguageModel + Sync),
-    tokenizer: &(dyn Tokenizer + Sync),
+pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
+    model: &M,
+    tokenizer: &T,
     args: &InferArgs,
     batch_contents: Option<String>,
     eos_token_id: Option<u32>,
@@ -390,9 +390,9 @@ pub fn run_generation(
     Ok(())
 }
 
-pub fn run_interactive(
-    generator: &crate::Generator,
-    tokenizer: &(dyn llmmodel_tokenizer::Tokenizer + Sync),
+pub fn run_interactive<T: llmmodel_tokenizer::Tokenizer + Sync>(
+    generator: &crate::generation::Generator,
+    tokenizer: &T,
     max_tokens: usize,
 ) -> Result<()> {
     eprintln!("Interactive chat mode. Type 'quit' or 'exit' to leave, '/clear' to reset history.");
@@ -578,20 +578,6 @@ pub fn run_safetensors(
     let (total_params, _) = model.parameter_count();
     eprintln!("  Model ready: {:.1}M params", total_params as f64 / 1e6);
 
-    // Use HFTokenizer if tokenizer.json exists, otherwise fall back to BPE (GPT-2)
-    let tokenizer_json = bundle.tokenizer_json_path();
-    let tokenizer: Box<dyn Tokenizer + Sync> = if tokenizer_json.exists() {
-        let hf = HFTokenizer::from_file(&tokenizer_json)
-            .with_context(|| "Failed to load HFTokenizer from tokenizer.json")?;
-        eprintln!("  Tokenizer: {} tokens (tokenizer.json)", hf.vocab_size());
-        Box::new(hf)
-    } else {
-        let bpe = BpeTokenizer::from_files(bundle.vocab_path(), bundle.merges_path())
-            .with_context(|| "Failed to load BPE tokenizer")?;
-        eprintln!("  Tokenizer: {} tokens (BPE)", bpe.vocab_size());
-        Box::new(bpe)
-    };
-
     let eos = config.eos_token_id.or_else(|| {
         // Fall back to GPT-2 EOS if no eos_token_id in config (legacy GPT-2 models)
         if model_type.is_empty() || model_type == "gpt2" {
@@ -601,16 +587,37 @@ pub fn run_safetensors(
         }
     });
 
-    InferArgs::run_generation(
-        &model,
-        tokenizer.as_ref(),
-        args,
-        batch_contents,
-        eos,
-        config.bos_token_id,
-        config.chat_template.clone(),
-        profile,
-    )
+    // Use HFTokenizer if tokenizer.json exists, otherwise fall back to BPE (GPT-2)
+    let tokenizer_json = bundle.tokenizer_json_path();
+    if tokenizer_json.exists() {
+        let hf = HFTokenizer::from_file(&tokenizer_json)
+            .with_context(|| "Failed to load HFTokenizer from tokenizer.json")?;
+        eprintln!("  Tokenizer: {} tokens (tokenizer.json)", hf.vocab_size());
+        InferArgs::run_generation(
+            &model,
+            &hf,
+            args,
+            batch_contents,
+            eos,
+            config.bos_token_id,
+            config.chat_template.clone(),
+            profile,
+        )
+    } else {
+        let bpe = BpeTokenizer::from_files(bundle.vocab_path(), bundle.merges_path())
+            .with_context(|| "Failed to load BPE tokenizer")?;
+        eprintln!("  Tokenizer: {} tokens (BPE)", bpe.vocab_size());
+        InferArgs::run_generation(
+            &model,
+            &bpe,
+            args,
+            batch_contents,
+            eos,
+            config.bos_token_id,
+            config.chat_template.clone(),
+            profile,
+        )
+    }
 }
 
 pub fn run_gguf(

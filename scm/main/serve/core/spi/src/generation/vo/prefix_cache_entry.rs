@@ -30,11 +30,6 @@ impl PrefixCacheEntry {
     pub fn into_parts(self) -> (Vec<u32>, KVCache, Option<RecurrentSnapshot>) {
         (self.tokens, self.cache, self.prompt_snapshot)
     }
-
-    /// Mutable access to the cached KV cache and optional recurrent snapshot.
-    pub fn cache_mut(&mut self) -> (&[u32], &mut KVCache, Option<&RecurrentSnapshot>) {
-        (&self.tokens, &mut self.cache, self.prompt_snapshot.as_ref())
-    }
 }
 
 /// Shared single-slot prefix cache owned by `DefaultModel`.

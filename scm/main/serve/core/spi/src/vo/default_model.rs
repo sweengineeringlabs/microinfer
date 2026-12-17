@@ -1,4 +1,5 @@
-use crate::{Generator, Model, SharedPrefixCache, TextCompleter};
+use crate::generation::Generator;
+use crate::{Model, SharedPrefixCache, TextCompleter};
 use llmmodel_layers::PoolingStrategy;
 use llmmodel_loader::LoadedModel;
 use llmmodel_model::{LanguageModel, LlmModel, ModelResult, OptProfile};
