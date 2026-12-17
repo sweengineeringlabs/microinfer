@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 microinfer-thread-config-api = { path = "../api" }
-microinfer-thread-config-std = { path = "../core/std" }
+microinfer-thread-config-spi = { path = "../core/spi" }
 
 [package.metadata.arch]
 package_kind = "handler"

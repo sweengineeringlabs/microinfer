@@ -2541,11 +2541,11 @@ name = "microinfer-prefix-cache-handler"
 version = "0.1.0"
 dependencies = [
  "microinfer-prefix-cache-api",
- "microinfer-prefix-cache-std",
+ "microinfer-prefix-cache-spi",
 ]
 
 [[package]]
-name = "microinfer-prefix-cache-std"
+name = "microinfer-prefix-cache-spi"
 version = "0.1.0"
 dependencies = [
  "microinfer-prefix-cache-api",
@@ -2625,9 +2625,9 @@ dependencies = [
  "microinfer-model-spi",
  "microinfer-runtime-api",
  "microinfer-thread-config-api",
- "microinfer-thread-config-std",
+ "microinfer-thread-config-spi",
  "microinfer-throttle-api",
- "microinfer-throttle-std",
+ "microinfer-throttle-spi",
  "num_cpus",
  "rand 0.8.6",
  "rayon",
@@ -2658,11 +2658,11 @@ name = "microinfer-thread-config-handler"
 version = "0.1.0"
 dependencies = [
  "microinfer-thread-config-api",
- "microinfer-thread-config-std",
+ "microinfer-thread-config-spi",
 ]
 
 [[package]]
-name = "microinfer-thread-config-std"
+name = "microinfer-thread-config-spi"
 version = "0.1.0"
 dependencies = [
  "microinfer-thread-config-api",
@@ -2681,11 +2681,11 @@ name = "microinfer-throttle-handler"
 version = "0.1.0"
 dependencies = [
  "microinfer-throttle-api",
- "microinfer-throttle-std",
+ "microinfer-throttle-spi",
 ]
 
 [[package]]
-name = "microinfer-throttle-std"
+name = "microinfer-throttle-spi"
 version = "0.1.0"
 dependencies = [
  "microinfer-throttle-api",

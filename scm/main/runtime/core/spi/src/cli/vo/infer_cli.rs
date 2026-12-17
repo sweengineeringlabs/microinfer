@@ -9,7 +9,7 @@ use microinfer_generation_handler::GeneratorHandler;
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, NativeRustModelLoader, SpiInferenceModel};
 use microinfer_thread_config_api::ThreadConfig;
-use microinfer_thread_config_std::StdThreadConfig;
+use microinfer_thread_config_spi::SpiThreadConfig;
 use llmmodel_model::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
 
@@ -83,7 +83,7 @@ impl InferCli {
             tracing::warn!("profile.apply() failed: {}", e);
         }
 
-        let thread_cfg = StdThreadConfig::default();
+        let thread_cfg = SpiThreadConfig::default();
         if let Err(e) = thread_cfg.apply() {
             tracing::debug!("thread_cfg.apply(): {}", e);
         }
@@ -124,7 +124,7 @@ impl InferCli {
     pub async fn serve_loaded_model<M: InferenceModel + 'static>(
         model: M,
         app_cfg: &AppConfig,
-        throttle: microinfer_throttle_std::StdThrottle,
+        throttle: microinfer_throttle_spi::SpiThrottle,
         request_timeout: Option<Duration>,
     ) -> Result<()> {
         let model_id = model
@@ -170,9 +170,9 @@ impl InferCli {
         }
     }
 
-    pub fn build_throttle(cfg: &AppConfig) -> Result<microinfer_throttle_std::StdThrottle> {
+    pub fn build_throttle(cfg: &AppConfig) -> Result<microinfer_throttle_spi::SpiThrottle> {
         match cfg.throttle().provider() {
-            "semaphore" => Ok(microinfer_throttle_std::StdThrottle::from(
+            "semaphore" => Ok(microinfer_throttle_spi::SpiThrottle::from(
                 cfg.throttle().semaphore().max_concurrent(),
             )),
             other => bail!(

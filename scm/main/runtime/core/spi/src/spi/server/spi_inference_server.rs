@@ -8,9 +8,9 @@ use microinfer_runtime_api::server::{
     InferenceServer, ServeInferenceServerRequest, ServeInferenceServerResponse,
 };
 use microinfer_thread_config_api::ThreadConfig;
-use microinfer_thread_config_std::StdThreadConfig;
+use microinfer_thread_config_spi::SpiThreadConfig;
 use microinfer_throttle_api::Throttle;
-use microinfer_throttle_std::StdThrottle;
+use microinfer_throttle_spi::SpiThrottle;
 
 use crate::backend::{ModelBackend, ModelSource};
 use crate::cli::InferCli;
@@ -48,10 +48,10 @@ impl InferenceServer for SpiInferenceServer {
             let profile = InferCli::parse_opt_profile(app_cfg.runtime().opt_profile())
                 .map_err(|e| ServeError::Config(format!("opt_profile failed: {e}")))?;
             let _ = profile.apply();
-            let _ = StdThreadConfig::default().apply();
+            let _ = SpiThreadConfig::default().apply();
 
             let merged_toml = LoadedConfig::load_merged_toml(&loader);
-            let throttle: StdThrottle = InferCli::build_throttle(&app_cfg)
+            let throttle: SpiThrottle = InferCli::build_throttle(&app_cfg)
                 .map_err(|e| ServeError::Config(format!("throttle failed: {e}")))?;
             let request_timeout = if app_cfg.generation().request_timeout_secs() == 0 {
                 None

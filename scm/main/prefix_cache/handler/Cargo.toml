@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 microinfer-prefix-cache-api = { path = "../api" }
-microinfer-prefix-cache-std = { path = "../core/std" }
+microinfer-prefix-cache-spi = { path = "../core/spi" }
 
 [package.metadata.arch]
 package_kind = "handler"

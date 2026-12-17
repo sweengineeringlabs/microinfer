@@ -33,9 +33,9 @@ microinfer-model-api = { path = "../../../model/api" }
 microinfer-model-spi = { path = "../../../model/core/spi" }
 microinfer-runtime-api = { path = "../../api" }
 microinfer-thread-config-api = { path = "../../../thread_config/api" }
-microinfer-thread-config-std = { path = "../../../thread_config/core/std" }
+microinfer-thread-config-spi = { path = "../../../thread_config/core/spi" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
-microinfer-throttle-std = { path = "../../../throttle/core/std" }
+microinfer-throttle-spi = { path = "../../../throttle/core/spi" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-gguf = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
