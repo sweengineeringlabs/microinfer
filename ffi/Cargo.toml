@@ -17,10 +17,10 @@ inference-runtime = { path = "../runtime" }
 inference-backend-api = { package = "inference-backend", path = "../backend-api" }
 swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
 inference-generation = { path = "../generation" }
-llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
-llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
-llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
-llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.19" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.20" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.20" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.20" }
+llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.20" }
 log = "0.4"
 
 [build-dependencies]

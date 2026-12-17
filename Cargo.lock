@@ -1824,7 +1824,7 @@ dependencies = [
  "llmmodel-arch-mixtral",
  "llmmodel-arch-nomic-bert",
  "llmmodel-arch-qwen35",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20)",
  "llmmodel-io",
  "llmmodel-kernel",
  "llmmodel-loader",
@@ -2225,7 +2225,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
  "serde",
@@ -2235,7 +2235,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-bert"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2246,7 +2246,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-falcon"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2257,7 +2257,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-gemma3"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2268,7 +2268,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-gemma4"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2279,7 +2279,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-gpt2"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2290,7 +2290,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-llama"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2301,7 +2301,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-mixtral"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2312,7 +2312,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-nemotron-h-moe"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2323,7 +2323,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-nomic-bert"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2334,7 +2334,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-qwen35"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2345,7 +2345,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-arch-qwen4-exp"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
  "llmmodel-layers",
@@ -2376,7 +2376,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-gguf"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2395,7 +2395,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-io"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "crc32fast",
  "llmmodel-api",
@@ -2409,7 +2409,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-kernel"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "bytemuck",
  "half",
@@ -2426,7 +2426,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-layers"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "half",
  "image",
@@ -2446,7 +2446,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-loader"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "anyhow",
  "llmmodel-api",
@@ -2461,7 +2461,7 @@ dependencies = [
  "llmmodel-arch-nomic-bert",
  "llmmodel-arch-qwen35",
  "llmmodel-arch-qwen4-exp",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20)",
  "llmmodel-io",
  "llmmodel-model",
  "llmmodel-tokenizer",
@@ -2476,10 +2476,10 @@ dependencies = [
 [[package]]
 name = "llmmodel-model"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "llmmodel-api",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20)",
  "llmmodel-layers",
  "llmquant",
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
@@ -2493,12 +2493,12 @@ dependencies = [
 [[package]]
 name = "llmmodel-tokenizer"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19#50bee5f7f5d0fe34baab84ee3b4372e4070f32bc"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20#e71764fb37b24baf0d4ff3aa5de8cf9950aa0961"
 dependencies = [
  "anyhow",
  "clap",
  "llmmodel-api",
- "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.19)",
+ "llmmodel-gguf 0.1.0 (git+https://github.com/sweengineeringlabs/llmodel?tag=v0.20.20)",
  "regex",
  "serde_json",
  "thiserror 2.0.18",
