@@ -9,7 +9,7 @@ repository.workspace = true
 
 [package.metadata.arch]
 package_kind = "api"
-domain = "llmserve"
+domain = "main"
 
 [lints]
 workspace = true

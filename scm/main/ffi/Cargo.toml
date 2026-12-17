@@ -9,14 +9,14 @@ description = "C-ABI cdylib for llmserve — desktop / IDE integration, no HTTP"
 [lib]
 name = "llmserve"
 crate-type = ["cdylib", "rlib"]
-path = "main/src/lib.rs"
+path = "src/lib.rs"
 
 [dependencies]
 llmserve-api = { path = "../api" }
-inference-runtime = { path = "../runtime" }
-inference-backend-api = { package = "inference-backend", path = "../backend-api" }
+inference-runtime = { path = "../core/runtime" }
+inference-backend-api = { package = "inference-backend", path = "../core/backend-api" }
 swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
-inference-generation = { path = "../generation" }
+inference-generation = { path = "../core/generation" }
 llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
@@ -27,8 +27,8 @@ log = "0.4"
 cbindgen = "0.28"
 
 [package.metadata.arch]
-package_kind = "egress"
-domain = "llmserve"
+package_kind = "bin"
+domain = "main"
 
 [lints]
 workspace = true

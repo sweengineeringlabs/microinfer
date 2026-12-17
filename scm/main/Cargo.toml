@@ -2,18 +2,21 @@
 resolver = "2"
 members = [
     "api",
-    "generation",
-    "prefill",
-    "thread-config",
-    "backend-api",
-    "runtime",
-    "runtime-handler",
+    "core/generation",
+    "core/prefill",
+    "core/thread-config",
+    "core/backend-api",
+    "core/runtime",
+    "core/llamacpp",
+    "core/cli-core",
+    "handler",
     "infer",
-    "cli-core",
     "cli",
     "ffi",
-    "llamacpp",
 ]
+
+[workspace.metadata.arch]
+project = "microinfer"
 
 [workspace.package]
 version = "0.1.0"

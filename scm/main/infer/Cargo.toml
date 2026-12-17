@@ -9,10 +9,10 @@ repository.workspace = true
 
 [[bin]]
 name = "inf"
-path = "src/main.rs"
+path = "src/bin/main.rs"
 
 [dependencies]
-inference-runtime-handler = { path = "../runtime-handler" }
+inference-runtime-handler = { path = "../handler" }
 anyhow = "1"
 
 [package.metadata.arch]

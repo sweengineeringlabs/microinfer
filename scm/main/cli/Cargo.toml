@@ -9,11 +9,11 @@ repository.workspace = true
 
 [[bin]]
 name = "mictl"
-path = "src/main.rs"
+path = "src/bin/main.rs"
 
 [dependencies]
-inference-cli-core = { path = "../cli-core" }
-inference-runtime-handler = { path = "../runtime-handler" }
+inference-cli-core = { path = "../core/cli-core" }
+inference-runtime-handler = { path = "../handler" }
 anyhow = "1"
 
 [package.metadata.arch]

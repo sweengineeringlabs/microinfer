@@ -1,0 +1,29 @@
+[package]
+name = "inference-runtime-handler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Composition-root handler wiring hardware + workload-engine SPIs into inference-runtime"
+
+[dependencies]
+inference-runtime = { path = "../core/runtime" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmlora-lib = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.3" }
+llmlora-multilora-spi = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.3" }
+infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }
+anyhow = "1"
+
+[package.metadata.arch]
+package_kind = "handler"
+domain = "main"
+
+[lints]
+workspace = true

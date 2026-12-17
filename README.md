@@ -1,5 +1,9 @@
 # llminference
 
+| WHAT | WHY | WHO |
+|---|---|---|
+| • [Architecture Specification](docs/3-design/architecture_4.0.md) | • [Core Principles](docs/study_guide.md) | • [System Engineers](docs/README.md) |
+
 LLM-serving Cargo workspace. Contains the inference compute library plus the
 serving frontends (daemon, cli, embedding server) and experimentation code.
 
@@ -71,3 +75,13 @@ workspace, via relative paths in `Cargo.toml`'s `[workspace.dependencies]`:
 - Model I/O (llmmodel): `swe-llmmodel-download`, `swe-llmmodel-io`, `swe-llmmodel-weights`
 
 The arrow flows one way: **llminference → llmmodel → root**. Never the reverse within libraries.
+
+
+
+## HOW
+
+- **Install Binary**: `curl -fsSL https://raw.githubusercontent.com/sweengineeringlabs/swarch/dev/scripts/install.sh | sh`
+
+- **[Quick Setup](quick_setup.md)**: Operational onboarding and setup.
+- **[Quick Start](docs/4-development/quick_start.md)**: Quick start guide and commands.
+- **[Documentation Overview](docs/README.md)**: Full architecture documentation index.

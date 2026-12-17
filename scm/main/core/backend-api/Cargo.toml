@@ -1,0 +1,28 @@
+[package]
+name = "inference-backend"
+description = "Backend contract — Model + ModelBackendLoader traits plus config schema. No HTTP, no daemon deps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+llmserve-api = { path = "../../api" }
+inference-generation = { path = "../../core/generation" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
+serde = { version = "1", features = ["derive"] }
+anyhow = "1"
+
+[dev-dependencies]
+toml = "0.8"
+
+[package.metadata.arch]
+package_kind = "lib"
+domain = "main"
+
+[lints]
+workspace = true
