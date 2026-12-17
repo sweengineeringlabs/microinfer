@@ -1,5 +1,7 @@
 mod builder;
 mod server;
+#[cfg(feature = "backend-llama-cpp")]
+mod spi_text_completer;
 mod spi_workload_engine;
 mod svc;
 mod thread_config;

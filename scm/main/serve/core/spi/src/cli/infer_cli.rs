@@ -266,6 +266,10 @@ mod tests {
 impl InferCli {
     /// Register a shared [infer_workload_engine_api::WorkloadEngine] globally for kernel and tensor ops.
     pub fn register_workload_engine<T: infer_workload_engine_api::WorkloadEngine + 'static>(engine: T) {
-        crate::spi::SharedWorkloadEngine::register_global(engine);
+        let shared = Arc::new(engine);
+        llmmodel_kernel::register_workload_engine(crate::spi::SharedWorkloadEngine::from(
+            Arc::clone(&shared),
+        ));
+        swe_ml_tensor::register_workload_engine(crate::spi::SharedWorkloadEngine::from(shared));
     }
 }

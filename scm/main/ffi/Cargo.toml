@@ -19,7 +19,7 @@ cbindgen = "0.28"
 
 [package.metadata.arch]
 package_kind = "bin"
-domain = "ffi"
+domain = "serve"
 
 [lints]
 workspace = true

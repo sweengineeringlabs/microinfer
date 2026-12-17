@@ -2537,7 +2537,7 @@ dependencies = [
  "llmweights",
  "log",
  "microinfer-generation-api",
- "microinfer-generation-handler",
+ "microinfer-generation-spi",
  "microinfer-serve-api",
  "num_cpus",
  "rand 0.8.6",

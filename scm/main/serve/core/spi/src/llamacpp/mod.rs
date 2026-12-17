@@ -14,3 +14,5 @@ mod spi;
 pub use llama_cpp_backend_loader::LlamaCppBackendLoader;
 #[cfg(feature = "backend-llama-cpp")]
 pub use llama_cpp_model::LlamaCppModel;
+#[cfg(feature = "backend-llama-cpp")]
+pub(crate) use llama_cpp_model::LlamaCppTextCompleter;

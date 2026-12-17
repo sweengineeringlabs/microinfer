@@ -3,7 +3,7 @@ use llmmodel_loader::LoadedModel;
 use llmmodel_model::{LlmModel, ModelResult, OptProfile};
 use llmmodel_tokenizer::{Tokenizer, TokenizerResult};
 use microinfer_generation_api::TextCompleter;
-use microinfer_generation_handler::GeneratorHandler;
+use microinfer_generation_spi::SpiTextCompleter;
 use swe_ml_tensor::{DType, Tensor, f32_vec_to_bytes};
 
 /// Default model instance: holds an LLM, tokenizer, and generation config.
@@ -57,14 +57,14 @@ impl DefaultModel {
     }
 
     pub fn open_text_completer(&self) -> Box<dyn TextCompleter + '_> {
-        Box::new(GeneratorHandler::open_text_completer(
+        Box::new(SpiTextCompleter::from((
             &self.model,
             self,
             self.profile,
             self.eos_token_id,
             self.bos_token_id,
             self.chat_template.clone(),
-        ))
+        )))
     }
 
     pub fn tokenizer(&self) -> &dyn Tokenizer {

@@ -18,7 +18,7 @@ use microinfer_generation_api::{
     CompleteTurnMultimodalStreamTextCompleterRequest, CompleteTurnStreamTextCompleterRequest,
     CompletionParams, TextCompleter,
 };
-use microinfer_generation_handler::GeneratorHandler;
+use microinfer_generation_spi::SpiTextCompleter;
 use llmmodel_tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
 
 impl InferArgs {
@@ -264,14 +264,14 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
         cache_mb, n_layers, n_kv_heads, effective_ctx, head_dim
     );
 
-    let completer = GeneratorHandler::open_text_completer(
+    let completer = SpiTextCompleter::from((
         model,
         tokenizer,
         profile,
         eos_token_id,
         bos_token_id,
         if use_chat { chat_template } else { None },
-    );
+    ));
     let deadline = args.timeout.map(|secs| {
         eprintln!("  Timeout: {:.1}s", secs);
         Instant::now() + Duration::from_secs_f64(secs)

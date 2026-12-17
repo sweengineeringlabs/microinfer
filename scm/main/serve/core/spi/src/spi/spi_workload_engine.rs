@@ -41,11 +41,8 @@ impl<T: WorkloadEngine> WorkloadEngine for SharedWorkloadEngine<T> {
     }
 }
 
-impl<T: WorkloadEngine + 'static> SharedWorkloadEngine<T> {
-    /// Register a single shared workload engine instance with both `llmmodel_kernel` and `swe_ml_tensor`.
-    pub(crate) fn register_global(engine: T) {
-        let shared = Arc::new(engine);
-        llmmodel_kernel::register_workload_engine(Self(Arc::clone(&shared)));
-        swe_ml_tensor::register_workload_engine(Self(shared));
+impl<T: WorkloadEngine + 'static> From<Arc<T>> for SharedWorkloadEngine<T> {
+    fn from(engine: Arc<T>) -> Self {
+        Self(engine)
     }
 }

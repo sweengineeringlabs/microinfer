@@ -60,14 +60,7 @@ use llama_cpp_2::mtmd::{
 };
 use llama_cpp_2::token::LlamaToken;
 use microinfer_serve_spi::{Model, ModelSource, ModelSpec};
-use microinfer_generation_api::{
-    CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
-    CompleteTextCompleterRequest, CompleteTextCompleterResponse,
-    CompleteTurnMultimodalStreamTextCompleterRequest,
-    CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
-    CompleteTurnStreamTextCompleterResponse, CompletionParams, GenerationError, GenerationResult,
-    TextCompleter,
-};
+use microinfer_generation_api::{CompletionParams, GenerationError, GenerationResult};
 use llmmodel_layers::PoolingStrategy;
 use llmmodel_model::{ModelError, ModelResult, OptProfile};
 use llmmodel_tokenizer::{Tokenizer, TokenizerResult};
@@ -526,56 +519,17 @@ impl LlamaCppModel {
     }
 }
 
-impl TextCompleter for LlamaCppTextCompleter<'_> {
-    fn complete(
+impl LlamaCppTextCompleter<'_> {
+    pub fn run_multimodal_decode(
         &self,
-        req: CompleteTextCompleterRequest<'_>,
-    ) -> GenerationResult<CompleteTextCompleterResponse> {
-        Ok(CompleteTextCompleterResponse::new(
-            self.run_decode(req.prompt(), true, req.params(), None)?,
-        ))
-    }
-
-    fn complete_stream(
-        &self,
-        req: CompleteStreamTextCompleterRequest<'_>,
-    ) -> GenerationResult<CompleteStreamTextCompleterResponse> {
-        let tx = req.token_tx();
-        let mut cb = |tok: u32| tx.send(tok).is_ok();
-        Ok(CompleteStreamTextCompleterResponse::new(self.run_decode(
-            req.prompt(),
-            true,
-            req.params(),
-            Some(&mut cb),
-        )?))
-    }
-
-    fn complete_turn_stream(
-        &self,
-        req: CompleteTurnStreamTextCompleterRequest<'_>,
-    ) -> GenerationResult<CompleteTurnStreamTextCompleterResponse> {
-        let prompt = self.format_chat_prompt(req.messages())?;
-        // apply_chat_template already includes BOS — pass false to avoid double-BOS.
-        let tx = req.token_tx();
-        let mut cb = |tok: u32| tx.send(tok).is_ok();
-        Ok(CompleteTurnStreamTextCompleterResponse::new(
-            self.run_decode(&prompt, false, req.params(), Some(&mut cb))?,
-        ))
-    }
-
-    fn complete_turn_multimodal_stream(
-        &self,
-        req: CompleteTurnMultimodalStreamTextCompleterRequest<'_>,
-    ) -> GenerationResult<CompleteTurnMultimodalStreamTextCompleterResponse> {
-        let messages = req.messages();
-        let images = req.images();
-        let params = req.params();
-        let tx = req.token_tx();
+        messages: &[(&str, &str)],
+        images: &[&[u8]],
+        params: &CompletionParams,
+        mut callback: Option<&mut dyn FnMut(u32) -> bool>,
+    ) -> GenerationResult<String> {
         if images.is_empty() {
-            let mut cb = |tok: u32| tx.send(tok).is_ok();
             let prompt = self.format_chat_prompt(messages)?;
-            let text = self.run_decode(&prompt, false, params, Some(&mut cb))?;
-            return Ok(CompleteTurnMultimodalStreamTextCompleterResponse::new(text));
+            return self.run_decode(&prompt, false, params, callback);
         }
 
         let mtmd_lock = self.model.mtmd_ctx.as_ref().ok_or_else(|| {
@@ -640,10 +594,7 @@ impl TextCompleter for LlamaCppTextCompleter<'_> {
             .eval_chunks(&mut mtmd, ctx, 0, 0, n_batch, true)
             .map_err(|e| GenerationError::Generation(format!("llama.cpp mtmd eval_chunks: {}", e)))?;
 
-        let mut cb = |tok: u32| tx.send(tok).is_ok();
-        Ok(CompleteTurnMultimodalStreamTextCompleterResponse::new(
-            self.decode_loop(ctx, new_n_past, params, Some(&mut cb), None)?,
-        ))
+        self.decode_loop(ctx, new_n_past, params, callback.as_deref_mut(), None)
     }
 }
 
