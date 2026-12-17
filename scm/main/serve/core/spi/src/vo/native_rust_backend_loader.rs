@@ -7,7 +7,7 @@ use llmmodel_model::OptProfile;
 
 use crate::{Model, ModelBackendLoader, ModelSource, ModelSpec};
 
-use super::state::DefaultModel;
+use super::default_model::DefaultModel;
 
 /// Native Rust backend loader. Dispatches on `[model].source` to the
 /// SafeTensors or GGUF path of [`llmmodel_loader::DefaultLoader`],

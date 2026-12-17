@@ -7,15 +7,16 @@ use std::time::{Duration, Instant};
 
 /// Summary of a saturation probe run.
 pub struct LoadReport {
-    pub requests_active_max: usize,
-    pub requests_per_sec_max: f64,
-    pub latency_p99_ms_max: f64,
-    pub total_requests: usize,
-    pub failed_requests: usize,
+    requests_active_max: usize,
+    requests_per_sec_max: f64,
+    latency_p99_ms_max: f64,
+    total_requests: usize,
+    failed_requests: usize,
 }
 
-/// Run a lightweight saturation probe against `base_url` and return the report.
-pub async fn run_bench(base_url: &str) -> anyhow::Result<LoadReport> {
+impl LoadReport {
+    /// Run a lightweight saturation probe against `base_url` and return the report.
+    pub async fn run_bench(base_url: &str) -> anyhow::Result<LoadReport> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()?;
@@ -79,17 +80,18 @@ pub async fn run_bench(base_url: &str) -> anyhow::Result<LoadReport> {
     })
 }
 
-/// Print the bench report and the recommended application.toml snippet.
-pub fn print_report(report: &LoadReport) {
-    println!(
-        "total={} failed={} best_concurrency={} peak_rps={:.1} p99_ms={:.1}",
-        report.total_requests,
-        report.failed_requests,
-        report.requests_active_max,
-        report.requests_per_sec_max,
-        report.latency_p99_ms_max
-    );
-    println!("# Paste into application.toml:");
-    println!("[throttle.semaphore]");
-    println!("max_concurrent = {}", report.requests_active_max);
+    /// Print the bench report and the recommended application.toml snippet.
+    pub fn print_report(report: &LoadReport) {
+        println!(
+            "total={} failed={} best_concurrency={} peak_rps={:.1} p99_ms={:.1}",
+            report.total_requests,
+            report.failed_requests,
+            report.requests_active_max,
+            report.requests_per_sec_max,
+            report.latency_p99_ms_max
+        );
+        println!("# Paste into application.toml:");
+        println!("[throttle.semaphore]");
+        println!("max_concurrent = {}", report.requests_active_max);
+    }
 }

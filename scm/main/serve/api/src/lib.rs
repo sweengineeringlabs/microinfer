@@ -7,7 +7,7 @@ mod builder;
 mod error;
 mod traits;
 
-pub use builder::LlmServeBuilder;
+pub use builder::{BuilderError, LlmServeBuilder};
 pub use error::{ServeError, ServeResult};
 pub use traits::{BackendSpec, LlmServeSvc};
 

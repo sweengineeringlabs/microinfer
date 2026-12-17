@@ -55,6 +55,16 @@ impl RuntimeHandler {
         Self::run_with_env(None, None)
     }
 
+    /// Run the `inf` server entrypoint.
+    pub fn run_inf() -> anyhow::Result<()> {
+        Self::run_with_env(None, None)
+    }
+
+    /// Run the `mictl` CLI entrypoint.
+    pub fn run_mictl() -> anyhow::Result<()> {
+        Self::run_cli_with_env::<microinfer_serve_spi::Cli>(None, None)
+    }
+
     /// Run default `InferCli` with environment configuration passed from the `bin` boundary.
     pub fn run_with_env(bench_env: Option<String>, lora_specs: Option<String>) -> anyhow::Result<()> {
         Self::run_cli_with_env::<microinfer_serve_spi::InferCli>(bench_env, lora_specs)

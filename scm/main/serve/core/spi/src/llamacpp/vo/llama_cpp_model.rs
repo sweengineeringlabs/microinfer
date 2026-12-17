@@ -253,7 +253,7 @@ impl LlamaCppModel {
     }
 }
 
-// `impl Model for LlamaCppModel` lives in `crate::llamacpp::std::std_model`.
+// `impl Model for LlamaCppModel` lives in `crate::llamacpp::spi::std_model`.
 
 impl Tokenizer for LlamaCppModel {
     fn encode(&self, text: &str) -> TokenizerResult<Vec<u32>> {
@@ -308,11 +308,11 @@ impl LlamaCppTextCompleter<'_> {
                 "llama.cpp: empty prompt after tokenization".into(),
             ));
         }
-        if prompt_tokens.len() + params.max_tokens >= self.model.pool_n_ctx as usize {
+        if prompt_tokens.len() + params.max_tokens() >= self.model.pool_n_ctx as usize {
             return Err(GenerationError::Generation(format!(
                 "llama.cpp: prompt ({}) + max_tokens ({}) exceeds pool context size ({})",
                 prompt_tokens.len(),
-                params.max_tokens,
+                params.max_tokens(),
                 self.model.pool_n_ctx
             )));
         }
@@ -404,7 +404,7 @@ impl LlamaCppTextCompleter<'_> {
         let mut pos = start_pos;
         let mut batch = LlamaBatch::new(1, 1);
 
-        for step in 0..params.max_tokens {
+        for step in 0..params.max_tokens() {
             let logits = if step == 0 {
                 ctx.get_logits_ith(-1)
             } else {
@@ -436,7 +436,7 @@ impl LlamaCppTextCompleter<'_> {
                 }
             }
 
-            if let Some(deadline) = params.deadline {
+            if let Some(deadline) = params.deadline() {
                 if std::time::Instant::now() >= deadline {
                     break;
                 }
@@ -598,11 +598,11 @@ impl TextCompleter for LlamaCppTextCompleter<'_> {
             )
             .map_err(|e| GenerationError::Generation(format!("llama.cpp mtmd tokenize: {}", e)))?;
 
-        if chunks.total_positions() as usize + params.max_tokens >= self.model.pool_n_ctx as usize {
+        if chunks.total_positions() as usize + params.max_tokens() >= self.model.pool_n_ctx as usize {
             return Err(GenerationError::Generation(format!(
                 "llama.cpp: multimodal prompt ({}) + max_tokens ({}) exceeds pool context size ({})",
                 chunks.total_positions(),
-                params.max_tokens,
+                params.max_tokens(),
                 self.model.pool_n_ctx
             )));
         }

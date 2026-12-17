@@ -12,16 +12,7 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-microinfer-serve-api = { path = "../serve/api" }
-microinfer-serve-spi = { path = "../serve/core/spi" }
-
-swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
-
-llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-log = "0.4"
+microinfer-serve-handler = { path = "../serve/handler" }
 
 [build-dependencies]
 cbindgen = "0.28"

@@ -28,30 +28,30 @@ impl DumpLogitsCli {
     pub fn run() -> Result<()> {
     tracing::info!("dump-logits-native starting");
 
-    let loader = super::config_loader::build_loader()
+    let loader = super::config_loader::LoadedConfig::build_loader()
         .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
-    let cfg = super::config_loader::load_app_config(&loader)
+    let cfg = super::config_loader::LoadedConfig::load_app_config(&loader)
         .map_err(|e| anyhow::anyhow!("failed to load AppConfig: {}", e))?;
 
     eprintln!(
         "[dump-logits-native] model.backend={:?} model.source={:?} model.id={:?} model.path={:?}",
-        cfg.model.backend(), cfg.model.source(), cfg.model.id(), cfg.model.path()
+        cfg.model().backend(), cfg.model().source(), cfg.model().id(), cfg.model().path()
     );
 
     let profile = OptProfile::Optimized;
-    let merged_toml = super::config_loader::load_merged_toml(&loader);
+    let merged_toml = super::config_loader::LoadedConfig::load_merged_toml(&loader);
     let model_loader = DefaultLoader::new();
-    let model = match cfg.model.source() {
+    let model = match cfg.model().source() {
         ModelSource::Safetensors => {
             let id = cfg
-                .model
+                .model()
                 .id()
                 .ok_or_else(|| anyhow::anyhow!("source = safetensors requires id"))?;
             model_loader.load_safetensors(id, profile, &merged_toml)?
         }
         ModelSource::Gguf => {
             let path_str = cfg
-                .model
+                .model()
                 .path()
                 .ok_or_else(|| anyhow::anyhow!("source = gguf requires path"))?;
             model_loader.load_gguf(&PathBuf::from(path_str), profile)?

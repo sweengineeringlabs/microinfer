@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 
 use configbuilder::SectionLoaderImpl;
 use crate::{Model, ModelBackend, ModelBackendLoader, ModelSource, ModelSpec};
@@ -12,12 +12,17 @@ use llmmodel_model::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
 
 use super::app_config::AppConfig;
-use super::bench::{print_report, run_bench as bench_server};
-use super::config_loader::{build_loader, load_app_config, load_merged_toml};
+use super::bench::LoadReport;
+use super::config_loader::LoadedConfig;
 use super::native_rust_backend_loader::NativeRustBackendLoader;
-use super::runtime_server::run_server;
+use super::runtime_server::RuntimeServer;
 use super::semaphore_throttle::SemaphoreThrottle;
-use super::state::{AppState, BoxedModel};
+use super::semaphore_throttle_spec::SemaphoreThrottleSpec;
+use super::app_state::AppState;
+use super::boxed_model::BoxedModel;
+use super::serve_args::ServeArgs;
+use super::server_config::ServerConfig;
+use super::throttle_spec::ThrottleSpec;
 use crate::traits::Throttle;
 
 /// `infer` — inference HTTP daemon CLI.
@@ -37,32 +42,6 @@ pub struct InferCli {
     command: Command,
 }
 
-#[derive(Args, Debug, Default, Clone)]
-pub struct ServeArgs {
-    /// Override model GGUF path (`.gguf`) or HuggingFace repo ID from config.
-    #[arg(long, value_name = "PATH_OR_ID")]
-    pub model: Option<String>,
-
-    /// Override inference backend (`native_rust` or `llama_cpp`).
-    #[arg(long, value_name = "BACKEND")]
-    pub backend: Option<String>,
-
-    /// Override server bind host (e.g. `127.0.0.1` or `0.0.0.0`).
-    #[arg(long)]
-    pub host: Option<String>,
-
-    /// Override server listen port (e.g. `8080` or `8081`).
-    #[arg(long)]
-    pub port: Option<u16>,
-
-    /// Override maximum concurrent inference requests.
-    #[arg(long)]
-    pub max_concurrent: Option<usize>,
-
-    /// Workload-engine benchmarking mode (`disabled`, `collect`, `log:<N>`).
-    #[arg(long, value_name = "MODE")]
-    pub bench_workload: Option<String>,
-}
 
 #[derive(Subcommand)]
 enum Command {
@@ -96,18 +75,18 @@ type BackendRegistry = HashMap<ModelBackend, Box<dyn ModelBackendLoader>>;
 impl InferCli {
     #[tokio::main(flavor = "multi_thread")]
     pub async fn run_serve(verbosity: VerbosityArgs, args: ServeArgs) -> Result<()> {
-        let loader =
-            build_loader().map_err(|e| anyhow::anyhow!("Config load failed: {}", e))?;
+        let loader = LoadedConfig::build_loader()
+            .map_err(|e| anyhow::anyhow!("Config load failed: {}", e))?;
 
-        let mut app_cfg =
-            load_app_config(&loader).map_err(|e| anyhow::anyhow!("Failed to load AppConfig: {}", e))?;
-        Self::apply_serve_overrides(&mut app_cfg, &args)?;
+        let app_cfg = LoadedConfig::load_app_config(&loader)
+            .map_err(|e| anyhow::anyhow!("Failed to load AppConfig: {}", e))?;
+        let app_cfg = Self::apply_serve_overrides(app_cfg, &args)?;
 
-        let level = verbosity.resolve(&app_cfg.logging.level);
+        let level = verbosity.resolve(app_cfg.logging().level());
         swe_cli::apply_logging_filter(&level);
         swe_cli::init_env_logger();
 
-        let profile = Self::parse_opt_profile(&app_cfg.runtime.opt_profile)?;
+        let profile = Self::parse_opt_profile(app_cfg.runtime().opt_profile())?;
         if let Err(e) = profile.apply() {
             tracing::warn!("profile.apply() failed: {}", e);
         }
@@ -122,10 +101,10 @@ impl InferCli {
         let model_id = model.model_id().to_string();
         let throttle = Self::build_throttle(&app_cfg)?;
 
-        let request_timeout = if app_cfg.generation.request_timeout_secs == 0 {
+        let request_timeout = if app_cfg.generation().request_timeout_secs() == 0 {
             None
         } else {
-            Some(Duration::from_secs(app_cfg.generation.request_timeout_secs))
+            Some(Duration::from_secs(app_cfg.generation().request_timeout_secs()))
         };
 
         tracing::info!(
@@ -137,18 +116,18 @@ impl InferCli {
                 .unwrap_or_else(|| "disabled".into())
         );
 
-        let state = Arc::new(AppState {
-            model: BoxedModel(model),
+        let state = Arc::new(AppState::new(
+            BoxedModel::new(model),
             throttle,
             request_timeout,
-            spec_ngram: app_cfg.generation.spec_ngram,
-            max_batch_size: app_cfg.generation.max_batch_size,
-        });
+            app_cfg.generation().spec_ngram(),
+            app_cfg.generation().max_batch_size(),
+        ));
 
-        let bind = format!("{}:{}", app_cfg.server.host, app_cfg.server.port);
+        let bind = format!("{}:{}", app_cfg.server().host(), app_cfg.server().port());
         tracing::info!("infer: serving model '{}' on http://{}", model_id, bind);
 
-        run_server(state, bind)
+        RuntimeServer::run_server(state, bind)
             .await
             .map_err(|e| anyhow::anyhow!("server error: {}", e))
     }
@@ -184,22 +163,22 @@ impl InferCli {
         profile: OptProfile,
         section_loader: &SectionLoaderImpl,
     ) -> Result<Box<dyn Model>> {
-        let loader = registry.get(&cfg.model.backend()).ok_or_else(|| {
+        let loader = registry.get(&cfg.model().backend()).ok_or_else(|| {
             anyhow!(
                 "[model].backend = {:?} is not registered — rebuild with the \
                  appropriate feature flag (e.g. --features backend-llama-cpp)",
-                cfg.model.backend()
+                cfg.model().backend()
             )
         })?;
-        let merged_toml = load_merged_toml(section_loader);
+        let merged_toml = LoadedConfig::load_merged_toml(section_loader);
         tracing::info!("Model backend: {}", loader.name());
-        loader.load(&cfg.model, profile, &merged_toml)
+        loader.load(cfg.model(), profile, &merged_toml)
     }
 
     pub fn build_throttle(cfg: &AppConfig) -> Result<SemaphoreThrottle> {
-        match cfg.throttle.provider.as_str() {
+        match cfg.throttle().provider() {
             "semaphore" => Ok(SemaphoreThrottle::new(
-                cfg.throttle.semaphore.max_concurrent,
+                cfg.throttle().semaphore().max_concurrent(),
             )),
             other => bail!(
                 "Unknown [throttle].provider '{}' (expected: semaphore)",
@@ -214,53 +193,67 @@ impl InferCli {
         println!("Profiling infer server at {} ...", url);
         println!("(server must be running: `inf serve`)");
         println!();
-        let report = bench_server(&url).await?;
-        print_report(&report);
+        let report = LoadReport::run_bench(&url).await?;
+        LoadReport::print_report(&report);
         Ok(())
     }
 
-    pub fn apply_serve_overrides(cfg: &mut AppConfig, args: &ServeArgs) -> Result<()> {
-        if let Some(host) = &args.host {
-            cfg.server.host = host.clone();
-        }
-        if let Some(port) = args.port {
-            cfg.server.port = port;
-        }
-        if let Some(max_concurrent) = args.max_concurrent {
-            cfg.throttle.semaphore.max_concurrent = max_concurrent;
-        }
-        if args.backend.is_some() || args.model.is_some() {
-            let backend = match args.backend.as_deref() {
+    pub fn apply_serve_overrides(cfg: AppConfig, args: &ServeArgs) -> Result<AppConfig> {
+        let (server, mut model, runtime, throttle, generation, logging) = cfg.into_parts();
+        let host = args
+            .host()
+            .map(str::to_string)
+            .unwrap_or_else(|| server.host().to_string());
+        let port = args.port().unwrap_or_else(|| server.port());
+        let server = ServerConfig::new(host, port);
+
+        let max_concurrent = args
+            .max_concurrent()
+            .unwrap_or_else(|| throttle.semaphore().max_concurrent());
+        let throttle = ThrottleSpec::new(
+            throttle.provider().to_string(),
+            SemaphoreThrottleSpec::new(max_concurrent),
+        );
+
+        if args.backend().is_some() || args.model().is_some() {
+            let backend = match args.backend() {
                 Some("native_rust") => ModelBackend::NativeRust,
                 Some("llama_cpp") | Some("llama.cpp") => ModelBackend::LlamaCpp,
                 Some(other) => bail!(
                     "Unknown --backend '{}' (expected: native_rust, llama_cpp)",
                     other
                 ),
-                None => cfg.model.backend(),
+                None => model.backend(),
             };
-            let (source, id, path) = if let Some(m) = &args.model {
+            let (source, id, path) = if let Some(m) = args.model() {
                 if m.to_ascii_lowercase().ends_with(".gguf") {
-                    (ModelSource::Gguf, cfg.model.id().map(str::to_string), Some(m.clone()))
+                    (ModelSource::Gguf, model.id().map(str::to_string), Some(m.to_string()))
                 } else {
-                    (ModelSource::Safetensors, Some(m.clone()), None)
+                    (ModelSource::Safetensors, Some(m.to_string()), None)
                 }
             } else {
                 (
-                    cfg.model.source(),
-                    cfg.model.id().map(str::to_string),
-                    cfg.model.path().map(str::to_string),
+                    model.source(),
+                    model.id().map(str::to_string),
+                    model.path().map(str::to_string),
                 )
             };
-            cfg.model = ModelSpec::new(
+            model = ModelSpec::new(
                 backend,
                 source,
                 id,
                 path,
-                cfg.model.mmproj_path().map(str::to_string),
+                model.mmproj_path().map(str::to_string),
             );
         }
-        Ok(())
+        Ok(AppConfig::new(
+            server,
+            model,
+            runtime,
+            throttle,
+            generation,
+            logging,
+        ))
     }
 }
 
@@ -285,13 +278,12 @@ mod tests {
         .unwrap();
         match cli.command {
             Command::Serve(args) => {
-                let mut cfg = AppConfig::default();
-                InferCli::apply_serve_overrides(&mut cfg, &args).unwrap();
-                assert_eq!(cfg.server.port, 8081);
-                assert_eq!(cfg.throttle.semaphore.max_concurrent, 2);
-                assert_eq!(cfg.model.backend(), ModelBackend::NativeRust);
-                assert_eq!(cfg.model.source(), ModelSource::Gguf);
-                assert_eq!(cfg.model.path(), Some("/tmp/qwen4.gguf"));
+                let cfg = InferCli::apply_serve_overrides(AppConfig::default(), &args).unwrap();
+                assert_eq!(cfg.server().port(), 8081);
+                assert_eq!(cfg.throttle().semaphore().max_concurrent(), 2);
+                assert_eq!(cfg.model().backend(), ModelBackend::NativeRust);
+                assert_eq!(cfg.model().source(), ModelSource::Gguf);
+                assert_eq!(cfg.model().path(), Some("/tmp/qwen4.gguf"));
             }
             _ => panic!("expected serve subcommand"),
         }
@@ -299,12 +291,8 @@ mod tests {
 
     #[test]
     fn test_apply_serve_overrides_rejects_unknown_backend() {
-        let mut cfg = AppConfig::default();
-        let args = ServeArgs {
-            backend: Some("bogus".into()),
-            ..Default::default()
-        };
-        assert!(InferCli::apply_serve_overrides(&mut cfg, &args).is_err());
+        let args = ServeArgs::new(None, Some("bogus".into()), None, None, None, None);
+        assert!(InferCli::apply_serve_overrides(AppConfig::default(), &args).is_err());
     }
 }
 

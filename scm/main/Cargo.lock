@@ -2356,14 +2356,7 @@ name = "microinfer-ffi"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
- "llmmodel-layers",
- "llmmodel-loader",
- "llmmodel-model",
- "llmmodel-tokenizer",
- "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
- "log",
- "microinfer-serve-api",
- "microinfer-serve-spi",
+ "microinfer-serve-handler",
 ]
 
 [[package]]

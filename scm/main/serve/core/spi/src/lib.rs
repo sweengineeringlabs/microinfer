@@ -5,6 +5,7 @@
 mod backend;
 mod cli;
 mod error;
+mod ffi;
 mod generation;
 mod prefill;
 mod spi;
@@ -15,6 +16,7 @@ mod vo;
 pub use backend::*;
 pub use cli::*;
 pub use error::{DaemonError, DaemonResult};
+pub use ffi::*;
 pub use generation::*;
 pub use prefill::*;
 pub use thread_config::*;
@@ -24,7 +26,7 @@ pub use vo::*;
 #[cfg(test)]
 #[ctor::ctor]
 fn init_test_runtime() {
-    generation::core::sampling::init_test_runtime();
+    generation::sampling_buffer::init_test_runtime();
 }
 
 /// ```compile_fail
@@ -80,3 +82,9 @@ pub fn _prove_prefill_is_private() {}
 /// ```
 #[doc(hidden)]
 pub fn _prove_thread_config_is_private() {}
+
+/// ```compile_fail
+/// use microinfer_serve_spi::ffi::LlmHandle;
+/// ```
+#[doc(hidden)]
+pub fn _prove_ffi_is_private() {}

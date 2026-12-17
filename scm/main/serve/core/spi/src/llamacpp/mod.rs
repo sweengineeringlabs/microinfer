@@ -10,7 +10,7 @@
 //! that loads GGUF models via the `llama-cpp-2` crate.
 
 #[cfg(feature = "llama-cpp")]
-mod std;
+mod spi;
 #[cfg(feature = "llama-cpp")]
 mod vo;
 

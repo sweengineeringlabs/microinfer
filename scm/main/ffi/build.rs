@@ -12,7 +12,7 @@ fn main() {
     let out = crate_dir.join("include").join("llminference.h");
 
     // Only regenerate when source files change.
-    println!("cargo:rerun-if-changed=main/src/lib.rs");
+    println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=cbindgen.toml");
     println!("cargo:rerun-if-changed=build.rs");
 

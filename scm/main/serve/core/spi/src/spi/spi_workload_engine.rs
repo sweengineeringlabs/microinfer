@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 /// Shared [`WorkloadEngine`] handle allowing `llmmodel_kernel` and `swe_ml_tensor`
 /// to report into a single [`BenchReport`] instance.
-pub(crate) struct SharedWorkloadEngine<T>(pub Arc<T>);
+pub(crate) struct SharedWorkloadEngine<T>(Arc<T>);
 
 impl<T: WorkloadEngine> WorkloadEngine for SharedWorkloadEngine<T> {
     fn plan(

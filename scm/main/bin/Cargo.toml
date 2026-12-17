@@ -9,11 +9,11 @@ repository.workspace = true
 
 [[bin]]
 name = "inf"
-path = "bin/main.rs"
+path = "src/bin/main.rs"
 
 [[bin]]
 name = "mictl"
-path = "bin/mictl.rs"
+path = "src/bin/mictl.rs"
 
 [dependencies]
 microinfer-serve-handler = { path = "../serve/handler" }

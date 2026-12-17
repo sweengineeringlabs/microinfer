@@ -1,4 +1,4 @@
-use crate::generation::api::{GenerationError, GenerationResult};
+use crate::generation::error::{GenerationError, GenerationResult};
 use crate::generation::vo::CompletionParams;
 
 /// Produces text from a language model.
