@@ -18,7 +18,7 @@ microinfer-serve-handler = { path = "../serve/handler" }
 cbindgen = "0.28"
 
 [package.metadata.arch]
-package_kind = "bin"
+package_kind = "gateway"
 domain = "serve"
 
 [lints]
