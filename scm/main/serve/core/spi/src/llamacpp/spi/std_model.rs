@@ -1,5 +1,5 @@
 use microinfer_serve_spi::Model;
-use microinfer_serve_spi::TextCompleter;
+use microinfer_generation_api::TextCompleter;
 use llmmodel_layers::PoolingStrategy;
 use llmmodel_model::{ModelError, ModelResult};
 use llmmodel_tokenizer::Tokenizer;

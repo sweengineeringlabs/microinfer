@@ -7,6 +7,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[dependencies]
+thiserror = "2.0"
+
 [package.metadata.arch]
 package_kind = "api"
 domain = "serve"

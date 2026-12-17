@@ -1,13 +1,12 @@
 use std::time::Duration;
 
-use super::boxed_model::BoxedModel;
-use super::semaphore_throttle::SemaphoreThrottle;
-use crate::Model;
-use crate::traits::Throttle;
+use crate::backend::LoadedBackendModel;
+use crate::spi::SpiThrottle;
+use microinfer_serve_api::throttle::Throttle;
 
 /// Shared application state behind `Arc` for axum handlers.
-pub struct AppState<M: Model = BoxedModel, T: Throttle = SemaphoreThrottle> {
-    model: M,
+pub struct AppState<T: Throttle = SpiThrottle> {
+    model: LoadedBackendModel,
     throttle: T,
     /// Per-request wall-clock cap. `None` means no deadline (preserves
     /// the prior unbounded behavior for callers that opt out via config).
@@ -18,10 +17,10 @@ pub struct AppState<M: Model = BoxedModel, T: Throttle = SemaphoreThrottle> {
     max_batch_size: usize,
 }
 
-impl<M: Model, T: Throttle> AppState<M, T> {
+impl<T: Throttle> AppState<T> {
     /// Construct shared application state.
     pub fn new(
-        model: M,
+        model: LoadedBackendModel,
         throttle: T,
         request_timeout: Option<Duration>,
         spec_ngram: Option<usize>,
@@ -37,7 +36,7 @@ impl<M: Model, T: Throttle> AppState<M, T> {
     }
 
     /// Borrow the loaded model.
-    pub fn model(&self) -> &M {
+    pub fn model(&self) -> &LoadedBackendModel {
         &self.model
     }
 

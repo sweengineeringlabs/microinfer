@@ -15,42 +15,42 @@ use swe_ml_embedding::{
     EmbeddingsRequest,
     L2Normalize, Normalize,
 };
-use crate::CompletionParams;
+use microinfer_generation_api::{
+    CompleteTextCompleterRequest, CompleteTurnMultimodalStreamTextCompleterRequest,
+    CompletionParams, ToolCallConstraint,
+};
 use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
 use llmmodel_layers::PoolingStrategy;
 
 use crate::error::{DaemonError, DaemonResult};
-use crate::traits::Throttle;
+use microinfer_serve_api::throttle::Throttle;
 use super::*;
 use super::app_state::AppState;
-use crate::Model;
 
 /// HTTP router and OpenAI-compatible endpoint handlers.
 pub struct HttpRouter;
 
 impl HttpRouter {
     /// Build the axum HTTP router for the inference daemon.
-    pub fn router<M, T>(state: Arc<AppState<M, T>>) -> Router
+    pub fn router<T>(state: Arc<AppState<T>>) -> Router
     where
-        M: Model + 'static,
         T: Throttle + 'static,
     {
         Router::new()
-            .route("/health", get(Self::handle_health::<M, T>))
-            .route("/v1/models", get(Self::handle_list_models::<M, T>))
-            .route("/v1/bench", get(Self::handle_bench::<M, T>))
-            .route("/v1/bench/reset", post(Self::handle_bench_reset::<M, T>))
-            .route("/v1/chat/completions", post(Self::handle_chat_completions::<M, T>))
-            .route("/v1/completions", post(Self::handle_completions::<M, T>))
-            .route("/v1/embeddings", post(Self::handle_embeddings::<M, T>))
+            .route("/health", get(Self::handle_health::<T>))
+            .route("/v1/models", get(Self::handle_list_models::<T>))
+            .route("/v1/bench", get(Self::handle_bench::<T>))
+            .route("/v1/bench/reset", post(Self::handle_bench_reset::<T>))
+            .route("/v1/chat/completions", post(Self::handle_chat_completions::<T>))
+            .route("/v1/completions", post(Self::handle_completions::<T>))
+            .route("/v1/embeddings", post(Self::handle_embeddings::<T>))
             .with_state(state)
     }
 
     // ── Route handlers ────────────────────────────────────────────────────────────
 
-    async fn handle_health<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+    async fn handle_health<T>(State(state): State<Arc<AppState<T>>>) -> Json<serde_json::Value>
     where
-        M: Model,
         T: Throttle,
     {
         Json(serde_json::json!({
@@ -59,9 +59,8 @@ impl HttpRouter {
         }))
     }
 
-    async fn handle_list_models<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+    async fn handle_list_models<T>(State(state): State<Arc<AppState<T>>>) -> Json<serde_json::Value>
     where
-        M: Model,
         T: Throttle,
     {
         Json(serde_json::json!({
@@ -74,9 +73,8 @@ impl HttpRouter {
         }))
     }
 
-    async fn handle_bench<M, T>(State(_state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+    async fn handle_bench<T>(State(_state): State<Arc<AppState<T>>>) -> Json<serde_json::Value>
     where
-        M: Model,
         T: Throttle,
     {
         match llmmodel_kernel::workload_engine().bench_report() {
@@ -117,23 +115,21 @@ impl HttpRouter {
         }
     }
 
-    async fn handle_bench_reset<M, T>(
-        State(_state): State<Arc<AppState<M, T>>>,
+    async fn handle_bench_reset<T>(
+        State(_state): State<Arc<AppState<T>>>,
     ) -> Json<serde_json::Value>
     where
-        M: Model,
         T: Throttle,
     {
         llmmodel_kernel::workload_engine().reset_bench();
         Json(serde_json::json!({ "reset": true }))
     }
 
-    async fn handle_chat_completions<M, T>(
-        State(state): State<Arc<AppState<M, T>>>,
+    async fn handle_chat_completions<T>(
+        State(state): State<Arc<AppState<T>>>,
         Json(req): Json<ChatCompletionRequest>,
     ) -> DaemonResult<Response>
     where
-        M: Model + 'static,
         T: Throttle + 'static,
     {
         Self::validate_requested_model(req.model(), state.model().model_id())?;
@@ -188,15 +184,22 @@ impl HttpRouter {
 
         let (output, completion_tokens) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let mut completer = state.model().open_text_completer();
+            let completer = state.model().open_text_completer();
             let messages: Vec<(&str, &str)> = owned_messages
                 .iter()
                 .map(|(r, c)| (r.as_str(), c.as_str()))
                 .collect();
             let start = Instant::now();
+            let (tok_tx, _tok_rx) = std::sync::mpsc::channel();
             let output = completer
-                .complete_turn_multimodal_stream(&messages, &images, &params, &mut |_| true)
-                .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?;
+                .complete_turn_multimodal_stream(
+                    CompleteTurnMultimodalStreamTextCompleterRequest::new(
+                        &messages, &images, &params, tok_tx,
+                    ),
+                )
+                .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?
+                .text()
+                .to_owned();
             let elapsed = start.elapsed();
             let completion_tokens = Self::count_tokens(&state, &output);
             log::info!(
@@ -242,12 +245,11 @@ impl HttpRouter {
         Ok(Json(body).into_response())
     }
 
-    async fn handle_chat_stream<M, T>(
-        state: Arc<AppState<M, T>>,
+    async fn handle_chat_stream<T>(
+        state: Arc<AppState<T>>,
         req: ChatCompletionRequest,
     ) -> DaemonResult<Response>
     where
-        M: Model + 'static,
         T: Throttle + 'static,
     {
         let permit = state
@@ -281,7 +283,7 @@ impl HttpRouter {
 
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let mut completer = state.model().open_text_completer();
+            let completer = state.model().open_text_completer();
             let messages: Vec<(&str, &str)> = owned_messages
                 .iter()
                 .map(|(r, c)| (r.as_str(), c.as_str()))
@@ -291,36 +293,51 @@ impl HttpRouter {
             let mut emitted_len = 0usize;
             let mut sent_role = false;
 
-            let res = completer.complete_turn_multimodal_stream(&messages, &images, &params, &mut |tok| {
-                if cancel_worker.load(std::sync::atomic::Ordering::Relaxed) {
-                    return false;
-                }
-                generated_ids.push(tok);
-                if !has_tools {
-                    if let Ok(decoded) = state.model().tokenizer().decode(&generated_ids) {
-                        if decoded.len() > emitted_len {
-                            let delta = &decoded[emitted_len..];
-                            if !delta.contains('\u{FFFD}') {
-                                let delta_obj = if !sent_role {
-                                    sent_role = true;
-                                    serde_json::json!({"role": "assistant", "content": delta})
-                                } else {
-                                    serde_json::json!({"content": delta})
-                                };
-                                let chunk = serde_json::json!({
-                                    "id": completion_id, "object": "chat.completion.chunk",
-                                    "created": created, "model": model_id,
-                                    "choices": [{"index": 0, "delta": delta_obj, "finish_reason": serde_json::Value::Null}],
-                                });
-                                if tx.send(format!("data: {}\n\n", serde_json::to_string(&chunk).unwrap_or_default())).is_err() {
-                                    return false;
+            let (tok_tx, tok_rx) = std::sync::mpsc::channel::<u32>();
+            let res = std::thread::scope(|s| {
+                let gen_ids_ref = &mut generated_ids;
+                let tx_ref = &tx;
+                let cancel_ref = &cancel_worker;
+                let state_ref = &state;
+                let mid_ref = &model_id;
+                let cid_ref = &completion_id;
+                s.spawn(move || {
+                    while let Ok(tok) = tok_rx.recv() {
+                        if cancel_ref.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
+                        gen_ids_ref.push(tok);
+                        if !has_tools {
+                            if let Ok(decoded) = state_ref.model().tokenizer().decode(gen_ids_ref) {
+                                if decoded.len() > emitted_len {
+                                    let delta = &decoded[emitted_len..];
+                                    if !delta.contains('\u{FFFD}') {
+                                        let delta_obj = if !sent_role {
+                                            sent_role = true;
+                                            serde_json::json!({"role": "assistant", "content": delta})
+                                        } else {
+                                            serde_json::json!({"content": delta})
+                                        };
+                                        let chunk = serde_json::json!({
+                                            "id": cid_ref, "object": "chat.completion.chunk",
+                                            "created": created, "model": mid_ref,
+                                            "choices": [{"index": 0, "delta": delta_obj, "finish_reason": serde_json::Value::Null}],
+                                        });
+                                        if tx_ref.send(format!("data: {}\n\n", serde_json::to_string(&chunk).unwrap_or_default())).is_err() {
+                                            break;
+                                        }
+                                        emitted_len = decoded.len();
+                                    }
                                 }
-                                emitted_len = decoded.len();
                             }
                         }
                     }
-                }
-                !cancel_worker.load(std::sync::atomic::Ordering::Relaxed)
+                });
+                completer.complete_turn_multimodal_stream(
+                    CompleteTurnMultimodalStreamTextCompleterRequest::new(
+                        &messages, &images, &params, tok_tx,
+                    ),
+                )
             });
 
             if cancel_worker.load(std::sync::atomic::Ordering::Relaxed) {
@@ -328,7 +345,8 @@ impl HttpRouter {
             }
 
             match res {
-                Ok(output) => {
+                Ok(resp) => {
+                    let output = resp.text();
                     let completion_tokens = generated_ids.len().max(Self::count_tokens(&state, &output));
                     if has_tools {
                         let (parsed_calls, clean_content) = Self::extract_tool_calls(&output);
@@ -418,12 +436,11 @@ impl HttpRouter {
             .into_response())
     }
 
-    async fn handle_completions<M, T>(
-        State(state): State<Arc<AppState<M, T>>>,
+    async fn handle_completions<T>(
+        State(state): State<Arc<AppState<T>>>,
         Json(req): Json<CompletionRequest>,
     ) -> DaemonResult<Json<serde_json::Value>>
     where
-        M: Model + 'static,
         T: Throttle + 'static,
     {
         Self::validate_requested_model(req.model(), state.model().model_id())?;
@@ -469,11 +486,13 @@ impl HttpRouter {
 
         let (text, completion_tokens) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let mut completer = state.model().open_text_completer();
+            let completer = state.model().open_text_completer();
             let start = Instant::now();
             let text = completer
-                .complete(&prompt, &params)
-                .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?;
+                .complete(CompleteTextCompleterRequest::new(&prompt, &params))
+                .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?
+                .text()
+                .to_owned();
             let elapsed = start.elapsed();
             let completion_tokens = Self::count_tokens(&state, &text);
             log::info!(
@@ -497,12 +516,11 @@ impl HttpRouter {
         })))
     }
 
-    async fn handle_embeddings<M, T>(
-        State(state): State<Arc<AppState<M, T>>>,
+    async fn handle_embeddings<T>(
+        State(state): State<Arc<AppState<T>>>,
         Json(req): Json<EmbeddingsRequest>,
     ) -> DaemonResult<Json<serde_json::Value>>
     where
-        M: Model + 'static,
         T: Throttle + 'static,
     {
         Self::validate_requested_model(&req.model, state.model().model_id())?;
@@ -625,7 +643,7 @@ impl HttpRouter {
         timeout.map(|d| Instant::now() + d)
     }
 
-    fn count_tokens<M: Model, T: Throttle>(state: &AppState<M, T>, text: &str) -> usize {
+    fn count_tokens<T: Throttle>(state: &AppState<T>, text: &str) -> usize {
         state.model().tokenizer().encode(text).map(|ids| ids.len()).unwrap_or(0)
     }
 
@@ -651,7 +669,7 @@ impl HttpRouter {
 
     fn build_tool_constraint(
         req: &ChatCompletionRequest,
-    ) -> Option<crate::ToolCallConstraint> {
+    ) -> Option<ToolCallConstraint> {
         let has_tools = req.tools().as_ref().is_some_and(|t| !t.is_empty());
         if !has_tools {
             return None;
@@ -659,12 +677,12 @@ impl HttpRouter {
         match req.tool_choice().as_ref() {
             Some(v) if v.as_str() == Some("none") => None,
             Some(v) if v.as_str() == Some("required") => {
-                Some(crate::ToolCallConstraint::new(true, true))
+                ToolCallConstraint::try_new(true, true).ok()
             }
             Some(v) if v.get("function").is_some() => {
-                Some(crate::ToolCallConstraint::new(true, true))
+                ToolCallConstraint::try_new(true, true).ok()
             }
-            _ => Some(crate::ToolCallConstraint::new(true, false)),
+            _ => ToolCallConstraint::try_new(true, false).ok(),
         }
     }
 

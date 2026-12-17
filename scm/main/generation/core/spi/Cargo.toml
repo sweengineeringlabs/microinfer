@@ -1,0 +1,32 @@
+[package]
+name = "microinfer-generation-spi"
+description = "Core SPI implementation for microinfer text generation — SpiTextCompleter, Generator, SamplingBuffer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+microinfer-generation-api = { path = "../../api" }
+infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
+log = "0.4"
+rand = "0.8"
+
+[dev-dependencies]
+ctor = "0.2"
+infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+
+[package.metadata.arch]
+package_kind = "spi"
+domain = "generation"
+
+[lints]
+workspace = true

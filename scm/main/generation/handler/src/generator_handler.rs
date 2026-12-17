@@ -1,0 +1,39 @@
+use llmmodel_model::{LanguageModel, OptProfile};
+use llmmodel_tokenizer::Tokenizer;
+use microinfer_generation_api::{BuilderError, GeneratorBuilder, GeneratorSvc, TextCompleter};
+use microinfer_generation_spi::{SpiGeneratorSvc, SpiTextCompleter};
+
+/// Entry point for assembling a [`GeneratorSvc`] or opening a [`TextCompleter`].
+pub struct GeneratorHandler;
+
+impl GeneratorHandler {
+    /// Open a [`TextCompleter`] bound to a loaded [`LanguageModel`] and [`Tokenizer`].
+    pub fn open_text_completer<'a, M, T>(
+        model: &'a M,
+        tokenizer: &'a T,
+        profile: OptProfile,
+        eos_token_id: Option<u32>,
+        bos_token_id: Option<u32>,
+        chat_template: Option<String>,
+    ) -> impl TextCompleter + 'a
+    where
+        M: LanguageModel + Sync,
+        T: Tokenizer + Sync,
+    {
+        SpiTextCompleter::from((
+            model,
+            tokenizer,
+            profile,
+            eos_token_id,
+            bos_token_id,
+            chat_template,
+        ))
+    }
+
+    /// Assemble a [`GeneratorSvc`] from a [`TextCompleter`].
+    pub fn build_service<C: TextCompleter>(
+        completer: C,
+    ) -> Result<impl GeneratorSvc, BuilderError> {
+        SpiGeneratorSvc::builder(completer).build()
+    }
+}

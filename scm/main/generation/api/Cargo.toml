@@ -1,0 +1,21 @@
+[package]
+name = "microinfer-generation-api"
+description = "Domain contract for microinfer text generation — TextCompleter, GeneratorSvc, and generation VOs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror = "2.0"
+
+[dev-dependencies]
+proptest = "1"
+
+[package.metadata.arch]
+package_kind = "api"
+domain = "generation"
+
+[lints]
+workspace = true

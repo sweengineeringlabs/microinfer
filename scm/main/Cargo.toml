@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "generation/api",
+    "generation/core/spi",
+    "generation/handler",
     "serve/api",
     "serve/core/spi",
     "serve/handler",

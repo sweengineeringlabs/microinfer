@@ -1,10 +1,13 @@
 //! # llmserve-api
 //!
 //! Pure domain contract for `llmserve`: defines [`LlmServeSvc`], [`LlmServeBuilder`],
-//! [`BackendSpec`], and [`ServeError`].
+//! [`BackendSpec`], [`ThreadConfig`], [`Throttle`], and [`ServeError`].
 
 mod builder;
 mod error;
+pub mod server;
+pub mod thread_config;
+pub mod throttle;
 mod traits;
 
 pub use builder::{BuilderError, LlmServeBuilder};

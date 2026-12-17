@@ -6,28 +6,15 @@ mod backend;
 mod cli;
 mod error;
 mod ffi;
-mod generation;
-mod prefill;
 mod spi;
-mod thread_config;
-mod traits;
 mod vo;
 
-pub use backend::*;
+pub use backend::{LoadedBackendModel, ModelBackend, ModelSource, ModelSpec};
 pub use cli::*;
 pub use error::{DaemonError, DaemonResult};
 pub use ffi::*;
-pub use generation::*;
-pub use prefill::*;
-pub use thread_config::*;
-pub use traits::Throttle;
+pub use spi::{SpiInferenceServer, SpiLlmServeSvc, SpiThreadConfig, SpiThrottle};
 pub use vo::*;
-
-#[cfg(test)]
-#[ctor::ctor]
-fn init_test_runtime() {
-    generation::sampling_buffer::init_test_runtime();
-}
 
 /// ```compile_fail
 /// use microinfer_serve_spi::error::DaemonError;
@@ -50,11 +37,17 @@ pub fn _prove_vo_is_private() {}
 /// ```compile_fail
 /// use microinfer_serve_spi::spi::SharedWorkloadEngine;
 /// ```
+/// ```compile_fail
+/// use microinfer_serve_spi::spi::svc::SpiLlmServeSvc;
+/// ```
+/// ```compile_fail
+/// use microinfer_serve_spi::spi::builder::SpiLlmServeBuilder;
+/// ```
 #[doc(hidden)]
 pub fn _prove_std_is_private() {}
 
 /// ```compile_fail
-/// use microinfer_serve_spi::backend::Model;
+/// use microinfer_serve_spi::backend::LoadedBackendModel;
 /// ```
 #[doc(hidden)]
 pub fn _prove_backend_is_private() {}
@@ -64,24 +57,6 @@ pub fn _prove_backend_is_private() {}
 /// ```
 #[doc(hidden)]
 pub fn _prove_cli_is_private() {}
-
-/// ```compile_fail
-/// use microinfer_serve_spi::generation::Generator;
-/// ```
-#[doc(hidden)]
-pub fn _prove_generation_is_private() {}
-
-/// ```compile_fail
-/// use microinfer_serve_spi::prefill::Prefill;
-/// ```
-#[doc(hidden)]
-pub fn _prove_prefill_is_private() {}
-
-/// ```compile_fail
-/// use microinfer_serve_spi::thread_config::ThreadConfig;
-/// ```
-#[doc(hidden)]
-pub fn _prove_thread_config_is_private() {}
 
 /// ```compile_fail
 /// use microinfer_serve_spi::ffi::LlmHandle;

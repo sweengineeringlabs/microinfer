@@ -51,11 +51,9 @@
 //! download (HF case) or a pre-staged GGUF (llama_cpp case). Worth
 //! the cost — the alternative is shipping silent bugs.
 
-use microinfer_serve_spi::CompletionParams;
-use llmmodel_loader::{DefaultLoader, LoadModel};
+use microinfer_generation_api::{CompleteTurnStreamTextCompleterRequest, CompletionParams};
 use llmmodel_model::OptProfile;
-use microinfer_serve_spi::Model;
-use microinfer_serve_spi::DefaultModel;
+use microinfer_serve_spi::{LoadedBackendModel, ModelBackend, ModelSource, ModelSpec};
 
 /// Prompts and the substrings we accept as proof of a correct
 /// answer. Each prompt has multiple acceptable substrings to
@@ -94,20 +92,29 @@ fn native_rust_chat_completes_correctly_on_known_prompts() {
     let model_id = std::env::var("LLMINFERENCE_CC_HF_ID")
         .expect("LLMINFERENCE_CC_HF_ID must be set to an HF model id");
 
-    let loaded = DefaultLoader::new()
-        .load_safetensors(&model_id, OptProfile::Optimized, "")
+    let spec = ModelSpec::new(
+        ModelBackend::NativeRust,
+        ModelSource::Safetensors,
+        Some(model_id),
+        None,
+        None,
+    );
+    let model = LoadedBackendModel::load(&spec, OptProfile::Optimized, "")
         .expect("load model from hub");
-    let model: DefaultModel = loaded.into();
 
-    let params = CompletionParams::new(0.0, MAX_TOKENS);
+    let params = CompletionParams::try_new(0.0, MAX_TOKENS).unwrap();
 
     for (prompt, expected) in CASES {
-        let mut completer = model.open_text_completer();
+        let completer = model.open_text_completer();
         let messages: &[(&str, &str)] = &[("user", prompt)];
-        let mut cb = |_t: u32| true;
+        let (tx, _rx) = std::sync::mpsc::channel();
         let response = completer
-            .complete_turn_stream(messages, &params, &mut cb)
-            .unwrap_or_else(|e| panic!("complete_turn_stream failed for {:?}: {}", prompt, e));
+            .complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
+                messages, &params, tx,
+            ))
+            .unwrap_or_else(|e| panic!("complete_turn_stream failed for {:?}: {}", prompt, e))
+            .text()
+            .to_owned();
 
         eprintln!("[native_rust] Q: {}", prompt);
         eprintln!("[native_rust] A: {}", response.trim());
@@ -127,29 +134,29 @@ fn llama_cpp_chat_completes_correctly_on_known_prompts() {
         .filter(|p| p.exists())
         .expect("LLMINFERENCE_CC_GGUF must be set to an existing .gguf file path");
 
-    let spec = microinfer_serve_spi::ModelSpec {
-        backend: microinfer_serve_spi::ModelBackend::LlamaCpp,
-        source: microinfer_serve_spi::ModelSource::Gguf,
-        id: None,
-        path: Some(gguf_path.to_string_lossy().into_owned()),
-        mmproj_path: None,
-    };
-    let model = microinfer_serve_spi::ModelBackendLoader::load(
-        &microinfer_serve_spi::LlamaCppBackendLoader::default(),
-        &spec,
-        OptProfile::Optimized,
-        "",
-    ).expect("load gguf via llama_cpp");
+    let spec = ModelSpec::new(
+        ModelBackend::LlamaCpp,
+        ModelSource::Gguf,
+        None,
+        Some(gguf_path.to_string_lossy().into_owned()),
+        None,
+    );
+    let model = LoadedBackendModel::load(&spec, OptProfile::Optimized, "")
+        .expect("load gguf via llama_cpp");
 
-    let params = CompletionParams::new(0.0, MAX_TOKENS);
+    let params = CompletionParams::try_new(0.0, MAX_TOKENS).unwrap();
 
     for (prompt, expected) in CASES {
-        let mut completer = model.open_text_completer();
+        let completer = model.open_text_completer();
         let messages: &[(&str, &str)] = &[("user", prompt)];
-        let mut cb = |_t: u32| true;
+        let (tx, _rx) = std::sync::mpsc::channel();
         let response = completer
-            .complete_turn_stream(messages, &params, &mut cb)
-            .unwrap_or_else(|e| panic!("complete_turn_stream failed for {:?}: {}", prompt, e));
+            .complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
+                messages, &params, tx,
+            ))
+            .unwrap_or_else(|e| panic!("complete_turn_stream failed for {:?}: {}", prompt, e))
+            .text()
+            .to_owned();
 
         eprintln!("[llama_cpp] Q: {}", prompt);
         eprintln!("[llama_cpp] A: {}", response.trim());

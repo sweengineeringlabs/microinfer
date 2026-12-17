@@ -3,11 +3,13 @@
 //! ```
 //! # inference-backend
 //!
-//! Shared backend traits (`Model`, `ModelBackendLoader`) and model-selection
-//! config VOs (`ModelSpec`, `ModelSource`, `ModelBackend`) for `llmserve`.
+//! Model-selection config VOs (`ModelSpec`, `ModelSource`, `ModelBackend`)
+//! and [`LoadedBackendModel`] for `llmserve`.
 
-mod traits;
+mod default_model;
+mod loaded_backend_model;
+mod native_rust_backend_loader;
 mod vo;
 
-pub use traits::{Model, ModelBackendLoader};
+pub use loaded_backend_model::LoadedBackendModel;
 pub use vo::{ModelBackend, ModelSource, ModelSpec};

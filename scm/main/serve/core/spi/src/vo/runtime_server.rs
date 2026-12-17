@@ -4,20 +4,18 @@ use std::sync::Arc;
 
 use super::app_state::AppState;
 use super::handler::HttpRouter;
-use crate::Model;
-use crate::traits::Throttle;
+use microinfer_serve_api::throttle::Throttle;
 
 /// HTTP daemon server launcher.
 pub struct RuntimeServer;
 
 impl RuntimeServer {
     /// Build and run the infer HTTP daemon on `bind` with Ctrl+C graceful shutdown.
-    pub async fn run_server<M, T>(
-        state: Arc<AppState<M, T>>,
+    pub async fn run_server<T>(
+        state: Arc<AppState<T>>,
         bind: impl Into<String>,
     ) -> std::io::Result<()>
     where
-        M: Model + 'static,
         T: Throttle + 'static,
     {
         let bind = bind.into();
