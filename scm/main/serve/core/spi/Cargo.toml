@@ -1,0 +1,96 @@
+[package]
+name = "microinfer-serve-spi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Inference HTTP daemon — OpenAI-compatible chat + embedding endpoints"
+
+[lib]
+path = "src/lib.rs"
+
+# Diagnostic binary for P9 investigation — dumps first-token
+# logits from native_rust forward pass for a fixed token sequence.
+[[bin]]
+name = "dump-logits-native"
+path = "src/bin/dump_logits_native.rs"
+
+# Content-correctness regression tests. Live under main/tests/
+# because the crate uses a nested layout (lib.rs is in main/src/);
+# Cargo's tests/ auto-discovery doesn't reach that dir, so each
+# integration test needs an explicit [[test]] entry.
+[[test]]
+name = "content_correctness"
+path = "tests/content_correctness.rs"
+
+[features]
+default = []
+# Enables the llama.cpp-backed model backend. Pulls in the
+# `llmserver-llamacpp` crate with its own `llama-cpp` feature active,
+# which in turn requires a C++ toolchain (cmake + MSVC/g++/clang) once the
+# `llama-cpp-2` integration lands. Default builds stay pure-Rust.
+backend-llama-cpp = []
+
+[dependencies]
+microinfer-serve-api = { path = "../../api" }
+infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-gguf = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-io = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-llama = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-gpt2 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-falcon = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-mixtral = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-gemma3 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-gemma4 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-bert = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-nomic-bert = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-arch-qwen35 = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmweights = { git = "https://github.com/sweengineeringlabs/llmweights", tag = "v0.17.0" }
+num_cpus = "1.16"
+unicode-normalization = "0.1"
+axum = { version = "0.8", features = ["json"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+log = "0.4"
+env_logger = "0.11"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+rayon = "1.8"
+base64 = "0.22"
+swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
+swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", rev = "962f0d7" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+llmmodel-loader = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
+tokio-stream = "0.1"
+futures-util = "0.3"
+swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }
+configbuilder = "0.9.0"
+reqwest = { version = "0.12", features = ["json"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+toml = "0.8"
+futures = "0.3"
+dirs = "6"
+rand = "0.8"
+hdrhistogram = "7"
+
+[dev-dependencies]
+reqwest = { version = "0.12", features = ["json"] }
+ctor = "0.2"
+infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+
+[package.metadata.arch]
+package_kind = "spi"
+domain = "serve"
+
+[lints]
+workspace = true

@@ -1,17 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "api",
-    "core/generation",
-    "core/prefill",
-    "core/thread-config",
-    "core/backend-api",
-    "core/runtime",
-    "core/llamacpp",
-    "core/cli-core",
-    "handler",
-    "infer",
-    "cli",
+    "serve/api",
+    "serve/core/spi",
+    "serve/handler",
+    "bin",
     "ffi",
 ]
 

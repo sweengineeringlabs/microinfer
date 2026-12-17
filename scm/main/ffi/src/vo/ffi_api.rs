@@ -50,9 +50,9 @@ use llmmodel_layers::PoolingStrategy;
 use llmmodel_loader::{DefaultLoader, LoadModel};
 use llmmodel_model::OptProfile;
 
-use inference_backend_api::{Model, ModelSource};
-use inference_generation::CompletionParams;
-use inference_runtime::DefaultModel;
+use microinfer_serve_spi::{Model, ModelSource};
+use microinfer_serve_spi::CompletionParams;
+use microinfer_serve_spi::DefaultModel;
 
 /// Error codes returned by every function. Zero is success.
 #[repr(C)]
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn llminference_init(out_handle: *mut *mut LlmHandle) -> c
             return Err(LlmError::InvalidInput);
         }
 
-        let loaded = inference_runtime::load_config().map_err(|e| {
+        let loaded = microinfer_serve_spi::load_config().map_err(|e| {
             log::error!("llminference_init: load_config failed: {}", e);
             LlmError::LoadFailed
         })?;

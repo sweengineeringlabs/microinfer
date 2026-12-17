@@ -1,0 +1,1050 @@
+//! InferenceHandler — implements HttpIngress for the infer daemon.
+//!
+//! All inference business logic is preserved from the original router.rs;
+//! only the transport boundary moves to swe-edge-ingress-http-transport.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::extract::State;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use swe_ml_embedding::{
+    EmbeddingsRequest,
+    L2Normalize, Normalize,
+};
+use crate::CompletionParams;
+use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
+use llmmodel_layers::PoolingStrategy;
+
+use crate::error::{DaemonError, DaemonResult};
+use crate::traits::Throttle;
+use super::api_types::*;
+use super::state::AppState;
+use crate::Model;
+
+/// Build the axum HTTP router for the inference daemon.
+pub fn router<M, T>(state: Arc<AppState<M, T>>) -> Router
+where
+    M: Model + 'static,
+    T: Throttle + 'static,
+{
+    Router::new()
+        .route("/health", get(handle_health::<M, T>))
+        .route("/v1/models", get(handle_list_models::<M, T>))
+        .route("/v1/bench", get(handle_bench::<M, T>))
+        .route("/v1/bench/reset", post(handle_bench_reset::<M, T>))
+        .route("/v1/chat/completions", post(handle_chat_completions::<M, T>))
+        .route("/v1/completions", post(handle_completions::<M, T>))
+        .route("/v1/embeddings", post(handle_embeddings::<M, T>))
+        .with_state(state)
+}
+
+// ── Route handlers ────────────────────────────────────────────────────────────
+
+async fn handle_health<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+where
+    M: Model,
+    T: Throttle,
+{
+    Json(serde_json::json!({
+        "status": "ok",
+        "model": state.model.model_id()
+    }))
+}
+
+async fn handle_list_models<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+where
+    M: Model,
+    T: Throttle,
+{
+    Json(serde_json::json!({
+        "object": "list",
+        "data": [{
+            "id": state.model.model_id(),
+            "object": "model",
+            "owned_by": "local"
+        }]
+    }))
+}
+
+async fn handle_bench<M, T>(State(_state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+where
+    M: Model,
+    T: Throttle,
+{
+    match llmmodel_kernel::workload_engine().bench_report() {
+        None => Json(serde_json::json!({
+            "enabled": false,
+            "entries": []
+        })),
+        Some(report) => {
+            let mut sorted: Vec<_> = report.entries().to_vec();
+            sorted.sort_by(|a, b| b.total_ns().cmp(&a.total_ns()));
+            let entries: Vec<serde_json::Value> = sorted
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "op_name": e.op_name(),
+                        "parallel": e.parallel(),
+                        "bandwidth_bound": e.bandwidth_bound(),
+                        "planned_threads": e.planned_threads(),
+                        "calls": e.calls(),
+                        "total_ms": e.total_ns() as f64 / 1e6,
+                        "avg_us": e.avg_ns() as f64 / 1e3,
+                        "min_us": e.min_ns() as f64 / 1e3,
+                        "max_us": e.max_ns() as f64 / 1e3,
+                        "total_items": e.total_items(),
+                        "avg_workers": e.avg_workers(),
+                        "waste_events": e.waste_events(),
+                    })
+                })
+                .collect();
+            Json(serde_json::json!({
+                "enabled": true,
+                "total_calls": report.total_calls(),
+                "total_ms": report.total_ns() as f64 / 1e6,
+                "total_waste_events": report.total_waste_events(),
+                "entries": entries,
+            }))
+        }
+    }
+}
+
+async fn handle_bench_reset<M, T>(
+    State(_state): State<Arc<AppState<M, T>>>,
+) -> Json<serde_json::Value>
+where
+    M: Model,
+    T: Throttle,
+{
+    llmmodel_kernel::workload_engine().reset_bench();
+    Json(serde_json::json!({ "reset": true }))
+}
+
+async fn handle_chat_completions<M, T>(
+    State(state): State<Arc<AppState<M, T>>>,
+    Json(req): Json<ChatCompletionRequest>,
+) -> DaemonResult<Response>
+where
+    M: Model + 'static,
+    T: Throttle + 'static,
+{
+    validate_requested_model(&req.model, state.model.model_id())?;
+    if req.messages.is_empty() {
+        return Err(DaemonError::InvalidRequest(
+            "messages array must not be empty".into(),
+        ));
+    }
+    validate_sampling(req.temperature, req.top_k, req.top_p, req.repetition_penalty)?;
+
+    {
+        let spec = llmmodel_kernel::hardware_spec();
+        let desc = WorkloadDesc::try_new(
+            req.messages.len().max(1),
+            1,
+            req.max_tokens.max(1),
+            4,
+            true,
+        )
+        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
+        let _validated = llmmodel_kernel::workload_engine()
+            .plan(PlanWorkloadEngineRequest::new(spec, desc))
+            .map_err(|e| DaemonError::Internal(e.to_string()))?;
+    }
+
+    if req.stream {
+        return handle_chat_stream(state, req).await;
+    }
+
+    let permit = state
+        .throttle
+        .try_acquire()
+        .ok_or_else(|| DaemonError::AtCapacity(state.throttle.capacity()))?;
+
+    let (owned_messages, images) = collect_messages_and_images(&req)?;
+    let prompt_tokens: usize = owned_messages
+        .iter()
+        .map(|(_, c)| count_tokens(&state, c))
+        .sum();
+
+    let params = CompletionParams {
+        temperature: req.temperature,
+        max_tokens: req.max_tokens,
+        top_k: req.top_k,
+        top_p: req.top_p,
+        repetition_penalty: req.repetition_penalty,
+        deadline: build_deadline(state.request_timeout),
+        spec_ngram: state.spec_ngram,
+        tool_constraint: build_tool_constraint(&req),
+    };
+    let model_id = state.model.model_id().to_string();
+
+    let (output, completion_tokens) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut completer = state.model.open_text_completer();
+        let messages: Vec<(&str, &str)> = owned_messages
+            .iter()
+            .map(|(r, c)| (r.as_str(), c.as_str()))
+            .collect();
+        let start = Instant::now();
+        let output = completer
+            .complete_turn_multimodal_stream(&messages, &images, &params, &mut |_| true)
+            .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?;
+        let elapsed = start.elapsed();
+        let completion_tokens = count_tokens(&state, &output);
+        log::info!(
+            "Generated {} tokens in {:.2}s ({:.1} tok/s)",
+            completion_tokens,
+            elapsed.as_secs_f64(),
+            completion_tokens as f64 / elapsed.as_secs_f64().max(1e-9)
+        );
+        Ok::<_, DaemonError>((output, completion_tokens))
+    })
+    .await
+    .map_err(|e| DaemonError::Internal(format!("task join error: {}", e)))??;
+
+    let (parsed_calls, clean_content) = if req.tools.as_ref().is_some_and(|t| !t.is_empty()) {
+        extract_tool_calls(&output)
+    } else {
+        (Vec::new(), output.clone())
+    };
+    let (message_json, finish_reason) = if parsed_calls.is_empty() {
+        (
+            serde_json::json!({"role": "assistant", "content": clean_content}),
+            "stop",
+        )
+    } else {
+        (
+            serde_json::json!({
+                "role": "assistant",
+                "content": if clean_content.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(clean_content) },
+                "tool_calls": parsed_calls
+            }),
+            "tool_calls",
+        )
+    };
+
+    let body = serde_json::json!({
+        "id": build_completion_id(),
+        "object": "chat.completion",
+        "created": chrono::Utc::now().timestamp(),
+        "model": model_id,
+        "choices": [{"index": 0, "message": message_json, "finish_reason": finish_reason}],
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens}
+    });
+    Ok(Json(body).into_response())
+}
+
+async fn handle_chat_stream<M, T>(
+    state: Arc<AppState<M, T>>,
+    req: ChatCompletionRequest,
+) -> DaemonResult<Response>
+where
+    M: Model + 'static,
+    T: Throttle + 'static,
+{
+    let permit = state
+        .throttle
+        .try_acquire()
+        .ok_or_else(|| DaemonError::AtCapacity(state.throttle.capacity()))?;
+
+    let (owned_messages, images) = collect_messages_and_images(&req)?;
+    let prompt_tokens: usize = owned_messages
+        .iter()
+        .map(|(_, c)| count_tokens(&state, c))
+        .sum();
+    let params = CompletionParams {
+        temperature: req.temperature,
+        max_tokens: req.max_tokens,
+        top_k: req.top_k,
+        top_p: req.top_p,
+        repetition_penalty: req.repetition_penalty,
+        deadline: build_deadline(state.request_timeout),
+        spec_ngram: state.spec_ngram,
+        tool_constraint: build_tool_constraint(&req),
+    };
+    let model_id = state.model.model_id().to_string();
+    let completion_id = build_completion_id();
+    let created = chrono::Utc::now().timestamp();
+    let has_tools = req.tools.as_ref().is_some_and(|t| !t.is_empty());
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancel_worker = Arc::clone(&cancel);
+
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut completer = state.model.open_text_completer();
+        let messages: Vec<(&str, &str)> = owned_messages
+            .iter()
+            .map(|(r, c)| (r.as_str(), c.as_str()))
+            .collect();
+
+        let mut generated_ids: Vec<u32> = Vec::new();
+        let mut emitted_len = 0usize;
+        let mut sent_role = false;
+
+        let res = completer.complete_turn_multimodal_stream(&messages, &images, &params, &mut |tok| {
+            if cancel_worker.load(std::sync::atomic::Ordering::Relaxed) {
+                return false;
+            }
+            generated_ids.push(tok);
+            if !has_tools {
+                if let Ok(decoded) = state.model.tokenizer().decode(&generated_ids) {
+                    if decoded.len() > emitted_len {
+                        let delta = &decoded[emitted_len..];
+                        if !delta.contains('\u{FFFD}') {
+                            let delta_obj = if !sent_role {
+                                sent_role = true;
+                                serde_json::json!({"role": "assistant", "content": delta})
+                            } else {
+                                serde_json::json!({"content": delta})
+                            };
+                            let chunk = serde_json::json!({
+                                "id": completion_id, "object": "chat.completion.chunk",
+                                "created": created, "model": model_id,
+                                "choices": [{"index": 0, "delta": delta_obj, "finish_reason": serde_json::Value::Null}],
+                            });
+                            if tx.send(format!("data: {}\n\n", serde_json::to_string(&chunk).unwrap_or_default())).is_err() {
+                                return false;
+                            }
+                            emitted_len = decoded.len();
+                        }
+                    }
+                }
+            }
+            !cancel_worker.load(std::sync::atomic::Ordering::Relaxed)
+        });
+
+        if cancel_worker.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+
+        match res {
+            Ok(output) => {
+                let completion_tokens = generated_ids.len().max(count_tokens(&state, &output));
+                if has_tools {
+                    let (parsed_calls, clean_content) = extract_tool_calls(&output);
+                    let (delta_json, finish_reason) = if parsed_calls.is_empty() {
+                        (serde_json::json!({"role": "assistant", "content": clean_content}), "stop")
+                    } else {
+                        let indexed_calls: Vec<serde_json::Value> = parsed_calls
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, mut c)| {
+                                if let Some(obj) = c.as_object_mut() {
+                                    obj.insert("index".into(), serde_json::json!(i));
+                                }
+                                c
+                            })
+                            .collect();
+                        (
+                            serde_json::json!({
+                                "role": "assistant",
+                                "content": if clean_content.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(clean_content) },
+                                "tool_calls": indexed_calls
+                            }),
+                            "tool_calls",
+                        )
+                    };
+                    let chunk = serde_json::json!({
+                        "id": completion_id, "object": "chat.completion.chunk",
+                        "created": created, "model": model_id,
+                        "choices": [{"index": 0, "delta": delta_json, "finish_reason": finish_reason}],
+                        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens}
+                    });
+                    let _ = tx.send(format!("data: {}\n\ndata: [DONE]\n\n", serde_json::to_string(&chunk).unwrap_or_default()));
+                } else {
+                    if output.len() > emitted_len {
+                        let rem = &output[emitted_len..];
+                        let delta_obj = if !sent_role {
+                            serde_json::json!({"role": "assistant", "content": rem})
+                        } else {
+                            serde_json::json!({"content": rem})
+                        };
+                        let chunk = serde_json::json!({
+                            "id": completion_id, "object": "chat.completion.chunk",
+                            "created": created, "model": model_id,
+                            "choices": [{"index": 0, "delta": delta_obj, "finish_reason": serde_json::Value::Null}],
+                        });
+                        let _ = tx.send(format!("data: {}\n\n", serde_json::to_string(&chunk).unwrap_or_default()));
+                    }
+                    let final_chunk = serde_json::json!({
+                        "id": completion_id, "object": "chat.completion.chunk",
+                        "created": created, "model": model_id,
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens}
+                    });
+                    let _ = tx.send(format!("data: {}\n\ndata: [DONE]\n\n", serde_json::to_string(&final_chunk).unwrap_or_default()));
+                }
+            }
+            Err(e) => {
+                let err_chunk = serde_json::json!({"error": {"message": e.to_string(), "type": "server_error"}});
+                let _ = tx.send(format!("data: {}\n\ndata: [DONE]\n\n", serde_json::to_string(&err_chunk).unwrap_or_default()));
+            }
+        }
+    });
+
+    struct CancelGuard(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for CancelGuard {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    let stream = futures_util::stream::unfold(
+        (rx, CancelGuard(cancel)),
+        |(mut rx, guard)| async move {
+            rx.recv().await.map(|s| {
+                (Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(s)), (rx, guard))
+            })
+        },
+    );
+
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response())
+}
+
+async fn handle_completions<M, T>(
+    State(state): State<Arc<AppState<M, T>>>,
+    Json(req): Json<CompletionRequest>,
+) -> DaemonResult<Json<serde_json::Value>>
+where
+    M: Model + 'static,
+    T: Throttle + 'static,
+{
+    validate_requested_model(&req.model, state.model.model_id())?;
+    if req.prompt.is_empty() {
+        return Err(DaemonError::InvalidRequest(
+            "prompt must not be empty".into(),
+        ));
+    }
+    validate_temperature(req.temperature)?;
+
+    let permit = state
+        .throttle
+        .try_acquire()
+        .ok_or_else(|| DaemonError::AtCapacity(state.throttle.capacity()))?;
+
+    let prompt_tokens = count_tokens(&state, &req.prompt);
+    {
+        let spec = llmmodel_kernel::hardware_spec();
+        let desc = WorkloadDesc::try_new(
+            prompt_tokens.max(1),
+            1,
+            req.max_tokens.max(1),
+            4,
+            true,
+        )
+        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
+        let _validated = llmmodel_kernel::workload_engine()
+            .plan(PlanWorkloadEngineRequest::new(spec, desc))
+            .map_err(|e| DaemonError::Internal(e.to_string()))?;
+    }
+    let params = CompletionParams {
+        temperature: req.temperature,
+        max_tokens: req.max_tokens,
+        top_k: req.top_k,
+        top_p: req.top_p,
+        repetition_penalty: req.repetition_penalty,
+        deadline: build_deadline(state.request_timeout),
+        spec_ngram: state.spec_ngram,
+        tool_constraint: None,
+    };
+    let model_id = state.model.model_id().to_string();
+    let prompt = req.prompt;
+
+    let (text, completion_tokens) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut completer = state.model.open_text_completer();
+        let start = Instant::now();
+        let text = completer
+            .complete(&prompt, &params)
+            .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e)))?;
+        let elapsed = start.elapsed();
+        let completion_tokens = count_tokens(&state, &text);
+        log::info!(
+            "Generated (raw) {} tokens in {:.2}s ({:.1} tok/s)",
+            completion_tokens,
+            elapsed.as_secs_f64(),
+            completion_tokens as f64 / elapsed.as_secs_f64().max(1e-9)
+        );
+        Ok::<_, DaemonError>((text, completion_tokens))
+    })
+    .await
+    .map_err(|e| DaemonError::Internal(format!("task join error: {}", e)))??;
+
+    Ok(Json(serde_json::json!({
+        "id": format!("cmpl-{}", uuid::Uuid::new_v4().simple()),
+        "object": "text_completion",
+        "created": chrono::Utc::now().timestamp(),
+        "model": model_id,
+        "choices": [{"index": 0, "text": text, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens}
+    })))
+}
+
+async fn handle_embeddings<M, T>(
+    State(state): State<Arc<AppState<M, T>>>,
+    Json(req): Json<EmbeddingsRequest>,
+) -> DaemonResult<Json<serde_json::Value>>
+where
+    M: Model + 'static,
+    T: Throttle + 'static,
+{
+    validate_requested_model(&req.model, state.model.model_id())?;
+    let inputs = req.input.into_vec();
+    if inputs.is_empty() {
+        return Err(DaemonError::InvalidRequest(
+            "input must not be empty".into(),
+        ));
+    }
+
+    let tokenizer = state.model.tokenizer();
+    let mut all_token_ids: Vec<Vec<u32>> = Vec::with_capacity(inputs.len());
+    let mut total_tokens: usize = 0;
+    for text in &inputs {
+        let ids = tokenizer
+            .encode(text)
+            .map_err(|e| DaemonError::InvalidRequest(format!("tokenization failed: {}", e)))?;
+        total_tokens += ids.len();
+        all_token_ids.push(ids);
+    }
+
+    let permit = state
+        .throttle
+        .try_acquire()
+        .ok_or_else(|| DaemonError::AtCapacity(state.throttle.capacity()))?;
+
+    let model_id = state.model.model_id().to_string();
+    let data: Vec<(usize, Vec<f32>)> = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let start = Instant::now();
+        let mut results = Vec::with_capacity(all_token_ids.len());
+        for (i, ids) in all_token_ids.iter().enumerate() {
+            let mut vec = state
+                .model
+                .embed(ids, PoolingStrategy::Mean)
+                .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("embedding failed")))?;
+            L2Normalize
+                .normalize(&mut vec)
+                .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("normalization failed")))?;
+            results.push((i, vec));
+        }
+        log::info!(
+            "Embedded {} input(s) ({} tokens) in {:.2}s",
+            results.len(),
+            all_token_ids.iter().map(|v| v.len()).sum::<usize>(),
+            start.elapsed().as_secs_f64()
+        );
+        Ok::<_, DaemonError>(results)
+    })
+    .await
+    .map_err(|e| DaemonError::Internal(format!("task join error: {}", e)))??;
+
+    Ok(Json(serde_json::json!({
+        "object": "list",
+        "data": data.into_iter().map(|(index, embedding)| serde_json::json!({
+            "object": "embedding", "index": index, "embedding": embedding
+        })).collect::<Vec<_>>(),
+        "model": model_id,
+        "usage": {"prompt_tokens": total_tokens, "total_tokens": total_tokens}
+    })))
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+fn validate_requested_model(requested: &str, active: &str) -> DaemonResult<()> {
+    let requested = requested.trim();
+    if !requested.is_empty() && requested != active {
+        return Err(DaemonError::ModelNotFound {
+            requested: requested.to_string(),
+            active: active.to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_sampling(
+    temperature: f32,
+    top_k: Option<usize>,
+    top_p: Option<f32>,
+    repetition_penalty: Option<f32>,
+) -> DaemonResult<()> {
+    validate_temperature(temperature)?;
+    if let Some(k) = top_k {
+        if k == 0 {
+            return Err(DaemonError::InvalidRequest(
+                "top_k must be > 0".into(),
+            ));
+        }
+    }
+    if let Some(p) = top_p {
+        if !(0.0..=1.0).contains(&p) || p == 0.0 {
+            return Err(DaemonError::InvalidRequest(format!(
+                "top_p must be in (0.0, 1.0], got {}",
+                p
+            )));
+        }
+    }
+    if let Some(rp) = repetition_penalty {
+        if rp <= 0.0 {
+            return Err(DaemonError::InvalidRequest(format!(
+                "repetition_penalty must be > 0.0, got {}",
+                rp
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_temperature(temperature: f32) -> DaemonResult<()> {
+    if temperature < 0.0 {
+        return Err(DaemonError::InvalidRequest(format!(
+            "temperature must be >= 0.0, got {}",
+            temperature
+        )));
+    }
+    Ok(())
+}
+
+fn build_deadline(timeout: Option<Duration>) -> Option<Instant> {
+    timeout.map(|d| Instant::now() + d)
+}
+
+fn count_tokens<M: Model, T: Throttle>(state: &AppState<M, T>, text: &str) -> usize {
+    state.model.tokenizer().encode(text).map(|ids| ids.len()).unwrap_or(0)
+}
+
+fn decode_image_url(url: &str) -> DaemonResult<Vec<u8>> {
+    use base64::Engine as _;
+    if let Some(rest) = url.strip_prefix("data:") {
+        let (_meta, b64) = rest
+            .split_once(";base64,")
+            .ok_or_else(|| DaemonError::InvalidRequest("data: image URL must use ;base64,".into()))?;
+        base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .map_err(|e| DaemonError::InvalidRequest(format!("invalid base64 image data: {}", e)))
+    } else if let Some(path) = url.strip_prefix("file://") {
+        std::fs::read(path)
+            .map_err(|e| DaemonError::InvalidRequest(format!("failed to read image '{}': {}", path, e)))
+    } else {
+        Err(DaemonError::InvalidRequest(format!(
+            "unsupported image_url scheme (expected data:image/...;base64,... or file://): {}",
+            url
+        )))
+    }
+}
+
+fn build_tool_constraint(
+    req: &ChatCompletionRequest,
+) -> Option<crate::ToolCallConstraint> {
+    let has_tools = req.tools.as_ref().is_some_and(|t| !t.is_empty());
+    if !has_tools {
+        return None;
+    }
+    match req.tool_choice.as_ref() {
+        Some(v) if v.as_str() == Some("none") => None,
+        Some(v) if v.as_str() == Some("required") => {
+            Some(crate::ToolCallConstraint {
+                enforce_tag_closure: true,
+                require_tool_call: true,
+            })
+        }
+        Some(v) if v.get("function").is_some() => {
+            Some(crate::ToolCallConstraint {
+                enforce_tag_closure: true,
+                require_tool_call: true,
+            })
+        }
+        _ => Some(crate::ToolCallConstraint {
+            enforce_tag_closure: true,
+            require_tool_call: false,
+        }),
+    }
+}
+
+fn format_tools_prompt(tools: &[serde_json::Value], tool_choice: Option<&serde_json::Value>) -> String {
+    let mut out = String::from(
+        "\n\n# Tools\n\nYou have access to the following functions:\n\n<tools>",
+    );
+    for t in tools {
+        let func = t.get("function").unwrap_or(t);
+        let name = func.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let desc = func.get("description").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let params = func.get("parameters").cloned().unwrap_or_else(|| serde_json::json!({}));
+        out.push_str(&format!("\n<function>\n<name>{name}</name>"));
+        if !desc.is_empty() {
+            out.push_str(&format!("\n<description>{desc}</description>"));
+        }
+        out.push_str("\n<parameters>");
+        if let Some(props) = params.get("properties").and_then(|v| v.as_object()) {
+            for (pname, pfields) in props {
+                out.push_str(&format!("\n<parameter>\n<name>{pname}</name>"));
+                if let Some(ptype) = pfields.get("type").and_then(|v| v.as_str()) {
+                    out.push_str(&format!("\n<type>{ptype}</type>"));
+                }
+                if let Some(pdesc) = pfields.get("description").and_then(|v| v.as_str()) {
+                    out.push_str(&format!("\n<description>{}</description>", pdesc.trim()));
+                }
+                out.push_str("\n</parameter>");
+            }
+        }
+        if let Some(req) = params.get("required") {
+            out.push_str(&format!("\n<required>{req}</required>"));
+        }
+        out.push_str("\n</parameters>\n</function>");
+    }
+    out.push_str(
+        "\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>",
+    );
+    if let Some(choice) = tool_choice {
+        if choice.as_str() == Some("required") {
+            out.push_str("\n\nYou MUST call one of the provided functions using <tool_call>...</tool_call>.");
+        } else if let Some(name) = choice
+            .get("function")
+            .and_then(|f| f.get("name"))
+            .and_then(|n| n.as_str())
+        {
+            out.push_str(&format!(
+                "\n\nYou MUST call the function `{name}` using <tool_call>...</tool_call>."
+            ));
+        }
+    }
+    out
+}
+
+fn push_tool_call_if_valid(calls: &mut Vec<serde_json::Value>, raw: &str, require_args: bool) -> bool {
+    let trimmed = raw.trim();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        let Some(name) = val.get("name").and_then(|v| v.as_str()) else {
+            return false;
+        };
+        if require_args && val.get("arguments").is_none() {
+            return false;
+        }
+        let args = val.get("arguments").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let args_str = match args {
+            serde_json::Value::String(s) => s,
+            other => serde_json::to_string(&other).unwrap_or_else(|_| "{}".into()),
+        };
+        calls.push(serde_json::json!({
+            "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
+            "type": "function",
+            "function": {
+                "name": name,
+                "arguments": args_str
+            }
+        }));
+        return true;
+    }
+
+    // Handle Nemotron / Qwen3 XML-style: <function=NAME><parameter=KEY>VAL</parameter></function>
+    if let Some(fn_start) = trimmed.find("<function=") {
+        let after_fn = &trimmed[fn_start + "<function=".len()..];
+        if let Some(gt) = after_fn.find('>') {
+            let name = after_fn[..gt].trim();
+            let body_end = after_fn.find("</function>").unwrap_or(after_fn.len());
+            let mut body = &after_fn[gt + 1..body_end];
+            let mut args_map = serde_json::Map::new();
+            while let Some(p_start) = body.find("<parameter=") {
+                let after_p = &body[p_start + "<parameter=".len()..];
+                let Some(p_gt) = after_p.find('>') else { break; };
+                let key = after_p[..p_gt].trim();
+                let val_area = &after_p[p_gt + 1..];
+                let Some(p_end) = val_area.find("</parameter>") else { break; };
+                let val_str = val_area[..p_end].trim();
+                let parsed_val = serde_json::from_str::<serde_json::Value>(val_str)
+                    .unwrap_or_else(|_| serde_json::Value::String(val_str.to_string()));
+                args_map.insert(key.to_string(), parsed_val);
+                body = &val_area[p_end + "</parameter>".len()..];
+            }
+            if !name.is_empty() {
+                calls.push(serde_json::json!({
+                    "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": serde_json::to_string(&args_map).unwrap_or_else(|_| "{}".into())
+                    }
+                }));
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_tool_calls(output: &str) -> (Vec<serde_json::Value>, String) {
+    let mut calls = Vec::new();
+    let mut remaining = output.to_string();
+
+    while let Some(start) = remaining.find("<tool_call>") {
+        let after_start = &remaining[start + "<tool_call>".len()..];
+        let Some(end_rel) = after_start.find("</tool_call>") else {
+            break;
+        };
+        push_tool_call_if_valid(&mut calls, &after_start[..end_rel], false);
+        let end_abs = start + "<tool_call>".len() + end_rel + "</tool_call>".len();
+        remaining.replace_range(start..end_abs, "");
+    }
+
+    if calls.is_empty() {
+        // Also extract fenced ```json ... ``` or ``` ... ``` tool-call blocks even when preceded by prose.
+        let mut search_from = 0;
+        while let Some(rel_start) = remaining[search_from..].find("```") {
+            let start = search_from + rel_start;
+            let after_ticks = &remaining[start + 3..];
+            let body_offset = after_ticks.find('\n').map(|n| n + 1).unwrap_or(0);
+            let body = &after_ticks[body_offset..];
+            let Some(end_rel) = body.find("```") else {
+                break;
+            };
+            if push_tool_call_if_valid(&mut calls, &body[..end_rel], true) {
+                let end_abs = start + 3 + body_offset + end_rel + 3;
+                remaining.replace_range(start..end_abs, "");
+                search_from = start;
+            } else {
+                search_from = start + 3 + body_offset + end_rel + 3;
+            }
+        }
+    }
+
+    if calls.is_empty() {
+        let trimmed = output.trim();
+        if trimmed.starts_with('{') && trimmed.ends_with('}') && push_tool_call_if_valid(&mut calls, trimmed, true) {
+            return (calls, String::new());
+        }
+    }
+
+    (calls, remaining.trim().to_string())
+}
+
+fn collect_messages_and_images(
+    req: &ChatCompletionRequest,
+) -> DaemonResult<(Vec<(String, String)>, Vec<Vec<u8>>)> {
+    let mut messages: Vec<(String, String)> = Vec::new();
+    let mut images = Vec::new();
+    let tools_none = req
+        .tool_choice
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s == "none");
+    let tools_prompt = if !tools_none {
+        req.tools
+            .as_ref()
+            .filter(|t| !t.is_empty())
+            .map(|t| format_tools_prompt(t, req.tool_choice.as_ref()))
+    } else {
+        None
+    };
+
+    for m in &req.messages {
+        let role = match m.role.as_str() {
+            "system" | "user" | "assistant" => m.role.clone(),
+            "tool" => "user".to_string(),
+            _ => continue,
+        };
+        let mut text = match &m.content {
+            None => String::new(),
+            Some(super::api_types::ChatContent::Text(s)) => s.clone(),
+            Some(super::api_types::ChatContent::Parts(parts)) => {
+                let mut combined = String::new();
+                for part in parts {
+                    match part {
+                        super::api_types::ContentPart::Text { text } => {
+                            if !combined.is_empty() {
+                                combined.push('\n');
+                            }
+                            combined.push_str(text);
+                        }
+                        super::api_types::ContentPart::ImageUrl { image_url } => {
+                            images.push(decode_image_url(&image_url.url)?);
+                            if !combined.is_empty() {
+                                combined.push('\n');
+                            }
+                            combined.push_str("<image>");
+                        }
+                    }
+                }
+                combined
+            }
+        };
+        if m.role == "assistant" {
+            if let Some(tcs) = &m.tool_calls {
+                for tc in tcs {
+                    let func = tc.get("function").unwrap_or(tc);
+                    if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
+                        let args = func.get("arguments").cloned().unwrap_or_else(|| serde_json::json!("{}"));
+                        let args_str = args.as_str().map(str::to_string).unwrap_or_else(|| args.to_string());
+                        if !text.is_empty() {
+                            text.push('\n');
+                        }
+                        text.push_str(&format!("<tool_call>{{\"name\":\"{name}\",\"arguments\":{args_str}}}</tool_call>"));
+                    }
+                }
+            }
+        } else if m.role == "tool" {
+            let label = m
+                .name
+                .as_deref()
+                .or(m.tool_call_id.as_deref())
+                .unwrap_or("tool");
+            text = format!("[tool_result:{label}]\n{text}");
+        }
+        messages.push((role, text));
+    }
+
+    if let Some(tp) = tools_prompt {
+        if let Some((_, sys)) = messages.iter_mut().find(|(r, _)| r == "system") {
+            sys.push_str(&tp);
+        } else {
+            messages.insert(0, ("system".to_string(), tp));
+        }
+    }
+    Ok((messages, images))
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_tool_calls_parses_tag_and_json_block() {
+        let (calls, rest) = extract_tool_calls(
+            "Let me check.\n<tool_call>{\"name\":\"run_shell_command\",\"arguments\":{\"command\":\"pwd\"}}</tool_call>",
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "run_shell_command");
+        assert_eq!(rest, "Let me check.");
+
+        let (calls2, rest2) = extract_tool_calls(
+            "```json\n{\"name\":\"read_file\",\"arguments\":{\"path\":\"/tmp/a\"}}\n```",
+        );
+        assert_eq!(calls2.len(), 1);
+        assert_eq!(calls2[0]["function"]["name"], "read_file");
+        assert!(rest2.is_empty());
+    }
+
+    #[test]
+    fn test_collect_messages_preserves_system_tool_and_tools_prompt() {
+        let req = ChatCompletionRequest {
+            model: "test".into(),
+            messages: vec![
+                ChatMessage {
+                    role: "system".into(),
+                    content: Some(ChatContent::Text("You are helpful.".into())),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    name: None,
+                },
+                ChatMessage {
+                    role: "user".into(),
+                    content: Some(ChatContent::Text("hi".into())),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    name: None,
+                },
+                ChatMessage {
+                    role: "tool".into(),
+                    content: Some(ChatContent::Text("ok".into())),
+                    tool_calls: None,
+                    tool_call_id: Some("call_1".into()),
+                    name: Some("ping".into()),
+                },
+            ],
+            max_tokens: 64,
+            temperature: 0.1,
+            top_k: None,
+            top_p: None,
+            repetition_penalty: None,
+            stream: false,
+            tools: Some(vec![serde_json::json!({
+                "type": "function",
+                "function": {"name": "ping", "description": "Ping", "parameters": {"type": "object"}}
+            })]),
+            tool_choice: None,
+        };
+        let (msgs, _) = collect_messages_and_images(&req).unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[0].0, "system");
+        assert!(msgs[0].1.contains("<tools>") && msgs[0].1.contains("ping"));
+        assert_eq!(msgs[2].0, "user");
+        assert!(msgs[2].1.contains("[tool_result:ping]"));
+    }
+
+    #[test]
+    fn test_build_tool_constraint_respects_tool_choice() {
+        let make_req = |tools: Option<Vec<serde_json::Value>>, tool_choice: Option<serde_json::Value>| {
+            ChatCompletionRequest {
+                model: "m".into(),
+                messages: vec![],
+                max_tokens: 64,
+                temperature: 0.0,
+                top_k: None,
+                top_p: None,
+                repetition_penalty: None,
+                stream: false,
+                tools,
+                tool_choice,
+            }
+        };
+        let tools = Some(vec![serde_json::json!({"type": "function", "function": {"name": "run_shell"}})]);
+
+        assert!(build_tool_constraint(&make_req(None, None)).is_none());
+        assert!(build_tool_constraint(&make_req(tools.clone(), Some(serde_json::json!("none")))).is_none());
+
+        let auto_c = build_tool_constraint(&make_req(tools.clone(), Some(serde_json::json!("auto")))).unwrap();
+        assert!(auto_c.enforce_tag_closure);
+        assert!(!auto_c.require_tool_call);
+
+        let req_c = build_tool_constraint(&make_req(tools.clone(), Some(serde_json::json!("required")))).unwrap();
+        assert!(req_c.enforce_tag_closure);
+        assert!(req_c.require_tool_call);
+
+        let named_c = build_tool_constraint(&make_req(
+            tools,
+            Some(serde_json::json!({"type": "function", "function": {"name": "run_shell"}})),
+        ))
+        .unwrap();
+        assert!(named_c.enforce_tag_closure);
+        assert!(named_c.require_tool_call);
+    }
+
+    #[tokio::test]
+    async fn test_validate_requested_model_rejects_mismatch_with_404() {
+        let active = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M";
+        assert!(validate_requested_model("", active).is_ok());
+        assert!(validate_requested_model("  ", active).is_ok());
+        assert!(validate_requested_model(active, active).is_ok());
+
+        let err = validate_requested_model("qwen4-35b-a3b-q4_k_m", active).unwrap_err();
+        let resp = axum::response::IntoResponse::into_response(err);
+        assert_eq!(resp.status(), axum::http::StatusCode::NOT_FOUND);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["type"], "invalid_request_error");
+        assert_eq!(json["error"]["code"], "model_not_found");
+        let msg = json["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("qwen4-35b-a3b-q4_k_m"));
+        assert!(msg.contains(active));
+    }
+}
+
+fn build_completion_id() -> String {
+    format!("chatcmpl-{}", uuid::Uuid::new_v4().simple())
+}

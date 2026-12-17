@@ -1,5 +1,5 @@
 [package]
-name = "inference-ffi"
+name = "microinfer-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,11 +12,11 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-llmserve-api = { path = "../api" }
-inference-runtime = { path = "../core/runtime" }
-inference-backend-api = { package = "inference-backend", path = "../core/backend-api" }
+microinfer-serve-api = { path = "../serve/api" }
+microinfer-serve-spi = { path = "../serve/core/spi" }
+
 swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
-inference-generation = { path = "../core/generation" }
+
 llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
@@ -28,7 +28,7 @@ cbindgen = "0.28"
 
 [package.metadata.arch]
 package_kind = "bin"
-domain = "main"
+domain = "ffi"
 
 [lints]
 workspace = true
