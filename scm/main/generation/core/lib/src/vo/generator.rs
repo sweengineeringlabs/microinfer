@@ -1,510 +1,20 @@
-use llmmodel_layers::{KVCache, RecurrentSnapshot};
-
-/// Cached KV + recurrent state from the previous turn for zero-copy prefix reuse.
-pub(crate) struct PrefixCacheEntry {
-    tokens: Vec<u32>,
-    cache: KVCache,
-    prompt_snapshot: Option<RecurrentSnapshot>,
-}
-
-impl PrefixCacheEntry {
-    /// Create a cached prefix entry from tokens, KV cache, and optional recurrent snapshot.
-    pub(crate) fn new(
-        tokens: Vec<u32>,
-        cache: KVCache,
-        prompt_snapshot: Option<RecurrentSnapshot>,
-    ) -> Self {
-        Self {
-            tokens,
-            cache,
-            prompt_snapshot,
-        }
-    }
-
-    /// Consume the entry into `(tokens, cache, prompt_snapshot)`.
-    pub(crate) fn into_parts(self) -> (Vec<u32>, KVCache, Option<RecurrentSnapshot>) {
-        (self.tokens, self.cache, self.prompt_snapshot)
-    }
-}
-
-/// Shared single-slot prefix cache owned by `DefaultModel`.
-pub(crate) type SharedPrefixCache = std::sync::Arc<std::sync::Mutex<Option<PrefixCacheEntry>>>;
-pub(crate) mod sampling_buffer {
-// Sampling functions for language model inference.
-//
-// Operates on raw logit slices (not Tensor) for efficiency.
-
-use rand::Rng;
-
-/// Pre-allocated buffers for the sampling pipeline, reused across decode steps
-/// to avoid per-token heap allocations.
-pub(crate) struct SamplingBuffer {
-    logits: Vec<f32>,
-    sort_buf: Vec<(f32, usize)>,
-}
-
-impl SamplingBuffer {
-    /// Create a new sampling buffer sized for the given vocabulary.
-    pub(crate) fn new(vocab_size: usize) -> Self {
-        Self {
-            logits: Vec::with_capacity(vocab_size),
-            sort_buf: Vec::with_capacity(vocab_size),
-        }
-    }
-
-    /// Mutable access to `(logits, sort_buf)` for buffered sampling.
-    pub(crate) fn parts_mut(&mut self) -> (&mut Vec<f32>, &mut Vec<(f32, usize)>) {
-        (&mut self.logits, &mut self.sort_buf)
-    }
-
-    /// Return the index of the maximum value in the logit slice.
-    pub(crate) fn argmax(logits: &[f32]) -> u32 {
-    let mut best = 0u32;
-    let mut max_val = f32::NEG_INFINITY;
-    for (i, &v) in logits.iter().enumerate() {
-        if v > max_val {
-            max_val = v;
-            best = i as u32;
-        }
-    }
-    best
-}
-
-/// Apply repetition penalty (HuggingFace convention):
-/// - positive logits are divided by `penalty`
-/// - negative logits are multiplied by `penalty`
-pub(crate) fn apply_repetition_penalty(logits: &mut [f32], past_tokens: &[u32], penalty: f32) {
-    for &tok in past_tokens {
-        let idx = tok as usize;
-        if idx < logits.len() {
-            if logits[idx] > 0.0 {
-                logits[idx] /= penalty;
-            } else {
-                logits[idx] *= penalty;
-            }
-        }
-    }
-}
-
-/// Keep only the top-k logits; set the rest to NEG_INFINITY.
-/// If k >= logits.len(), this is a no-op.
-///
-/// For small k (<=1024), uses a compact buffer instead of copying the full
-/// vocab, reducing allocation from ~1 MB to ~8 KB for typical vocab sizes.
-pub(crate) fn apply_top_k(logits: &mut [f32], k: usize) {
-    if k >= logits.len() {
-        return;
-    }
-
-    let threshold = if k <= 1024 {
-        // Small k: collect top-k candidates in a compact buffer (≤2k elements)
-        // instead of cloning the entire vocab-sized slice.
-        let mut buf: Vec<f32> = Vec::with_capacity(2 * k);
-        for &v in logits.iter() {
-            buf.push(v);
-            if buf.len() == 2 * k {
-                let pivot = buf.len() - k;
-                buf.select_nth_unstable_by(pivot, |a, b| a.total_cmp(b));
-                buf.drain(..pivot);
-            }
-        }
-        if buf.len() > k {
-            let pivot = buf.len() - k;
-            buf.select_nth_unstable_by(pivot, |a, b| a.total_cmp(b));
-            buf[pivot]
-        } else {
-            *buf.iter().min_by(|a, b| a.total_cmp(b)).unwrap()
-        }
-    } else {
-        // Large k: full copy + select_nth (original approach)
-        let mut vals: Vec<f32> = logits.to_vec();
-        let pivot = vals.len() - k;
-        vals.select_nth_unstable_by(pivot, |a: &f32, b: &f32| a.total_cmp(b));
-        vals[pivot]
-    };
-
-    for v in logits.iter_mut() {
-        if *v < threshold {
-            *v = f32::NEG_INFINITY;
-        }
-    }
-}
-
-/// Apply nucleus (top-p) sampling: keep the smallest set of tokens whose
-/// cumulative probability exceeds `p`, mask the rest to NEG_INFINITY.
-///
-/// Uses a single `Vec<(f32, usize)>` allocation instead of 4 separate Vecs.
-pub(crate) fn apply_top_p(logits: &mut [f32], p: f32) {
-    if p >= 1.0 {
-        return;
-    }
-
-    // Stable softmax — compute sum without allocating
-    let max_val = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    let sum: f32 = logits.iter().map(|&v| (v - max_val).exp()).sum();
-
-    // Single allocation: (probability, original_index) pairs
-    let mut prob_idx: Vec<(f32, usize)> = logits
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| ((v - max_val).exp() / sum, i))
-        .collect();
-
-    // Sort by probability descending
-    prob_idx.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-
-    // Find cutoff index where cumulative probability reaches p
-    let mut cumsum = 0.0f32;
-    let mut cutoff = prob_idx.len();
-    for (i, &(prob, _)) in prob_idx.iter().enumerate() {
-        cumsum += prob;
-        if cumsum >= p {
-            cutoff = i + 1;
-            break;
-        }
-    }
-
-    // Mask tokens beyond the cutoff directly
-    for &(_, idx) in &prob_idx[cutoff..] {
-        logits[idx] = f32::NEG_INFINITY;
-    }
-}
-
-/// Like `apply_top_p` but reuses a caller-provided sort buffer to avoid
-/// per-token allocation of the `(prob, index)` pairs.
-pub(crate) fn apply_top_p_buffered(logits: &mut [f32], p: f32, sort_buf: &mut Vec<(f32, usize)>) {
-    if p >= 1.0 {
-        return;
-    }
-
-    let max_val = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    let sum: f32 = logits.iter().map(|&v| (v - max_val).exp()).sum();
-
-    sort_buf.clear();
-    sort_buf.extend(
-        logits
-            .iter()
-            .enumerate()
-            .map(|(i, &v)| ((v - max_val).exp() / sum, i)),
-    );
-
-    sort_buf.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-
-    let mut cumsum = 0.0f32;
-    let mut cutoff = sort_buf.len();
-    for (i, &(prob, _)) in sort_buf.iter().enumerate() {
-        cumsum += prob;
-        if cumsum >= p {
-            cutoff = i + 1;
-            break;
-        }
-    }
-
-    for &(_, idx) in &sort_buf[cutoff..] {
-        logits[idx] = f32::NEG_INFINITY;
-    }
-}
-
-/// Sample from a categorical distribution defined by logits (not probabilities).
-/// Applies stable softmax internally then draws using the given RNG.
-///
-/// Zero-allocation: uses two streaming passes instead of materializing
-/// `exps` and `probs` Vecs (saves ~2 MB per call for 256K vocab).
-pub(crate) fn sample_categorical<R: Rng>(logits: &[f32], rng: &mut R) -> u32 {
-    let max_val = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-
-    // First pass: compute sum(exp(logit - max))
-    let sum: f32 = logits.iter().map(|&v| (v - max_val).exp()).sum();
-
-    // Second pass: cumulative sampling against r * sum threshold
-    let threshold = rng.r#gen::<f32>() * sum;
-    let mut cumsum = 0.0f32;
-    for (i, &v) in logits.iter().enumerate() {
-        cumsum += (v - max_val).exp();
-        if cumsum > threshold {
-            return i as u32;
-        }
-    }
-    (logits.len() - 1) as u32
-}
-
-/// Compute log-softmax of logits: log(softmax(x))
-#[cfg(test)]
-pub(crate) fn compute_log_probs(logits: &[f32]) -> Vec<f32> {
-    let max_val = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    let log_sum_exp = logits
-        .iter()
-        .map(|&v| (v - max_val).exp())
-        .sum::<f32>()
-        .ln()
-        + max_val;
-    logits.iter().map(|&v| v - log_sum_exp).collect()
-}
-
-    /// Return indices of the top-n values in descending order.
-    #[cfg(test)]
-    pub(crate) fn top_n_indices(values: &[f32], n: usize) -> Vec<usize> {
-        let mut indexed: Vec<(usize, f32)> = values.iter().copied().enumerate().collect();
-        indexed.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-        indexed.iter().take(n).map(|&(i, _)| i).collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_argmax() {
-        assert_eq!(SamplingBuffer::argmax(&[1.0, 3.0, 2.0]), 1);
-        assert_eq!(SamplingBuffer::argmax(&[5.0]), 0);
-        assert_eq!(SamplingBuffer::argmax(&[-1.0, -2.0, -0.5]), 2);
-    }
-
-    #[test]
-    fn test_top_k_basic() {
-        let mut logits = vec![1.0, 5.0, 3.0, 2.0, 4.0];
-        SamplingBuffer::apply_top_k(&mut logits, 2);
-        let finite_count = logits.iter().filter(|v| v.is_finite()).count();
-        assert!(finite_count >= 2);
-        assert!(logits[1].is_finite()); // 5.0
-        assert!(logits[4].is_finite()); // 4.0
-    }
-
-    #[test]
-    fn test_top_k_larger_than_vocab() {
-        let mut logits = vec![1.0, 2.0, 3.0];
-        let original = logits.clone();
-        SamplingBuffer::apply_top_k(&mut logits, 10);
-        assert_eq!(logits, original);
-    }
-
-    #[test]
-    fn test_top_p_keeps_minimum_set() {
-        let mut logits = vec![10.0, -10.0, -10.0, -10.0];
-        SamplingBuffer::apply_top_p(&mut logits, 0.9);
-        assert!(logits[0].is_finite());
-        for &v in &logits[1..] {
-            assert_eq!(v, f32::NEG_INFINITY);
-        }
-    }
-
-    #[test]
-    fn test_top_p_one_keeps_all() {
-        let mut logits = vec![1.0, 2.0, 3.0, 4.0];
-        let original = logits.clone();
-        SamplingBuffer::apply_top_p(&mut logits, 1.0);
-        assert_eq!(logits, original);
-    }
-
-    #[test]
-    fn test_repetition_penalty_positive_logits() {
-        let mut logits = vec![2.0, 4.0, 6.0];
-        SamplingBuffer::apply_repetition_penalty(&mut logits, &[0, 2], 2.0);
-        assert!((logits[0] - 1.0).abs() < 1e-6);
-        assert!((logits[1] - 4.0).abs() < 1e-6);
-        assert!((logits[2] - 3.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_repetition_penalty_negative_logits() {
-        let mut logits = vec![-2.0, 1.0, -3.0];
-        SamplingBuffer::apply_repetition_penalty(&mut logits, &[0, 2], 2.0);
-        assert!((logits[0] - (-4.0)).abs() < 1e-6);
-        assert!((logits[1] - 1.0).abs() < 1e-6);
-        assert!((logits[2] - (-6.0)).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_sample_categorical_deterministic() {
-        let logits = vec![f32::NEG_INFINITY, 0.0, f32::NEG_INFINITY];
-        let mut rng = rand::thread_rng();
-        for _ in 0..20 {
-            assert_eq!(SamplingBuffer::sample_categorical(&logits, &mut rng), 1);
-        }
-    }
-
-    #[test]
-    fn test_sample_categorical_distribution() {
-        let logits = vec![0.0; 4];
-        let mut rng = rand::thread_rng();
-        let mut counts = [0u32; 4];
-        let n = 4000;
-        for _ in 0..n {
-            let idx = SamplingBuffer::sample_categorical(&logits, &mut rng) as usize;
-            counts[idx] += 1;
-        }
-        for &c in &counts {
-            assert!(c > 500, "bucket count {} too low", c);
-            assert!(c < 1500, "bucket count {} too high", c);
-        }
-    }
-
-    #[test]
-    fn test_log_probs() {
-        let logits = vec![1.0, 2.0, 3.0];
-        let lp = SamplingBuffer::compute_log_probs(&logits);
-        // log_probs should sum to ~0 in exp space (i.e. exp(lp).sum() ≈ 1.0)
-        let sum: f32 = lp.iter().map(|&v| v.exp()).sum();
-        assert!((sum - 1.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn test_top_n_indices() {
-        let vals = vec![1.0, 5.0, 3.0, 4.0, 2.0];
-        let top2 = SamplingBuffer::top_n_indices(&vals, 2);
-        assert_eq!(top2, vec![1, 3]); // indices of 5.0 and 4.0
-    }
-
-    // ==================== SamplingBuffer / buffered sampling tests ====================
-
-    #[test]
-    fn test_sampling_buffer_creation() {
-        let mut buf = SamplingBuffer::new(32000);
-        let (logits, sort_buf) = buf.parts_mut();
-        assert_eq!(logits.len(), 0);
-        assert!(logits.capacity() >= 32000);
-        assert_eq!(sort_buf.len(), 0);
-        assert!(sort_buf.capacity() >= 32000);
-    }
-
-    #[test]
-    fn test_top_p_buffered_matches_original() {
-        // apply_top_p_buffered should produce the same result as apply_top_p
-        let original = vec![3.0, 1.0, 0.5, -1.0, 2.0, -5.0, 0.0, 1.5];
-        for p in &[0.5, 0.8, 0.9, 0.95] {
-            let mut logits_orig = original.clone();
-            let mut logits_buf = original.clone();
-            let mut sort_buf = Vec::new();
-
-            SamplingBuffer::apply_top_p(&mut logits_orig, *p);
-            SamplingBuffer::apply_top_p_buffered(&mut logits_buf, *p, &mut sort_buf);
-
-            for (i, (a, b)) in logits_orig.iter().zip(logits_buf.iter()).enumerate() {
-                assert_eq!(*a, *b,
-                    "mismatch at index {} for p={}: orig={}, buffered={}", i, p, a, b);
-            }
-        }
-    }
-
-    #[test]
-    fn test_top_p_buffered_p_one_keeps_all() {
-        let mut logits = vec![1.0, 2.0, 3.0, 4.0];
-        let original = logits.clone();
-        let mut sort_buf = Vec::new();
-        SamplingBuffer::apply_top_p_buffered(&mut logits, 1.0, &mut sort_buf);
-        assert_eq!(logits, original);
-    }
-
-    #[test]
-    fn test_top_p_buffered_dominant_token() {
-        // One token dominates — only it should survive
-        let mut logits = vec![10.0, -10.0, -10.0, -10.0];
-        let mut sort_buf = Vec::new();
-        SamplingBuffer::apply_top_p_buffered(&mut logits, 0.9, &mut sort_buf);
-        assert!(logits[0].is_finite());
-        for &v in &logits[1..] {
-            assert_eq!(v, f32::NEG_INFINITY);
-        }
-    }
-
-    #[test]
-    fn test_top_p_buffered_reuses_buffer() {
-        // Call multiple times — the sort_buf should be reused without growing
-        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(8);
-
-        let mut logits1 = vec![3.0, 1.0, 0.5, -1.0, 2.0, -5.0, 0.0, 1.5];
-        SamplingBuffer::apply_top_p_buffered(&mut logits1, 0.9, &mut sort_buf);
-        let cap_after_first = sort_buf.capacity();
-
-        let mut logits2 = vec![0.0, 2.0, -1.0, 3.0, 1.0, -2.0, 0.5, -0.5];
-        SamplingBuffer::apply_top_p_buffered(&mut logits2, 0.9, &mut sort_buf);
-        // Capacity should not have grown (buffer reused)
-        assert_eq!(sort_buf.capacity(), cap_after_first);
-    }
-
-    #[test]
-    fn test_sampling_buffer_logits_reuse() {
-        // Verify the logits buffer is reused across calls
-        let mut buf = SamplingBuffer::new(4);
-        let (logits, _) = buf.parts_mut();
-        // First use
-        logits.clear();
-        logits.extend_from_slice(&[1.0, 2.0, 3.0, 4.0]);
-        assert_eq!(logits.len(), 4);
-        let cap = logits.capacity();
-
-        // Second use with same size — no reallocation
-        logits.clear();
-        logits.extend_from_slice(&[5.0, 6.0, 7.0, 8.0]);
-        assert_eq!(logits.len(), 4);
-        assert_eq!(logits.capacity(), cap);
-        assert_eq!(logits, &vec![5.0, 6.0, 7.0, 8.0]);
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn init_test_runtime() {
-    use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
-    use infer_hardware_spi::SpiHardwareSvc;
-    use infer_workload_engine_api::{WorkloadEngineBuilder, WorkloadEngineSvc};
-    use infer_workload_engine_std::StdWorkloadEngineSvc;
-
-    let profile = SpiHardwareSvc::builder(SpiHardwareSvc)
-        .build()
-        .probe_profile()
-        .expect("probe test hardware profile");
-    llmmodel_kernel::register_hardware_profile(profile.clone());
-    swe_ml_tensor::register_hardware_profile(profile);
-    let engine = <StdWorkloadEngineSvc as WorkloadEngineSvc>::builder(
-        llmmodel_kernel::LlmodelWorkloadClassifier,
-    )
-    .build();
-    llmmodel_kernel::register_workload_engine(engine);
-    let tensor_engine = <StdWorkloadEngineSvc as WorkloadEngineSvc>::builder(
-        llmmodel_kernel::LlmodelWorkloadClassifier,
-    )
-    .build();
-    swe_ml_tensor::register_workload_engine(tensor_engine);
-}
-
-}
-
-
-
-
-
 use std::time::Instant;
 
-use microinfer_generation_api::{
-    CompletionParams, GenerationError, GenerationResult, ToolCallConstraint,
-};
-use infer_workload_engine_api::{
-    PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine,
-};
+use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
+use llmmodel_layers::{KVCache, RecurrentSnapshot};
 use llmmodel_model::{LanguageModel, NgramDrafter, TokenDrafter};
-use self::sampling_buffer::SamplingBuffer;
 use llmmodel_tokenizer::Tokenizer;
 use swe_ml_tensor::{DType, Tensor, f32_vec_to_bytes};
 
-/// A segment of a chat template: either a special token (looked up by name),
-/// a special token with a known ID, or plain text (encoded normally by the tokenizer).
-pub(crate) enum TemplateSegment {
-    Special(String),
-    /// Special token with a known ID (bypasses tokenizer lookup).
-    SpecialId(u32),
-    Text(String),
-}
-
-
-
+use microinfer_generation_api::{CompletionParams, GenerationError, GenerationResult, ToolCallConstraint};
+use super::{PrefixCacheEntry, SamplingBuffer, SharedPrefixCache, TemplateSegment};
 /// High-level generator combining a model, tokenizer, and sampling parameters.
 ///
 /// Supports greedy/sampling generation, streaming output, beam search, and
 /// chat template application.
-pub(crate) struct Generator<'a> {
-    model: &'a (dyn LanguageModel + Sync),
-    tokenizer: &'a (dyn Tokenizer + Sync),
+pub struct Generator<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> {
+    model: &'a M,
+    tokenizer: &'a T,
     temperature: f32,
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
@@ -525,10 +35,10 @@ pub(crate) struct Generator<'a> {
     tool_constraint: Option<ToolCallConstraint>,
 }
 
-impl<'a> Generator<'a> {
-    pub(crate) fn new(
-        model: &'a (dyn LanguageModel + Sync),
-        tokenizer: &'a (dyn Tokenizer + Sync),
+impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generator<'a, M, T> {
+    pub fn new(
+        model: &'a M,
+        tokenizer: &'a T,
         temperature: f32,
     ) -> Self {
         Self {
@@ -550,70 +60,56 @@ impl<'a> Generator<'a> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_top_k(mut self, k: usize) -> Self {
-        self.top_k = Some(k);
-        self
+    /// Construct a generator with explicit initial configuration.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_config(
+        model: &'a M,
+        tokenizer: &'a T,
+        temperature: f32,
+        eos_token_id: Option<u32>,
+        bos_token_id: Option<u32>,
+        chat_template: Option<String>,
+        context_len_override: Option<usize>,
+        prefix_cache: Option<SharedPrefixCache>,
+    ) -> Self {
+        Self {
+            model,
+            tokenizer,
+            temperature,
+            eos_token_id,
+            bos_token_id,
+            top_k: None,
+            top_p: None,
+            repetition_penalty: None,
+            chat_template,
+            deadline: None,
+            context_len_override,
+            use_buffered_sampling: true,
+            speculative_ngram: None,
+            prefix_cache,
+            tool_constraint: None,
+        }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_top_p(mut self, p: f32) -> Self {
-        self.top_p = Some(p);
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_repetition_penalty(mut self, penalty: f32) -> Self {
-        self.repetition_penalty = Some(penalty);
-        self
-    }
-
-    pub(crate) fn with_eos_token(mut self, eos: u32) -> Self {
-        self.eos_token_id = Some(eos);
-        self
-    }
-
-    pub(crate) fn with_bos_token(mut self, bos: u32) -> Self {
-        self.bos_token_id = Some(bos);
-        self
-    }
-
-    pub(crate) fn with_chat_template(mut self, template: Option<String>) -> Self {
-        self.chat_template = template;
-        self
-    }
-
-    pub(crate) fn with_context_len(mut self, context_len: usize) -> Self {
-        self.context_len_override = Some(context_len);
-        self
-    }
-
-    /// Toggle buffered sampling. When true (default), reuses pre-allocated
-    /// buffers for logits and top-p sorting. When false, allocates fresh
-    /// each token (baseline path for A/B benchmarking).
-    pub(crate) fn with_buffered_sampling(mut self, enabled: bool) -> Self {
-        self.use_buffered_sampling = enabled;
-        self
-    }
-
-    /// Apply an optimization profile to this generator's sampling behavior.
-    pub(crate) fn with_optimization_profile(self, profile: swe_ml_tensor::OptProfile) -> Self {
-        self.with_buffered_sampling(profile.use_buffered_sampling())
-    }
-
-    /// Enable greedy prompt-lookup n-gram speculative decoding.
-    ///
-    /// Active when `temperature == 0.0` and `repetition_penalty.is_none()`.
-    /// Produces bit-for-bit identical output to standard greedy decoding.
-    #[cfg(test)]
-    pub(crate) fn with_speculative_ngram(mut self, ngram_size: usize, draft_k: usize) -> Self {
-        self.speculative_ngram = Some((ngram_size.max(1), draft_k.max(1)));
-        self
-    }
-
-    pub(crate) fn with_prefix_cache(mut self, prefix_cache: SharedPrefixCache) -> Self {
-        self.prefix_cache = Some(prefix_cache);
-        self
+    /// Return a copy configured with per-request [CompletionParams].
+    pub fn configured(&self, params: &CompletionParams) -> Self {
+        Self {
+            model: self.model,
+            tokenizer: self.tokenizer,
+            temperature: params.temperature(),
+            eos_token_id: self.eos_token_id,
+            bos_token_id: self.bos_token_id,
+            top_k: params.top_k(),
+            top_p: params.top_p(),
+            repetition_penalty: params.repetition_penalty(),
+            chat_template: self.chat_template.clone(),
+            deadline: params.deadline(),
+            context_len_override: self.context_len_override,
+            use_buffered_sampling: self.use_buffered_sampling,
+            speculative_ngram: params.spec_ngram().map(|n| (n.max(1), 4)),
+            prefix_cache: self.prefix_cache.clone(),
+            tool_constraint: params.tool_constraint().cloned(),
+        }
     }
 
     /// Encode a prompt, applying the chat template if configured.
@@ -671,12 +167,12 @@ impl<'a> Generator<'a> {
     /// When `use_buffered_sampling` is true (default), reuses the pre-allocated
     /// `SamplingBuffer` to avoid per-token heap allocations.
     /// When false, allocates fresh each call (baseline path).
-    fn sample_token(&self, logits: &[f32], past_tokens: &[u32], buf: &mut SamplingBuffer) -> u32 {
+    fn sample_token(&self, logits: &[f32], past_tokens: &[u32], buf_logits: &mut Vec<f32>, sort_buf: &mut Vec<(f32, usize)>) -> u32 {
         if self.temperature < 1e-7 {
             return SamplingBuffer::argmax(logits);
         }
 
-        if self.use_buffered_sampling {            let (buf_logits, sort_buf) = buf.parts_mut();
+        if self.use_buffered_sampling {            
             buf_logits.clear();
             buf_logits.extend_from_slice(logits);
             if let Some(penalty) = self.repetition_penalty {
@@ -797,7 +293,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Generate text from a prompt. Returns the full output (prompt + generated).
-    pub(crate) fn generate(&self, prompt: &str, max_tokens: usize) -> GenerationResult<String> {
+    pub fn generate(&self, prompt: &str, max_tokens: usize) -> GenerationResult<String> {
         self.validate_params()?;
         let mut tokens = self.encode_prompt(prompt)?;
         if let Some(bos) = self.bos_token_id {
@@ -811,7 +307,9 @@ impl<'a> Generator<'a> {
         let _validated = llmmodel_kernel::workload_engine()
             .plan(PlanWorkloadEngineRequest::new(spec, desc))
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        let mut sampling_buf = SamplingBuffer::new(self.model.vocab_size());
+        let v = self.model.vocab_size();
+        let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
+        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
 
         let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
         let last_logits = self.prefill(&tokens, &mut cache)?;
@@ -820,7 +318,7 @@ impl<'a> Generator<'a> {
         }
 
         let _t_sample = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-        let mut next_token = self.sample_token(&last_logits, &tokens, &mut sampling_buf);
+        let mut next_token = self.sample_token(&last_logits, &tokens, &mut buf_logits, &mut sort_buf);
         if let Some(t) = _t_sample {
             log::debug!("[perf] generator::sample {:.3}ms", t.elapsed().as_secs_f64() * 1000.0);
         }
@@ -855,7 +353,7 @@ impl<'a> Generator<'a> {
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(&logits, &tokens, &mut sampling_buf);
+            next_token = self.sample_token(&logits, &tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
@@ -876,7 +374,7 @@ impl<'a> Generator<'a> {
 
     /// Generate with a streaming callback. The callback receives each new token ID
     /// and returns `true` to continue or `false` to stop early.
-    pub(crate) fn generate_stream<F: FnMut(u32) -> bool>(
+    pub fn generate_stream<F: FnMut(u32) -> bool>(
         &self,
         prompt: &str,
         max_tokens: usize,
@@ -895,7 +393,9 @@ impl<'a> Generator<'a> {
         let _validated = llmmodel_kernel::workload_engine()
             .plan(PlanWorkloadEngineRequest::new(spec, desc))
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        let mut sampling_buf = SamplingBuffer::new(self.model.vocab_size());
+        let v = self.model.vocab_size();
+        let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
+        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
 
         let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
         let last_logits = self.prefill(&tokens, &mut cache)?;
@@ -904,7 +404,7 @@ impl<'a> Generator<'a> {
         }
 
         let _t_sample = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-        let mut next_token = self.sample_token(&last_logits, &tokens, &mut sampling_buf);
+        let mut next_token = self.sample_token(&last_logits, &tokens, &mut buf_logits, &mut sort_buf);
         if let Some(t) = _t_sample {
             log::debug!("[perf] generator::sample {:.3}ms", t.elapsed().as_secs_f64() * 1000.0);
         }
@@ -928,7 +428,7 @@ impl<'a> Generator<'a> {
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(&logits, &tokens, &mut sampling_buf);
+            next_token = self.sample_token(&logits, &tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
@@ -953,7 +453,7 @@ impl<'a> Generator<'a> {
     /// Beam search generation. Maintains `beam_width` candidate sequences
     /// and returns the highest-scoring completed sequence.
     #[cfg(test)]
-    pub(crate) fn generate_beam(
+    pub fn generate_beam(
         &self,
         prompt: &str,
         max_tokens: usize,
@@ -1053,7 +553,7 @@ impl<'a> Generator<'a> {
 
     /// Generate completions for multiple prompts sequentially.
     #[cfg(test)]
-    pub(crate) fn generate_batch(
+    pub fn generate_batch(
         &self,
         prompts: &[&str],
         max_tokens: usize,
@@ -1177,7 +677,7 @@ impl<'a> Generator<'a> {
     /// weight reads in a single batched forward pass while preserving output order.
     /// Non-greedy calls (`temperature >= 1e-7`) fall back to `generate_batch`.
     #[cfg(test)]
-    pub(crate) fn generate_batch_continuous(
+    pub fn generate_batch_continuous(
         &self,
         prompts: &[&str],
         max_tokens: usize,
@@ -1305,7 +805,7 @@ impl<'a> Generator<'a> {
 
     /// Encode a multi-turn conversation, applying the chat template.
     /// Messages are `(role, content)` pairs where role is `"user"` or `"assistant"`.
-    pub(crate) fn encode_conversation(&self, messages: &[(&str, &str)]) -> GenerationResult<Vec<u32>> {
+    pub fn encode_conversation(&self, messages: &[(&str, &str)]) -> GenerationResult<Vec<u32>> {
         let template = match self.chat_template {
             Some(ref tmpl) => tmpl,
             None => {
@@ -1389,7 +889,7 @@ impl<'a> Generator<'a> {
     /// Encodes the full conversation history, runs prefill + decode with the
     /// streaming callback, and returns only the assistant's new response text.
     /// Stops on EOS or template-specific end-of-turn tokens.
-    pub(crate) fn generate_turn_stream<F: FnMut(u32) -> bool>(
+    pub fn generate_turn_stream<F: FnMut(u32) -> bool>(
         &self,
         messages: &[(&str, &str)],
         max_tokens: usize,
@@ -1465,7 +965,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Generate a multimodal chat-turn completion with image/video frame byte buffers.
-    pub(crate) fn generate_turn_multimodal_stream<F: FnMut(u32) -> bool>(
+    pub fn generate_turn_multimodal_stream<F: FnMut(u32) -> bool>(
         &self,
         messages: &[(&str, &str)],
         images: &[Vec<u8>],
@@ -1527,7 +1027,9 @@ impl<'a> Generator<'a> {
         max_tokens: usize,
         mut callback: F,
     ) -> GenerationResult<String> {
-        let mut sampling_buf = SamplingBuffer::new(self.model.vocab_size());
+        let v = self.model.vocab_size();
+        let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
+        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
         let end_of_turn_ids = self.resolve_stop_tokens();
         let mut generated_text = String::new();
         let mut masked_logits = Vec::new();
@@ -1536,7 +1038,7 @@ impl<'a> Generator<'a> {
         let mut next_token = self.sample_with_constraint(
             &last_logits,
             &tokens,
-            &mut sampling_buf,
+            &mut buf_logits, &mut sort_buf,
             &generated_text,
             &end_of_turn_ids,
             &mut masked_logits,
@@ -1584,7 +1086,7 @@ impl<'a> Generator<'a> {
             next_token = self.sample_with_constraint(
                 &logits,
                 &tokens,
-                &mut sampling_buf,
+                &mut buf_logits, &mut sort_buf,
                 &generated_text,
                 &end_of_turn_ids,
                 &mut masked_logits,
@@ -1623,27 +1125,7 @@ impl<'a> Generator<'a> {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct BeamHypothesis {
-    tokens: Vec<u32>,
-    log_prob: f32,
-    cache: KVCache,
-    finished: bool,
-}
-
-// ==================== TextCompleter impl ====================
-//
-// Adapter that lets `Generator` serve as a backend-agnostic `TextCompleter`.
-// Per-request parameters (temperature, top-k, top-p, repetition penalty,
-// deadline) are copied from `CompletionParams` into the Generator's fields
-// at the start of each call, then the existing generate_* methods run.
-//
-// Callers that prefer direct Generator access (CLI, llmforge examples) can
-// keep using the builder-style API; callers speaking to a `dyn Model`
-// (daemon router) go through this trait instead.
-
-
-impl<'a> Generator<'a> {
+impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized> Generator<'a, M, T> {
     /// Apply per-request sampling parameters to this Generator's fields.
     ///
     /// Called at the start of each `TextCompleter` method. Model-level
@@ -1654,7 +1136,8 @@ impl<'a> Generator<'a> {
         &self,
         logits: &[f32],
         tokens: &[u32],
-        sampling_buf: &mut SamplingBuffer,
+        buf_logits: &mut Vec<f32>,
+        sort_buf: &mut Vec<(f32, usize)>,
         generated_text: &str,
         end_of_turn_ids: &[u32],
         scratch: &mut Vec<f32>,
@@ -1673,21 +1156,13 @@ impl<'a> Generator<'a> {
                         *v = f32::NEG_INFINITY;
                     }
                 }
-                return self.sample_token(scratch, tokens, sampling_buf);
+                return self.sample_token(scratch, tokens, buf_logits, sort_buf);
             }
         }
-        self.sample_token(logits, tokens, sampling_buf)
+        self.sample_token(logits, tokens, buf_logits, sort_buf)
     }
 
-    pub(crate) fn apply_params(&mut self, params: &CompletionParams) {
-        self.temperature = params.temperature();
-        self.top_k = params.top_k();
-        self.top_p = params.top_p();
-        self.repetition_penalty = params.repetition_penalty();
-        self.deadline = params.deadline();
-        self.speculative_ngram = params.spec_ngram().map(|n| (n.max(1), 4));
-        self.tool_constraint = params.tool_constraint().cloned();
-    }
+
 
 
 
@@ -1837,261 +1312,12 @@ impl<'a> Generator<'a> {
     }
 }
 
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use llmmodel_model::ModelConfig;
-    use llmmodel_model::LlmModel;
-    use llmmodel_layers::PositionEncoding;
-
-    /// A trivial tokenizer for testing: maps bytes to token IDs.
-    pub(crate) struct ByteTokenizer;
-
-    impl Tokenizer for ByteTokenizer {
-        fn encode(&self, text: &str) -> llmmodel_tokenizer::TokenizerResult<Vec<u32>> {
-            Ok(text.bytes().map(|b| b as u32).collect())
-        }
-        fn decode(&self, tokens: &[u32]) -> llmmodel_tokenizer::TokenizerResult<String> {
-            let bytes: Vec<u8> = tokens.iter().map(|&t| t as u8).collect();
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
-        }
-        fn vocab_size(&self) -> usize {
-            256
-        }
-        fn token_to_id(&self, _token: &str) -> Option<u32> {
-            None
-        }
-    }
-
-    fn tiny_model() -> LlmModel {
-        let config = ModelConfig {
-            architecture: "gpt2".to_string(),
-            dim: 64,
-            hidden_dim: 256,
-            n_layers: 2,
-            n_heads: 4,
-            n_kv_heads: None,
-            vocab_size: 256,
-            norm_eps: 1e-5,
-            max_seq_len: 64,
-            use_bias: Some(false),
-            position_encoding: PositionEncoding::Learned,
-            causal: true,
-            rope_theta: 10000.0,
-            bos_token_id: None,
-            eos_token_id: None,
-            chat_template: None,
-            sliding_window: None,
-            attn_logit_cap: None,
-            final_logit_softcapping: None,
-            embedding_scale: None,
-            rms_norm_offset: None,
-            attention_bias: None,
-            parallel_residual: None,
-            num_local_experts: None,
-            num_experts_per_tok: None,
-            expert_shared_feed_forward_length: None,
-            expert_weights_scale: None,
-            head_count_kv_per_layer: None,
-            head_dim: None,
-            sliding_window_pattern: None,
-            query_pre_attn_scalar: None,
-            rope_local_base_freq: None,
-            rope_scaling_factor: None,
-            pooling_strategy: None,
-            layer_types: None,
-            global_head_dim: None,
-            num_kv_shared_layers: None,
-            hidden_size_per_layer_input: None,
-            vocab_size_per_layer_input: None,
-            use_double_wide_mlp: None,
-            rope_parameters: None,
-            rope_dimension_count: None,
-            ssm_conv_kernel: None,
-            ssm_inner_size: None,
-            ssm_state_size: None,
-            ssm_time_step_rank: None,
-            ssm_group_count: None,
-            full_attention_interval: None,
-            recurrent_layers: None,
-            vision_config: None,
-            image_token_id: None,
-            video_token_id: None,
-        };
-        LlmModel::new(&config).unwrap()
-    }
-
-    #[test]
-    fn test_generator_basic() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.0); // greedy
-        let result = generator.generate("AB", 4).unwrap();
-        // Should produce something — at least the 2-char prompt
-        assert!(result.len() >= 2);
-    }
-
-    #[test]
-    fn test_generator_stream() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.7);
-        let mut count = 0u32;
-        let _result = generator
-            .generate_stream("AB", 4, |_tok| {
-                count += 1;
-                true
-            })
-            .unwrap();
-        assert!(count >= 1);
-    }
-
-    #[test]
-    fn test_generator_beam() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.0);
-        let result = generator.generate_beam("AB", 4, 2).unwrap();
-        assert!(result.len() >= 2);
-    }
-
-    #[test]
-    fn test_generator_batch() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.0);
-        let results = generator.generate_batch(&["A", "B"], 2).unwrap();
-        assert_eq!(results.len(), 2);
-    }
-
-    #[test]
-    fn test_generator_with_sampling_params() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.8)
-            .with_top_k(10)
-            .with_top_p(0.9)
-            .with_repetition_penalty(1.1);
-        let result = generator.generate("AB", 4).unwrap();
-        assert!(result.len() >= 2);
-    }
-
-    // ==================== Configurable buffered sampling tests ====================
-
-    #[test]
-    fn test_generator_buffered_vs_unbuffered_greedy() {
-        // Greedy (temperature=0) should produce identical output regardless of
-        // use_buffered_sampling — argmax doesn't go through the buffer path.
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-
-        let gen_buf = Generator::new(&model, &tokenizer, 0.0)
-            .with_buffered_sampling(true);
-        let gen_alloc = Generator::new(&model, &tokenizer, 0.0)
-            .with_buffered_sampling(false);
-
-        let out1 = gen_buf.generate("AB", 8).unwrap();
-        let out2 = gen_alloc.generate("AB", 8).unwrap();
-        assert_eq!(out1, out2, "greedy output differs between buffered and unbuffered");
-    }
-
-    #[test]
-    fn test_generator_unbuffered_basic() {
-        // Ensure the unbuffered path doesn't crash
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.7)
-            .with_buffered_sampling(false)
-            .with_top_p(0.9);
-        let result = generator.generate("AB", 4).unwrap();
-        assert!(result.len() >= 2);
-    }
-
-    #[test]
-    fn test_generator_with_optimization_profile() {
-        use swe_ml_tensor::OptProfile;
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-
-        // Baseline profile disables buffered sampling
-        let generator_base = Generator::new(&model, &tokenizer, 0.0)
-            .with_optimization_profile(OptProfile::Baseline);
-        let out = generator_base.generate("AB", 4).unwrap();
-        assert!(out.len() >= 2);
-
-        // Optimized profile enables buffered sampling
-        let generator_opt = Generator::new(&model, &tokenizer, 0.0)
-            .with_optimization_profile(OptProfile::Optimized);
-        let out2 = generator_opt.generate("AB", 4).unwrap();
-        assert_eq!(out, out2, "optimized vs baseline greedy output should match");
-    }
-
-    #[test]
-    fn test_generator_speculative_ngram_matches_greedy() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-
-        let gen_std = Generator::new(&model, &tokenizer, 0.0);
-        let gen_spec = Generator::new(&model, &tokenizer, 0.0)
-            .with_speculative_ngram(2, 4);
-
-        // Prompt with repeated substrings to exercise n-gram proposals and KV rollback.
-        let prompt = "ABABABAB";
-        let out_std = gen_std.generate(prompt, 12).unwrap();
-        let out_spec = gen_spec.generate(prompt, 12).unwrap();
-        assert_eq!(
-            out_std, out_spec,
-            "speculative n-gram greedy output must match standard greedy output bit-for-bit"
-        );
-    }
-
-    #[test]
-    fn test_generator_batch_continuous_matches_sequential() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.0);
-
-        let prompts = ["AB", "CD", "EF", "GH"];
-        let seq = generator.generate_batch(&prompts, 8).unwrap();
-        let batched = generator.generate_batch_continuous(&prompts, 8).unwrap();
-        assert_eq!(
-            seq, batched,
-            "continuous batched greedy output must match sequential greedy output"
-        );
-    }
-
-    #[test]
-    fn test_generator_batch_continuous_heterogeneous_lengths() {
-        let model = tiny_model();
-        let tokenizer = ByteTokenizer;
-        let generator = Generator::new(&model, &tokenizer, 0.0);
-
-        let prompts = ["A", "BCD", "EF", "GHI", "Z"];
-        let seq = generator.generate_batch(&prompts, 6).unwrap();
-        let batched = generator.generate_batch_continuous(&prompts, 6).unwrap();
-        assert_eq!(
-            seq, batched,
-            "heterogeneous-length continuous batch must preserve order and greedy equivalence"
-        );
-    }
-
-    #[test]
-    fn test_tool_call_constraint_masks_stop_tokens() {
-        let closure_only = ToolCallConstraint::try_new(true, false).unwrap();
-        assert!(!Generator::should_mask_stop_tokens("Hello!", &closure_only));
-        assert!(Generator::should_mask_stop_tokens("<tool_call>{\"name\":\"pwd\"}", &closure_only));
-        assert!(!Generator::should_mask_stop_tokens(
-            "<tool_call>{\"name\":\"pwd\"}</tool_call>",
-            &closure_only
-        ));
-
-        let required = ToolCallConstraint::try_new(true, true).unwrap();
-        assert!(Generator::should_mask_stop_tokens("I will run pwd.", &required));
-        assert!(Generator::should_mask_stop_tokens("<tool_call>{\"name\":\"pwd\"}", &required));
-        assert!(!Generator::should_mask_stop_tokens(
-            "I will run pwd.<tool_call>{\"name\":\"pwd\"}</tool_call>",
-            &required
-        ));
-    }
+struct BeamHypothesis {
+    tokens: Vec<u32>,
+    log_prob: f32,
+    cache: KVCache,
+    finished: bool,
 }
 

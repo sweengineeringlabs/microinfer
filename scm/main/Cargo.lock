@@ -2454,6 +2454,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "microinfer-generation-lib"
+version = "0.1.0"
+dependencies = [
+ "ctor",
+ "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
+ "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
+ "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
+ "llmmodel-kernel",
+ "llmmodel-layers",
+ "llmmodel-model",
+ "llmmodel-tokenizer",
+ "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
+ "log",
+ "microinfer-generation-api",
+ "rand 0.8.6",
+]
+
+[[package]]
 name = "microinfer-generation-spi"
 version = "0.1.0"
 dependencies = [
@@ -2469,6 +2488,7 @@ dependencies = [
  "llmtensor 0.1.0 (git+https://github.com/sweengineeringlabs/llmtensor?rev=311bfce)",
  "log",
  "microinfer-generation-api",
+ "microinfer-generation-lib",
  "rand 0.8.6",
 ]
 

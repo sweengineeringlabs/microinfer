@@ -12,9 +12,3 @@
 mod spi;
 
 pub use spi::{SpiGeneratorSvc, SpiTextCompleter};
-
-#[cfg(test)]
-#[ctor::ctor]
-fn init_test_runtime() {
-    spi::sampling_buffer::init_test_runtime();
-}

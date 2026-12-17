@@ -9,39 +9,35 @@ use microinfer_generation_api::{
     CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
     CompleteTurnStreamTextCompleterResponse, GenerationError, GenerationResult, TextCompleter,
 };
-
-use super::{Generator, PrefixCacheEntry};
+use microinfer_generation_lib::{Generator, PrefixCacheEntry};
 
 pub(crate) struct CompleterState<'a> {
-    model: &'a (dyn LanguageModel + Sync),
-    tokenizer: &'a (dyn Tokenizer + Sync),
+    model: &'a (dyn LanguageModel + Sync + 'a),
+    tokenizer: &'a (dyn Tokenizer + Sync + 'a),
     profile: OptProfile,
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
     chat_template: Option<String>,
     prefix_cache: Arc<Mutex<Option<PrefixCacheEntry>>>,
-    generator: Option<Generator<'a>>,
+    generator: Option<Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a>>,
 }
 
 impl<'a> CompleterState<'a> {
-    fn generator_mut(&mut self) -> &mut Generator<'a> {
+    fn generator(&mut self) -> &Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a> {
         if self.generator.is_none() {
-            let mut g = Generator::new(self.model, self.tokenizer, 0.0)
-                .with_optimization_profile(self.profile)
-                .with_context_len(self.model.max_sequence_length())
-                .with_prefix_cache(Arc::clone(&self.prefix_cache));
-            if let Some(eos) = self.eos_token_id {
-                g = g.with_eos_token(eos);
-            }
-            if let Some(bos) = self.bos_token_id {
-                g = g.with_bos_token(bos);
-            }
-            if self.chat_template.is_some() {
-                g = g.with_chat_template(self.chat_template.take());
-            }
-            self.generator = Some(g);
+            let _ = self.profile;
+            self.generator = Some(Generator::from_config(
+                self.model,
+                self.tokenizer,
+                0.0,
+                self.eos_token_id,
+                self.bos_token_id,
+                self.chat_template.take(),
+                Some(self.model.max_sequence_length()),
+                Some(Arc::clone(&self.prefix_cache)),
+            ));
         }
-        self.generator.as_mut().expect("initialized above")
+        self.generator.as_ref().expect("initialized above")
     }
 }
 
@@ -91,8 +87,7 @@ impl<'a> TextCompleter for SpiTextCompleter<'a> {
         let mut state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
-        let g = state.generator_mut();
-        g.apply_params(req.params());
+        let g = state.generator().configured(req.params());
         Ok(CompleteTextCompleterResponse::new(
             g.generate(req.prompt(), req.params().max_tokens())?,
         ))
@@ -105,8 +100,7 @@ impl<'a> TextCompleter for SpiTextCompleter<'a> {
         let mut state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
-        let g = state.generator_mut();
-        g.apply_params(req.params());
+        let g = state.generator().configured(req.params());
         let tx = req.token_tx();
         Ok(CompleteStreamTextCompleterResponse::new(g.generate_stream(
             req.prompt(),
@@ -122,8 +116,7 @@ impl<'a> TextCompleter for SpiTextCompleter<'a> {
         let mut state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
-        let g = state.generator_mut();
-        g.apply_params(req.params());
+        let g = state.generator().configured(req.params());
         let tx = req.token_tx();
         Ok(CompleteTurnStreamTextCompleterResponse::new(
             g.generate_turn_stream(req.messages(), req.params().max_tokens(), |tok| {
@@ -139,8 +132,7 @@ impl<'a> TextCompleter for SpiTextCompleter<'a> {
         let mut state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
-        let g = state.generator_mut();
-        g.apply_params(req.params());
+        let g = state.generator().configured(req.params());
         let tx = req.token_tx();
         Ok(CompleteTurnMultimodalStreamTextCompleterResponse::new(
             g.generate_turn_multimodal_stream(

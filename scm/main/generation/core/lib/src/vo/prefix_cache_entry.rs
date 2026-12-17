@@ -1,0 +1,31 @@
+use llmmodel_layers::{KVCache, RecurrentSnapshot};
+
+/// Cached KV + recurrent state from the previous turn for zero-copy prefix reuse.
+pub struct PrefixCacheEntry {
+    tokens: Vec<u32>,
+    cache: KVCache,
+    prompt_snapshot: Option<RecurrentSnapshot>,
+}
+
+impl PrefixCacheEntry {
+    /// Create a cached prefix entry from tokens, KV cache, and optional recurrent snapshot.
+    pub fn new(
+        tokens: Vec<u32>,
+        cache: KVCache,
+        prompt_snapshot: Option<RecurrentSnapshot>,
+    ) -> Self {
+        Self {
+            tokens,
+            cache,
+            prompt_snapshot,
+        }
+    }
+
+    /// Consume the entry into `(tokens, cache, prompt_snapshot)`.
+    pub fn into_parts(self) -> (Vec<u32>, KVCache, Option<RecurrentSnapshot>) {
+        (self.tokens, self.cache, self.prompt_snapshot)
+    }
+}
+
+/// Shared single-slot prefix cache.
+pub type SharedPrefixCache = std::sync::Arc<std::sync::Mutex<Option<PrefixCacheEntry>>>;

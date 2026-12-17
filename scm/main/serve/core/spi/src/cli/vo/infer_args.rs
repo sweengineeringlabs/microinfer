@@ -18,8 +18,8 @@ use microinfer_generation_api::{
     CompleteTurnMultimodalStreamTextCompleterRequest, CompleteTurnStreamTextCompleterRequest,
     CompletionParams, TextCompleter,
 };
-use microinfer_generation_spi::SpiTextCompleter;
 use llmmodel_tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
+use microinfer_generation_spi::SpiTextCompleter;
 
 impl InferArgs {
 pub fn create_registry() -> ModelBuilderRegistry {
