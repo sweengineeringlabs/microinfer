@@ -413,8 +413,8 @@ pub fn run_generation<M: LanguageModel + Sync, T: Tokenizer + Sync>(
     Ok(())
 }
 
-pub fn run_interactive<T: llmmodel_tokenizer::Tokenizer + Sync>(
-    completer: &dyn TextCompleter,
+pub fn run_interactive<C: TextCompleter + ?Sized, T: llmmodel_tokenizer::Tokenizer + Sync>(
+    completer: &C,
     tokenizer: &T,
     params: &CompletionParams,
 ) -> Result<()> {

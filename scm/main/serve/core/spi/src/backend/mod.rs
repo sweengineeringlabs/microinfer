@@ -8,7 +8,6 @@
 
 mod default_model;
 mod loaded_backend_model;
-mod native_rust_backend_loader;
 mod vo;
 
 pub use loaded_backend_model::LoadedBackendModel;

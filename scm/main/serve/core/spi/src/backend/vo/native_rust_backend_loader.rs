@@ -5,8 +5,8 @@ use anyhow::{Result, anyhow};
 use llmmodel_loader::{DefaultLoader, LoadModel};
 use llmmodel_model::OptProfile;
 
-use super::default_model::DefaultModel;
-use super::vo::{ModelSource, ModelSpec};
+use crate::backend::default_model::DefaultModel;
+use super::{ModelSource, ModelSpec};
 
 /// Native Rust backend loader. Dispatches on `[model].source` to the
 /// SafeTensors or GGUF path of [`llmmodel_loader::DefaultLoader`],

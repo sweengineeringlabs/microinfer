@@ -1,7 +1,7 @@
 use clap::Subcommand;
 
 use super::gguf_command::GgufCommand;
-use crate::cli::infer_args::InferArgs;
+use super::infer_args::InferArgs;
 use super::load_args::LoadArgs;
 use super::tokenizer_args::TokenizerArgs;
 

@@ -5,8 +5,7 @@ use llmmodel_tokenizer::Tokenizer;
 use microinfer_generation_api::TextCompleter;
 
 use super::default_model::DefaultModel;
-use super::native_rust_backend_loader::NativeRustBackendLoader;
-use super::vo::{ModelBackend, ModelSpec};
+use super::vo::{ModelBackend, ModelSpec, NativeRustBackendLoader};
 
 /// Loaded model instance ready for inference.
 pub enum LoadedBackendModel {
