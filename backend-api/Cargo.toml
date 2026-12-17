@@ -10,9 +10,9 @@ repository.workspace = true
 [dependencies]
 llmserve-api = { path = "../api" }
 inference-generation = { path = "../generation" }
-llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.15" }
-llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.15" }
-llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.15" }
+llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.16" }
+llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.16" }
+llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.16" }
 swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
 serde = { version = "1", features = ["derive"] }
 anyhow = "1"
