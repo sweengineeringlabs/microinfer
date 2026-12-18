@@ -126,7 +126,10 @@ impl RuntimeHandler {
                 ),
             },
             || {
-                let _ = microinfer_thread_config_handler::ThreadConfigHandler::apply(0);
+                let threads = std::thread::available_parallelism()
+                    .map(usize::from)
+                    .unwrap_or(1);
+                let _ = microinfer_thread_config_handler::ThreadConfigHandler::apply(threads);
             },
         )
     }
