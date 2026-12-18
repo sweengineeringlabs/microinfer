@@ -46,7 +46,6 @@ thiserror = "2"
 rayon = "1.8"
 base64 = "0.22"
 llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
-llmtensor-tensor-handler = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
 swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", rev = "962f0d7" }
 futures-util = "0.3"
 swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }

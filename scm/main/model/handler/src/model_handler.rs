@@ -5,8 +5,8 @@ use llmmodel_spi::loader::{DefaultLoader, LoadModel};
 use llmmodel_spi::model::OptProfile;
 use llmtensor_tensor_api::pool::PoolOps;
 use llmtensor_tensor_handler::TensorHandler;
-use microinfer_model_api::{BuilderError, InferenceModel, ModelBuilder, ModelSvc};
-use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, SpiInferenceModel, SpiModelSvc};
+use microinfer_model_api::InferenceModel;
+use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, SpiInferenceModel};
 use microinfer_prefix_cache_handler::PrefixCacheHandler;
 
 struct DummyPool;
@@ -15,7 +15,7 @@ impl PoolOps for DummyPool {
     fn is_empty(&self) -> bool { true }
 }
 
-/// Entry point for loading [`InferenceModel`] instances and assembling [`ModelSvc`].
+/// Entry point for loading [`InferenceModel`] instances.
 pub struct ModelHandler;
 
 impl ModelHandler {
@@ -60,10 +60,5 @@ impl ModelHandler {
         merged_toml: &str,
     ) -> Result<impl InferenceModel + use<>> {
         Self::load_native_with_cache(source, id, path, profile, merged_toml, 1)
-    }
-
-    /// Assemble a [`ModelSvc`] from an [`InferenceModel`].
-    pub fn build_service<M: InferenceModel>(model: M) -> Result<impl ModelSvc, BuilderError> {
-        SpiModelSvc::builder(model).build()
     }
 }

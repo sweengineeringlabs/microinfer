@@ -127,8 +127,7 @@ impl RuntimeHandler {
                 ),
             },
             || {
-                use microinfer_thread_config_api::ThreadConfig;
-                let _ = microinfer_thread_config_handler::ThreadConfigHandler::with_threads(0).apply();
+                let _ = microinfer_thread_config_handler::ThreadConfigHandler::apply(0);
             },
         )
     }

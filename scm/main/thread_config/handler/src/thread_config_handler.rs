@@ -1,17 +1,12 @@
-use microinfer_thread_config_api::{BuilderError, ThreadConfig, ThreadConfigBuilder, ThreadConfigSvc};
-use microinfer_thread_config_spi::{SpiThreadConfig, SpiThreadConfigSvc};
+use microinfer_thread_config_api::ThreadConfig;
+use microinfer_thread_config_spi::SpiThreadConfig;
 
-/// Entry point for constructing a [`ThreadConfig`] or [`ThreadConfigSvc`].
+/// Stateless dispatch handler for thread pool configuration.
 pub struct ThreadConfigHandler;
 
 impl ThreadConfigHandler {
-    /// Create a [`ThreadConfig`] for the given thread count.
-    pub fn with_threads(num_threads: usize) -> impl ThreadConfig {
-        SpiThreadConfig::from(num_threads)
-    }
-
-    /// Assemble a [`ThreadConfigSvc`] from a [`ThreadConfig`].
-    pub fn build_service<C: ThreadConfig>(config: C) -> Result<impl ThreadConfigSvc, BuilderError> {
-        SpiThreadConfigSvc::builder(config).build()
+    /// Configure and apply the thread pool for the given thread count.
+    pub fn apply(num_threads: usize) -> Result<(), String> {
+        SpiThreadConfig::from(num_threads).apply()
     }
 }
