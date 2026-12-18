@@ -1861,7 +1861,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#a88c91886ab0fc04aa7f68d0c50f40b803171183"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#c06102b2472f9eb636cc7065d0bbcb9d9dd5479f"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1871,7 +1871,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#a88c91886ab0fc04aa7f68d0c50f40b803171183"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#c06102b2472f9eb636cc7065d0bbcb9d9dd5479f"
 dependencies = [
  "anyhow",
  "bytemuck",
