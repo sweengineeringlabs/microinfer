@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Unified inference client & benchmark suite (native_rust vs llama_cpp vs ollama)."""
 import argparse
+import html
 import itertools
 import json
 import os
 import queue
+import re
 import shlex
 import shutil
 import subprocess
@@ -13,8 +15,10 @@ import textwrap
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 PORTS_TO_PROBE = (8080, 8081, 8082, 8083, 8084, 8085)
@@ -572,7 +576,7 @@ def _select_task_suite(args, allow_back: bool = False) -> str | None:
         "Select task mode:",
         [
             ("chat / essay", "streaming multi-turn conversation"),
-            ("tool_call", "agentic loop with workspace tools (read/write/edit, git/gh, run_shell)"),
+            ("tool_call", "agentic loop with workspace tools (read/write/edit, git/gh, swartch, web_search, fetch_url, run_shell)"),
         ],
         default_idx=0,
         allow_back=allow_back,
@@ -812,8 +816,8 @@ def _configure_team_agent(
         f"{role} tool access:",
         [
             ("none", "chat only (no file or shell access)"),
-            ("read_only", "read_file, list_files, git/gh read (sandboxed to workspace)"),
-            ("read_write", "read_file, write_file, edit_file, list_files, git/gh (sandboxed)"),
+            ("read_only", "read_file, list_files, git/gh read, swartch, web_search, fetch_url (sandboxed)"),
+            ("read_write", "read_file, write_file, edit_file, list_files, git/gh, swartch, web_search, fetch_url"),
             ("full", "read_write + run_shell (sandboxed to workspace)"),
         ],
         default_idx=1,
@@ -1103,6 +1107,113 @@ _GH_READ_PREFIXES = (
 )
 
 
+class _HTMLTextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self._skip = 0
+        self._parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs):
+        if tag in ("script", "style", "noscript"):
+            self._skip += 1
+        elif tag in ("p", "br", "div", "li", "tr", "h1", "h2", "h3", "h4", "pre"):
+            self._parts.append("\n")
+
+    def handle_endtag(self, tag: str):
+        if tag in ("script", "style", "noscript") and self._skip > 0:
+            self._skip -= 1
+
+    def handle_data(self, data: str):
+        if self._skip == 0:
+            self._parts.append(data)
+
+    def get_text(self) -> str:
+        raw = "".join(self._parts)
+        lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw.splitlines()]
+        return "\n".join(ln for ln in lines if ln)
+
+
+def _find_tool_binary(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in (Path.home() / ".local" / "bin", Path.home() / ".cargo" / "bin"):
+        cand = d / name
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return name
+
+
+def _web_search(query: str, max_results: int = 5) -> str:
+    q = query.strip()
+    if not q:
+        raise ValueError("web_search requires a non-empty query")
+    data = urllib.parse.urlencode({"q": q}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://lite.duckduckgo.com/lite/",
+        data=data,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": "Mozilla/5.0 (compatible; microinfer-agent/1.0)",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        body = resp.read().decode("utf-8", errors="replace")
+    links = re.findall(
+        r'<a[^>]*class=["\']result-link["\'][^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>',
+        body,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not links:
+        links = re.findall(
+            r'<a[^>]*rel=["\']nofollow["\'][^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>',
+            body,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+    snippets = re.findall(
+        r'<td[^>]*class=["\']result-snippet["\'][^>]*>(.*?)</td>',
+        body,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    results = []
+    limit = max(1, min(int(max_results or 5), 10))
+    for idx, (href, raw_title) in enumerate(links):
+        if "duckduckgo.com/y.js" in href or href.startswith("/"):
+            continue
+        title = html.unescape(re.sub(r"<[^>]+>", "", raw_title)).strip()
+        if not title:
+            continue
+        snip = ""
+        if idx < len(snippets):
+            snip = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", snippets[idx]))).strip()
+        entry = f"{len(results) + 1}. {title}\n   {href}"
+        if snip:
+            entry += f"\n   {snip}"
+        results.append(entry)
+        if len(results) >= limit:
+            break
+    return "\n\n".join(results) if results else f"no results found for: {q}"
+
+
+def _fetch_url(url: str) -> str:
+    u = url.strip()
+    if not u.startswith(("http://", "https://")):
+        raise ValueError("fetch_url only supports http:// and https:// URLs")
+    req = urllib.request.Request(
+        u,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; microinfer-agent/1.0)"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        raw = resp.read(200_000)
+        ctype = resp.headers.get("Content-Type", "")
+    text = raw.decode("utf-8", errors="replace")
+    if "html" in ctype.lower() or "<html" in text[:512].lower():
+        parser = _HTMLTextExtractor()
+        parser.feed(text)
+        text = parser.get_text()
+    return text[:8000] or "(empty response)"
+
+
 def _format_tool_action(name: str, args: dict) -> str:
     """Return a concise human-readable description of a tool action."""
     if name == "read_file":
@@ -1113,6 +1224,13 @@ def _format_tool_action(name: str, args: dict) -> str:
         return f"editing {args.get('path', '?')}"
     if name == "list_files":
         return f"listing {args.get('path', '.')}"
+    if name == "web_search":
+        return f"searching web for '{str(args.get('query', '')).strip()[:60]}'"
+    if name == "fetch_url":
+        return f"fetching {str(args.get('url', '')).strip()[:60]}"
+    if name == "swartch":
+        raw = str(args.get("args", "")).strip()
+        return f"running swartch {raw[:60]}".strip()
     if name == "git":
         raw = str(args.get("args", "")).strip()
         sub = raw.split(None, 1)[0] if raw else ""
@@ -1131,6 +1249,16 @@ def _format_tool_action(name: str, args: dict) -> str:
 
 
 def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
+    if name == "web_search":
+        return _web_search(str(args.get("query", "")), args.get("max_results", 5))
+    if name == "fetch_url":
+        return _fetch_url(str(args.get("url", "")))
+    if name == "swartch":
+        raw_args = args.get("args", "")
+        parts = shlex.split(raw_args) if isinstance(raw_args, str) else list(raw_args)
+        bin_path = _find_tool_binary("swartch")
+        res = subprocess.run([bin_path, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=60)
+        return ((res.stdout + res.stderr).strip() or f"(exit {res.returncode})")[:8000]
     if name == "run_shell":
         cmd = args.get("command", "")
         res = subprocess.run(cmd, shell=True, cwd=workdir, capture_output=True, text=True, timeout=30)
@@ -1149,7 +1277,8 @@ def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
                 non_flags = tuple(p for p in parts if not p.startswith("-"))
                 if not any(non_flags[:len(pfx)] == pfx for pfx in _GH_READ_PREFIXES):
                     raise ValueError(f"gh '{' '.join(non_flags[:2])}' denied under read_only policy")
-        res = subprocess.run([name, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=30)
+        bin_path = _find_tool_binary(name)
+        res = subprocess.run([bin_path, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=30)
         return ((res.stdout + res.stderr).strip() or f"(exit {res.returncode})")[:8000]
     if name == "read_file":
         return safe_path(workdir, args["path"]).read_text(errors="replace")[:8000]
@@ -1262,14 +1391,52 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the web and return titles, URLs, and snippets.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "max_results": {"type": "integer"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_url",
+            "description": "Fetch an http/https URL and return readable plain text (max 8000 chars).",
+            "parameters": {
+                "type": "object",
+                "properties": {"url": {"type": "string"}},
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "swartch",
+            "description": "Run the swartch architecture audit CLI inside the workspace (e.g. args='--workspace .').",
+            "parameters": {
+                "type": "object",
+                "properties": {"args": {"type": "string"}},
+            },
+        },
+    },
 ]
 
 
 TOOL_POLICIES: dict[str, list[str]] = {
     "none": [],
-    "read_only": ["read_file", "list_files", "git", "gh"],
-    "read_write": ["read_file", "write_file", "edit_file", "list_files", "git", "gh"],
-    "full": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "run_shell"],
+    "read_only": ["read_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"],
+    "read_write": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"],
+    "full": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url", "run_shell"],
 }
 
 

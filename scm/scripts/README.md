@@ -15,10 +15,11 @@ Unified interactive client and apples-to-apples benchmark suite targeting any Op
     4. **Agentic Workspace:** defaults to `~/agentic_workspace/default`. Typing a folder name (e.g. `my-proj`) resolves under `~/agentic_workspace/<name>` (explicit `~/...` or `/...` paths are also accepted) and auto-creates the directory if missing.
     5. **Tools, Policies & Live `[doing]` Status:**
        - `none`: chat only (no file, git/gh, or shell access)
-       - `read_only`: `read_file`, `list_files`, read-only `git` (`status`, `log`, `diff`, `show`, `branch`, `tag`, `rev-parse`, `remote`, `ls-files`, `blame`, `describe`, `shortlog` — deletes blocked), read-only `gh` (`status`, `repo view/list`, `issue list/view/status`, `pr list/view/status/diff/checks`, `run list/view`, `release list/view`, `search`)
-       - `read_write`: `read_file`, `write_file`, `edit_file`, `list_files`, `git`, `gh` (sandboxed to workspace, `shell=False` for `git`/`gh`)
+       - `read_only`: `read_file`, `list_files`, read-only `git` (`status`, `log`, `diff`, `show`, `branch`, `tag`, `rev-parse`, `remote`, `ls-files`, `blame`, `describe`, `shortlog` — deletes blocked), read-only `gh` (`status`, `repo view/list`, `issue list/view/status`, `pr list/view/status/diff/checks`, `run list/view`, `release list/view`, `search`), `swartch`, `web_search`, `fetch_url`
+       - `read_write`: `read_file`, `write_file`, `edit_file`, `list_files`, `git`, `gh`, `swartch`, `web_search`, `fetch_url` (sandboxed to workspace, `shell=False` for `git`/`gh`/`swartch`)
        - `full`: `read_write` + `run_shell` (sandboxed to workspace)
-       - Tool execution displays human-readable `[doing] <action>` status (e.g. `reading test.py`, `cloning <repo>`, `executing git status`, `executing gh issue list`) with a live spinner in `tool_call` mode and `-> <preview>` output in both `tool_call` and `team` modes.
+       - Tool binaries (`gh`, `swartch`, etc.) are resolved from `PATH`, `~/.local/bin`, and `~/.cargo/bin`.
+       - Tool execution displays human-readable `[doing] <action>` status (e.g. `reading test.py`, `cloning <repo>`, `executing git status`, `executing gh issue list`, `running swartch ...`, `searching web for '...'`, `fetching https://...`) with a live spinner in `tool_call` mode and `-> <preview>` output in both `tool_call` and `team` modes.
   - **Benchmark Mode (`--bench` or menu option `4`):** sequential apples-to-apples comparison across backends with progress bar and `display` / `json` / `html` / `all` reports.
 
 - **`benches/three_way_backend_bench.py`** — Automated 3-way multi-turn `tool_call` (`"hi"`, `"how you doing?"`) + `GET /v1/bench` + individual-agent `@Architect hi` / `@Reviewer hi` dialogue benchmark runner.
