@@ -57,7 +57,21 @@ impl RuntimeHandler {
 
     /// Run the `inf` server entrypoint.
     pub fn run_inf() -> anyhow::Result<()> {
-        Self::run_with_env(None, None)
+        let mut bench_env = std::env::var("MICROINFER_BENCH_WORKLOAD").ok();
+        if bench_env.is_none() {
+            let mut args = std::env::args().skip(1);
+            while let Some(arg) = args.next() {
+                if arg == "--bench-workload" {
+                    bench_env = args.next();
+                    break;
+                } else if let Some(val) = arg.strip_prefix("--bench-workload=") {
+                    bench_env = Some(val.to_string());
+                    break;
+                }
+            }
+        }
+        let lora_specs = std::env::var("MICROINFER_LORA").ok();
+        Self::run_with_env(bench_env, lora_specs)
     }
 
     /// Run the `mictl` CLI entrypoint.
