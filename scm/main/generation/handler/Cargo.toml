@@ -14,7 +14,7 @@ microinfer-prefix-cache-api = { path = "../../prefix_cache/api" }
 microinfer-prefix-cache-handler = { path = "../../prefix_cache/handler" }
 llmmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
 llmmodel-spi = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.6" }
+llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
 
 [package.metadata.arch]
 package_kind = "handler"

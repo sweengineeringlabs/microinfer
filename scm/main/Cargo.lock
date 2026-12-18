@@ -1861,7 +1861,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#c06102b2472f9eb636cc7065d0bbcb9d9dd5479f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#37469ed054702cf260d37b6482fa1c2ada5c14c3"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1871,7 +1871,7 @@ dependencies = [
 [[package]]
 name = "llmmodel-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#c06102b2472f9eb636cc7065d0bbcb9d9dd5479f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#37469ed054702cf260d37b6482fa1c2ada5c14c3"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1919,7 +1919,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-tensor-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.6#0950590da2c89c2ac7602456e01c6197c129da9b"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1927,7 +1927,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-tensor-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.6#0950590da2c89c2ac7602456e01c6197c129da9b"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
 dependencies = [
  "llmtensor-tensor-api",
  "llmtensor-tensor-std",
@@ -1936,7 +1936,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-tensor-lib"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.6#0950590da2c89c2ac7602456e01c6197c129da9b"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
 dependencies = [
  "llmtensor-tensor-api",
 ]
@@ -1944,7 +1944,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-tensor-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.6#0950590da2c89c2ac7602456e01c6197c129da9b"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
 dependencies = [
  "bytemuck",
  "faer",
