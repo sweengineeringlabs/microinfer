@@ -1921,8 +1921,8 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
             top = f" microinfer team | {team_style} | {status_msg}"
             stdscr.addnstr(0, 0, top.ljust(cols - 1), cols - 1, curses.A_REVERSE)
 
-            hdr_a = f" A: @{agent_a['name']} [{agent_a.get('tool_policy', 'none')} | {agent_a['backend']} | {agent_a['model']}]"
-            hdr_b = f" B: @{agent_b['name']} [{agent_b.get('tool_policy', 'none')} | {agent_b['backend']} | {agent_b['model']}]"
+            hdr_a = f" @{agent_a['name']} [{agent_a.get('tool_policy', 'none')} | {agent_a['backend']}]"
+            hdr_b = f" @{agent_b['name']} [{agent_b.get('tool_policy', 'none')} | {agent_b['backend']}]"
             stdscr.addnstr(1, 0, hdr_a, left_w, curses.color_pair(1) | curses.A_BOLD)
             stdscr.addnstr(1, mid, "|", 1, curses.A_DIM)
             stdscr.addnstr(1, mid + 1, hdr_b, right_w, curses.color_pair(2) | curses.A_BOLD)
