@@ -315,8 +315,14 @@ mod tests {
 }
 
 impl InferCli {
-    /// No-op compatibility hook (workload engine is stateless in `llmodel` / `llmtensor`).
-    pub fn register_workload_engine<T: infer_workload_engine_api::WorkloadEngine + 'static>(_engine: T) {}
+    /// Register the process-wide [`WorkloadEngine`] implementation in `llmodel`.
+    pub fn register_workload_engine<
+        T: infer_workload_engine_api::WorkloadEngine + Send + Sync + 'static,
+    >(
+        engine: T,
+    ) {
+        llmmodel_spi::kernel::register_workload_engine(engine);
+    }
 }
 
 

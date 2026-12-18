@@ -497,7 +497,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         let log_probs = SamplingBuffer::compute_log_probs(&logits);
 
         let top_tokens = SamplingBuffer::top_n_indices(&log_probs, beam_width);
-        let mut beams: Vec<BeamHypothesis> = Vec::with_capacity(beam_width);
+        let mut beams: Vec<BeamHypothesis<Ten>> = Vec::with_capacity(beam_width);
 
         for &tok_idx in &top_tokens {
             let mut tokens = prompt_tokens.clone();
@@ -524,7 +524,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
                 break;
             }
 
-            let mut candidates: Vec<BeamHypothesis> = Vec::new();
+            let mut candidates: Vec<BeamHypothesis<Ten>> = Vec::new();
 
             for beam in beams.into_iter() {
                 if beam.finished {
@@ -1364,10 +1364,10 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
 
 
 #[cfg(test)]
-struct BeamHypothesis {
+struct BeamHypothesis<T: TensorOps> {
     tokens: Vec<u32>,
     log_prob: f32,
-    cache: KVCache,
+    cache: KVCache<T>,
     finished: bool,
 }
 

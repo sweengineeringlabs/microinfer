@@ -13,7 +13,7 @@ microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 llmmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
 llmmodel-spi = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.5" }
+llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.6" }
 log = "0.4"
 rand = "0.8"
 

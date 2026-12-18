@@ -16,8 +16,8 @@ microinfer-thread-config-handler = { path = "../../thread_config/handler" }
 microinfer-throttle-handler = { path = "../../throttle/handler" }
 llmmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
 llmmodel-spi = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.5" }
-llmtensor-tensor-handler = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.5" }
+llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.6" }
+llmtensor-tensor-handler = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.6" }
 llmlora-lib = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.3" }
 llmlora-multilora-spi = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.3" }
 infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
