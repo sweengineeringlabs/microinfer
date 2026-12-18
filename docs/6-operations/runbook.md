@@ -1,0 +1,115 @@
+# Microinfer Operations Runbook
+
+Operational guide for running, benchmarking, and managing the three inference backends (`native_rust`, `llama_cpp`, `ollama`) and the interactive agent client (`scm/scripts/inference_engine.py`).
+
+## 1. Backends & Endpoints
+
+| Backend | Default Endpoint | Binary / Service | Auto-Start Behavior | Log Path |
+|---|---|---|---|---|
+| `native_rust` | `http://127.0.0.1:8080/v1/chat/completions` | `inf serve` (`PATH` or `~/.local/bin/inf`) | Selecting an offline local GGUF starts `inf serve --model <gguf> --port <next_free_port>` and waits for `/health`. Probes `127.0.0.1:8080..8085`, excluding `owned_by == "llamacpp"`. | `~/infer_serve_<model_id>.log` (detection reads `/tmp/infer.log`) |
+| `llama_cpp` | `http://127.0.0.1:8081/v1/chat/completions` | `llama-server` (`PATH`, `/usr/local/lib/ollama/llama-server`, or `~/.local/bin/llama-server`) | Selecting `llama_cpp` when `:8081` is offline prompts for a local GGUF from `~/models` and starts `llama-server -m <gguf> --port 8081 -c 4096`. | `~/llama_server_<port>.log` |
+| `ollama` | `http://127.0.0.1:11434/v1/chat/completions` | `ollama serve` (systemd service) | Lists models via `http://127.0.0.1:11434/api/tags` in a paginated, searchable dropdown. | `journalctl -u ollama` |
+
+### Starting `inf serve` Manually
+
+```bash
+# Default config (~/.config/llminference/application.toml or XDG_CONFIG_HOME)
+inf serve
+
+# Explicit model and port
+inf serve --backend native_rust --port 8080 --model ~/models/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M.gguf
+
+# Additional overrides
+inf serve --backend native_rust --host 127.0.0.1 --port 8081 --max-concurrent 2
+```
+
+> **Note (`vm540eatz`):** `/etc/systemd/system/ollama.service.d/override.conf` sets `OLLAMA_KEEP_ALIVE=60s` and `OLLAMA_CONTEXT_LENGTH=32768`. Running `inf` (~57 GB RSS), `llama-server` (~24 GB RSS), and Ollama (~24 GB model) concurrently on 94 GiB RAM causes page-cache eviction during Ollama cold reloads (~19–24s vs ~0.2s when warm). `/tmp` is `tmpfs` (in RAM) — remove stale `/tmp/*.gguf` files if swap fills up.
+
+### Deploying Updated `inf` Binary
+
+Always update the installed binary after a release build so `inference_engine.py` does not launch a stale copy:
+
+```bash
+cargo build --manifest-path scm/main/Cargo.toml --release --bin inf
+pkill -x inf || true
+cp -f scm/main/target/release/inf ~/.local/bin/inf
+chmod +x ~/.local/bin/inf
+```
+
+## 2. Interactive Client (`inference_engine.py`)
+
+```bash
+python3 scm/scripts/inference_engine.py
+```
+
+### Navigation & Error Handling
+- `↑`/`↓` move, `←`/`→` page, `/` live search, `Backspace` edit, `Esc` back/clear, `1–9` quick select, `Ctrl+C` exit (CSI `[A`–`[D` and SSH SS3 `OA`–`OD` supported).
+- Connection errors pause with `Press Enter to return to menu...` so error text stays visible.
+
+### Task Modes
+- **`chat / essay`:** SSE token streaming (`max_tokens=4096` default).
+- **`tool_call`:** agentic loop (up to `6` rounds) with workspace tools and live `[doing] <action> -> <preview>` output.
+- **`bench` (`--bench`):** sequential apples-to-apples comparison across backends with `display` / `json` / `html` / `all` reports.
+- **`team` (`--team`):** 2-agent split-screen (`dialogue` or `compare`), clean headers (`@<Role> [<policy> | <backend>]`).
+
+### Team Split-Screen Controls (`PM>`)
+- User role is **`ProjectManager`** (`PM>` prompt).
+- Default team roles: **`Architect`** (Agent A) and **`SeniorEngineer`** (Agent B) — SWE Labs **Rust `1.100.1` + `swarch` 4.0** personas.
+- Typing `@` opens a filterable mention dropdown (`@<agent_a>`, `@<agent_b>`, `@all`): `↑`/`↓` move, `Tab`/`Enter` insert, `Esc` dismiss.
+- **Sticky sessions:** `@Architect` (or `@Architect <msg>`) switches the prompt to `PM (@Architect)> ` so subsequent messages route there automatically.
+  - `/bye` — ends the current sticky session.
+  - `@<name> /bye` — ends that specific agent's session.
+  - `@all <msg>` — broadcasts to both agents and clears the sticky single-agent session.
+  - `Esc` — stops active generation; `/clear` — resets panes and history; `/back` — returns to menu; `/quit` — exits.
+
+## 3. Agentic Workspace, Policies & Tools
+
+### Workspace
+- Defaults to `~/agentic_workspace/default`.
+- Entering a relative folder name (e.g. `my-proj`) resolves to `~/agentic_workspace/my-proj` and auto-creates it; explicit `~/...` or `/...` paths are also accepted.
+
+### Policy Configuration (`scm/scripts/policy.toml`)
+Tool policies, read-only CLI allowlists, and role personas are loaded declaratively from `scm/scripts/policy.toml` via stdlib `tomllib`:
+
+| Policy | Allowed Tools |
+|---|---|
+| `none` | *(chat only)* |
+| `read_only` | `read_file`, `list_files`, read-only `git`, read-only `gh`, `swartch`, `web_search`, `fetch_url` |
+| `read_write` | `read_file`, `write_file`, `edit_file`, `list_files`, `git`, `gh`, `swartch`, `web_search`, `fetch_url` |
+| `full` | `read_write` + `run_shell` |
+
+- `git`, `gh`, and `swartch` execute with `shell=False` and `cwd=workdir`.
+- Tool binaries are resolved from `PATH`, `~/.local/bin`, and `~/.cargo/bin` (e.g. `gh` in `~/.local/bin/gh`, `swartch` in `~/.cargo/bin/swartch`).
+- **Installing `swartch`:**
+  ```bash
+  git clone --depth 1 https://github.com/sweengineeringlabs/swarch ~/workspace/swarch
+  cd ~/workspace/swarch && cargo install --path scm/main/bin --locked
+  ```
+
+### Live Action Output (`[doing]`)
+- `read_file` → `reading <path>`, `write_file` → `writing <path>`, `edit_file` → `editing <path>`, `list_files` → `listing <path>`
+- `git clone ...` → `cloning <repo>`, `git <cmd>` → `executing git <cmd>`
+- `gh <cmd>` → `executing gh <cmd>`
+- `swartch <args>` → `running swartch <args>`
+- `web_search` → `searching web for '<query>'`
+- `fetch_url` → `fetching <url>`
+- `run_shell` → `running <cmd>`
+
+## 4. Non-Interactive CLI & Benchmarks
+
+```bash
+# Single backend bench
+python3 scm/scripts/inference_engine.py --bench --bench-backends native_rust --report display
+
+# Full 3-way bench with display + json + html reports
+python3 scm/scripts/inference_engine.py --bench --suite tool_call --bench-backends all --llama-cpp-url http://127.0.0.1:8081/v1/chat/completions --report all
+
+# Direct single-backend prompt
+python3 scm/scripts/inference_engine.py --suite tool_call --backend native_rust --workdir ~/agentic_workspace/default -p "Read test.py and check git status"
+
+# Automated 3-way + dialogue benchmark harness
+python3 scm/scripts/benches/three_way_backend_bench.py --out /tmp/bench_3way_result.json
+
+# FFI C-ABI benchmark
+python3 scm/scripts/benches/ffi_bench.py --count 10 --prompt "Hello" --json
+```
