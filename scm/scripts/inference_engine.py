@@ -384,17 +384,19 @@ def prompt_dropdown(
                         raise KeyboardInterrupt
                     if ch == "\x1b":
                         # Distinguish bare Esc vs arrow/page escape sequence on unbuffered fd
-                        if _sel.select([fd], [], [], 0.03)[0]:
-                            seq = os.read(fd, 2).decode("utf-8", errors="ignore")
-                            if seq == "[A" and filtered:
+                        if _sel.select([fd], [], [], 0.15)[0]:
+                            b1 = os.read(fd, 1)
+                            b2 = os.read(fd, 1) if _sel.select([fd], [], [], 0.15)[0] else b""
+                            seq = (b1 + b2).decode("utf-8", errors="ignore")
+                            if seq in ("[A", "OA") and filtered:
                                 cursor = (cursor - 1) % len(filtered)
-                            elif seq == "[B" and filtered:
+                            elif seq in ("[B", "OB") and filtered:
                                 cursor = (cursor + 1) % len(filtered)
-                            elif seq == "[C" and filtered:
+                            elif seq in ("[C", "OC") and filtered:
                                 total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
                                 next_page = ((cursor // page_size) + 1) % total_pages
                                 cursor = min(next_page * page_size, len(filtered) - 1)
-                            elif seq == "[D" and filtered:
+                            elif seq in ("[D", "OD") and filtered:
                                 total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
                                 prev_page = ((cursor // page_size) - 1) % total_pages
                                 cursor = min(prev_page * page_size, len(filtered) - 1)
