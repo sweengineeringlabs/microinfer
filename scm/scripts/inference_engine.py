@@ -1103,6 +1103,33 @@ _GH_READ_PREFIXES = (
 )
 
 
+def _format_tool_action(name: str, args: dict) -> str:
+    """Return a concise human-readable description of a tool action."""
+    if name == "read_file":
+        return f"reading {args.get('path', '?')}"
+    if name == "write_file":
+        return f"writing {args.get('path', '?')}"
+    if name == "edit_file":
+        return f"editing {args.get('path', '?')}"
+    if name == "list_files":
+        return f"listing {args.get('path', '.')}"
+    if name == "git":
+        raw = str(args.get("args", "")).strip()
+        sub = raw.split(None, 1)[0] if raw else ""
+        if sub == "clone":
+            return f"cloning {raw[5:].strip()[:60]}"
+        if sub in ("pull", "fetch", "push", "commit", "checkout", "switch", "merge", "rebase"):
+            return f"git {raw[:60]}"
+        return f"executing git {raw[:60]}"
+    if name == "gh":
+        raw = str(args.get("args", "")).strip()
+        return f"executing gh {raw[:60]}"
+    if name == "run_shell":
+        cmd = str(args.get("command", "")).strip()
+        return f"running {cmd[:60]}"
+    return f"{name} {args}"
+
+
 def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
     if name == "run_shell":
         cmd = args.get("command", "")
@@ -1363,12 +1390,20 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
             args = fn.get("arguments", {})
             if isinstance(args, str):
                 args = json.loads(args or "{}")
-            if not quiet:
-                print(f"  {YELLOW}[tool: {name}]{RESET} {DIM}{args}{RESET}")
+            action = _format_tool_action(name, args)
+            tsp = None if quiet else Spinner(action)
+            if tsp is not None:
+                tsp.__enter__()
             try:
                 out = run_tool(workdir, name, args, policy="full")
             except Exception as e:
                 out = f"error: {e}"
+            finally:
+                if tsp is not None:
+                    tsp.stop()
+            if not quiet:
+                preview = out.splitlines()[0][:100] if out else "(ok)"
+                print(f"  {YELLOW}[doing]{RESET} {action} {DIM}-> {preview}{RESET}")
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc.get("id", "call_0"),
@@ -1512,7 +1547,8 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                 name = fn.get("name", "")
                 raw_args = fn.get("arguments", {})
                 tc_args = json.loads(raw_args or "{}") if isinstance(raw_args, str) else (raw_args or {})
-                ev_q.put(("delta", side, f"\n  [tool: {name}] {tc_args}\n"))
+                action = _format_tool_action(name, tc_args)
+                ev_q.put(("delta", side, f"\n  [doing] {action}\n"))
                 if name not in allowed:
                     out = f"error: tool '{name}' denied by policy '{policy}'"
                 else:
@@ -1637,7 +1673,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
             s = line.lstrip()
             if s.startswith(("Admin ->", "[handoff ", "[stopped", "[error")):
                 return (curses.color_pair(3 if is_left else 1)) | curses.A_BOLD
-            if s.startswith(("[tool:", "-> ")):
+            if s.startswith(("[tool:", "[doing]", "-> ")):
                 return curses.color_pair(3)
             if s.startswith("[") and f"{agent_a['name'] if is_left else agent_b['name']}>" in s:
                 return (curses.color_pair(1 if is_left else 2)) | curses.A_BOLD
