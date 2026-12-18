@@ -2066,10 +2066,54 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
             stdscr.move(rows - 1, min(cols - 1, len(prompt_str) + len(shown_in)))
             stdscr.refresh()
 
+        def _read_key() -> int:
+            ch = stdscr.getch()
+            if ch != 27:
+                return ch
+            # Peek briefly to distinguish bare Esc from CSI/SS3 escape sequences
+            # that ncurses leaves undecoded in xterm-256color application mode.
+            buf = []
+            deadline = time.time() + 0.04
+            while time.time() < deadline:
+                nx = stdscr.getch()
+                if nx == -1:
+                    time.sleep(0.005)
+                    continue
+                buf.append(nx)
+                if nx in (65, 66, 67, 68, 70, 72, 126):  # A B C D F H ~
+                    break
+                if len(buf) >= 5:
+                    break
+            if not buf:
+                return 27
+            if len(buf) == 2 and buf[0] in (91, 79):  # '[' or 'O'
+                code = buf[1]
+                if code == 65:
+                    return curses.KEY_UP
+                if code == 66:
+                    return curses.KEY_DOWN
+                if code == 67:
+                    return curses.KEY_RIGHT
+                if code == 68:
+                    return curses.KEY_LEFT
+                if code == 72:
+                    return curses.KEY_HOME
+                if code == 70:
+                    return curses.KEY_END
+            if buf == [91, 49, 126]:  # [1~
+                return curses.KEY_HOME
+            if buf == [91, 52, 126]:  # [4~
+                return curses.KEY_END
+            if buf == [91, 53, 126]:  # [5~
+                return curses.KEY_PPAGE
+            if buf == [91, 54, 126]:  # [6~
+                return curses.KEY_NPAGE
+            return -1
+
         def _poll_live_admin(cancel_ev: threading.Event) -> str | None:
             nonlocal input_buf
             while True:
-                ch = stdscr.getch()
+                ch = _read_key()
                 if ch == -1:
                     return None
                 if ch == 3:
@@ -2080,21 +2124,27 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     return "/stop"
                 if ch in (curses.KEY_PPAGE,):
                     _adjust_scroll(max(1, last_body_h - 2))
+                    _render()
                     continue
                 if ch in (curses.KEY_NPAGE,):
                     _adjust_scroll(-max(1, last_body_h - 2))
+                    _render()
                     continue
                 if ch == curses.KEY_UP:
                     _adjust_scroll(1)
+                    _render()
                     continue
                 if ch == curses.KEY_DOWN:
                     _adjust_scroll(-1)
+                    _render()
                     continue
                 if ch == curses.KEY_HOME:
                     _adjust_scroll(0, absolute="top")
+                    _render()
                     continue
                 if ch == curses.KEY_END:
                     _adjust_scroll(0, absolute="bottom")
+                    _render()
                     continue
                 if ch in (10, 13):
                     cmd = input_buf.strip()
@@ -2349,7 +2399,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 cmd = pending_admin_cmd
                 pending_admin_cmd = None
             else:
-                ch = stdscr.getch()
+                ch = _read_key()
                 if ch == -1:
                     time.sleep(0.03)
                     continue
