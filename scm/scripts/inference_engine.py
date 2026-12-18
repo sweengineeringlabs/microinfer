@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
 import sys
@@ -181,6 +182,90 @@ def find_infer_binary() -> str | None:
     if local_bin.is_file() and os.access(local_bin, os.X_OK):
         return str(local_bin)
     return None
+
+
+def find_llama_server_binary() -> str | None:
+    found = shutil.which("llama-server")
+    if found:
+        return found
+    for cand in (Path("/usr/local/lib/ollama/llama-server"), Path.home() / ".local" / "bin" / "llama-server"):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def probe_endpoint(url: str) -> str | None:
+    """Return model_id if an OpenAI-compatible server responds at `url`, else None."""
+    base = url.rsplit("/v1/", 1)[0]
+    try:
+        with urllib.request.urlopen(f"{base}/v1/models", timeout=0.35) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        items = data.get("data") or []
+        return items[0].get("id", "unknown") if items else "unknown"
+    except Exception:
+        return None
+
+
+def start_llama_server(gguf_path: Path, model_id: str, port: int = 8081, timeout: int | None = 0) -> str:
+    """Start `llama-server -m <gguf> --port <port> -c 4096` and wait for /health."""
+    llama_bin = find_llama_server_binary()
+    if not llama_bin:
+        raise RuntimeError(
+            f"llama-server binary not found on PATH or /usr/local/lib/ollama/llama-server; start manually:\n"
+            f"  llama-server -m {gguf_path} --port {port} -c 4096"
+        )
+    log_path = Path.home() / f"llama_server_{port}.log"
+    log_file = open(log_path, "ab")
+    proc = subprocess.Popen(
+        [llama_bin, "-m", str(gguf_path), "--port", str(port), "-c", "4096"],
+        stdin=subprocess.DEVNULL,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    log_file.close()
+    health_url = f"http://127.0.0.1:{port}/health"
+    chat_url = f"http://127.0.0.1:{port}/v1/chat/completions"
+    sp = Spinner(f"starting llama-server ({model_id}) on :{port}")
+    sp.__enter__()
+    wait_secs = timeout if (timeout and timeout > 0) else 600
+    deadline = time.time() + wait_secs
+    try:
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                tail = ""
+                try:
+                    tail = "\n".join(log_path.read_text(errors="replace").splitlines()[-10:])
+                except OSError:
+                    pass
+                raise RuntimeError(f"llama-server exited ({proc.returncode}); see {log_path}\n{tail}")
+            try:
+                with urllib.request.urlopen(health_url, timeout=1.0) as r:
+                    if r.status == 200:
+                        return chat_url
+            except Exception:
+                pass
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        proc.terminate()
+        raise
+    finally:
+        sp.stop()
+    raise RuntimeError(f"timed out waiting for {health_url}; see {log_path}")
+
+
+def _resolve_agentic_workspace(raw: str | None, default_name: str = "default") -> Path:
+    """Resolve workspace under ~/agentic_workspace/<name> (or explicit path) and auto-create."""
+    base = (Path.home() / "agentic_workspace").resolve()
+    val = (raw or "").strip()
+    if not val:
+        target = base / default_name
+    elif val.startswith(("~", "/")) or (len(val) > 1 and val[1] == ":"):
+        target = Path(val).expanduser().resolve()
+    else:
+        target = (base / val).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def _http_timeout(timeout: int | None) -> int | None:
@@ -487,7 +572,7 @@ def _select_task_suite(args, allow_back: bool = False) -> str | None:
         "Select task mode:",
         [
             ("chat / essay", "streaming multi-turn conversation"),
-            ("tool_call", "agentic loop with workspace tools (run_shell, read_file)"),
+            ("tool_call", "agentic loop with workspace tools (read/write/edit, git/gh, run_shell)"),
         ],
         default_idx=0,
         allow_back=allow_back,
@@ -583,9 +668,17 @@ def _pick_backend_and_endpoint(
             if live_infer
             else "no live server on :8080..:8085"
         )
+        llama_url = getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL
+        llama_live_model = probe_endpoint(llama_url)
+        llama_port = llama_url.split(":")[2].split("/")[0] if ":" in llama_url else "8081"
+        llama_detail = (
+            f":{llama_port}={llama_live_model}"
+            if llama_live_model
+            else f"not running on :{llama_port} (select to start llama-server)"
+        )
         options = [
             ("native_rust", native_detail),
-            ("llama_cpp", getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL),
+            ("llama_cpp", llama_detail),
             ("ollama", OLLAMA_URL),
         ]
         if allow_bench_team:
@@ -624,9 +717,29 @@ def _pick_backend_and_endpoint(
             return ("ollama", OLLAMA_URL, model)
 
         if picked == 1:
-            url = getattr(args, "llama_cpp_url", None) or LLAMA_CPP_URL
-            model = args.model or next((m for u, m in live_infer if u == url), DEFAULT_MODEL)
-            return ("llama_cpp", url, model)
+            url = llama_url
+            if llama_live_model:
+                model = args.model or llama_live_model
+                return ("llama_cpp", url, model)
+            local_ggufs = discover_local_ggufs()
+            if not local_ggufs:
+                print(f"{RED}error:{RESET} llama-server is not running on :{llama_port} and no GGUFs found in ~/models")
+                continue
+            g_idx = prompt_dropdown(
+                f"llama-server not running on :{llama_port} — select GGUF to start:",
+                [(mid, f"local GGUF ({p.stat().st_size / (1024 ** 3):.1f}G)") for mid, p in local_ggufs],
+                default_idx=0,
+                allow_back=True,
+            )
+            if g_idx is None:
+                continue
+            chosen_id, chosen_path = local_ggufs[g_idx]
+            try:
+                url = start_llama_server(chosen_path, chosen_id, int(llama_port), timeout=args.timeout)
+            except Exception as exc:
+                print(f"{RED}error:{RESET} {exc}")
+                continue
+            return ("llama_cpp", url, args.model or chosen_id)
 
         local_ggufs = discover_local_ggufs()
         local_by_id = {mid: path for mid, path in local_ggufs}
@@ -699,8 +812,8 @@ def _configure_team_agent(
         f"{role} tool access:",
         [
             ("none", "chat only (no file or shell access)"),
-            ("read_only", "read_file, list_files (sandboxed to workspace)"),
-            ("read_write", "read_file, write_file, edit_file, list_files (sandboxed)"),
+            ("read_only", "read_file, list_files, git/gh read (sandboxed to workspace)"),
+            ("read_write", "read_file, write_file, edit_file, list_files, git/gh (sandboxed)"),
             ("full", "read_write + run_shell (sandboxed to workspace)"),
         ],
         default_idx=1,
@@ -710,16 +823,18 @@ def _configure_team_agent(
         return None
     tool_policy = ["none", "read_only", "read_write", "full"][pol_idx]
 
-    default_ws = str(Path(args.workdir).resolve())
+    explicit_ws = getattr(args, "workdir", None)
+    default_ws = str(Path(explicit_ws).expanduser().resolve()) if explicit_ws else str((Path.home() / "agentic_workspace" / "default").resolve())
     workdir = Path(default_ws)
     if tool_policy != "none":
-        while True:
-            ws_in = input(f"\n{CYAN}{role} workspace path [default={default_ws}]>{RESET} ").strip()
-            candidate = Path(ws_in or default_ws).expanduser().resolve()
-            if candidate.is_dir():
-                workdir = candidate
-                break
-            print(f"{RED}error:{RESET} workspace directory does not exist: {candidate}")
+        ws_in = input(f"\n{CYAN}{role} workspace [default={default_ws} or folder in ~/agentic_workspace/]>{RESET} ").strip()
+        if ws_in:
+            workdir = _resolve_agentic_workspace(ws_in, "default")
+        elif explicit_ws:
+            workdir = Path(explicit_ws).expanduser().resolve()
+            workdir.mkdir(parents=True, exist_ok=True)
+        else:
+            workdir = _resolve_agentic_workspace(None, "default")
 
     return {
         "name": role,
@@ -964,11 +1079,51 @@ def safe_path(workdir: Path, rel: str) -> Path:
     return p
 
 
-def run_tool(workdir: Path, name: str, args: dict) -> str:
+_GIT_READ_SUBCMDS = {
+    "status", "log", "diff", "show", "branch", "tag", "rev-parse",
+    "remote", "ls-files", "blame", "describe", "shortlog",
+}
+_GH_READ_PREFIXES = (
+    ("status",),
+    ("repo", "view"),
+    ("repo", "list"),
+    ("issue", "list"),
+    ("issue", "view"),
+    ("issue", "status"),
+    ("pr", "list"),
+    ("pr", "view"),
+    ("pr", "status"),
+    ("pr", "diff"),
+    ("pr", "checks"),
+    ("run", "list"),
+    ("run", "view"),
+    ("release", "list"),
+    ("release", "view"),
+    ("search",),
+)
+
+
+def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
     if name == "run_shell":
         cmd = args.get("command", "")
         res = subprocess.run(cmd, shell=True, cwd=workdir, capture_output=True, text=True, timeout=30)
         return (res.stdout + res.stderr).strip() or f"(exit {res.returncode})"
+    if name in ("git", "gh"):
+        raw_args = args.get("args", "")
+        parts = shlex.split(raw_args) if isinstance(raw_args, str) else list(raw_args)
+        if not parts:
+            raise ValueError(f"{name} requires non-empty args")
+        if policy == "read_only":
+            if name == "git":
+                sub = next((p for p in parts if not p.startswith("-")), "")
+                if sub not in _GIT_READ_SUBCMDS or (sub in ("branch", "tag") and any(f in parts for f in ("-d", "-D", "--delete"))):
+                    raise ValueError(f"git '{sub}' denied under read_only policy")
+            else:
+                non_flags = tuple(p for p in parts if not p.startswith("-"))
+                if not any(non_flags[:len(pfx)] == pfx for pfx in _GH_READ_PREFIXES):
+                    raise ValueError(f"gh '{' '.join(non_flags[:2])}' denied under read_only policy")
+        res = subprocess.run([name, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=30)
+        return ((res.stdout + res.stderr).strip() or f"(exit {res.returncode})")[:8000]
     if name == "read_file":
         return safe_path(workdir, args["path"]).read_text(errors="replace")[:8000]
     if name == "write_file":
@@ -1056,14 +1211,38 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "git",
+            "description": "Run a git command inside the workspace (e.g. args='status -s' or 'diff').",
+            "parameters": {
+                "type": "object",
+                "properties": {"args": {"type": "string"}},
+                "required": ["args"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gh",
+            "description": "Run a GitHub CLI (gh) command inside the workspace (e.g. args='issue list' or 'pr view 12').",
+            "parameters": {
+                "type": "object",
+                "properties": {"args": {"type": "string"}},
+                "required": ["args"],
+            },
+        },
+    },
 ]
 
 
 TOOL_POLICIES: dict[str, list[str]] = {
     "none": [],
-    "read_only": ["read_file", "list_files"],
-    "read_write": ["read_file", "write_file", "edit_file", "list_files"],
-    "full": ["read_file", "write_file", "edit_file", "list_files", "run_shell"],
+    "read_only": ["read_file", "list_files", "git", "gh"],
+    "read_write": ["read_file", "write_file", "edit_file", "list_files", "git", "gh"],
+    "full": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "run_shell"],
 }
 
 
@@ -1187,7 +1366,7 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
             if not quiet:
                 print(f"  {YELLOW}[tool: {name}]{RESET} {DIM}{args}{RESET}")
             try:
-                out = run_tool(workdir, name, args)
+                out = run_tool(workdir, name, args, policy="full")
             except Exception as e:
                 out = f"error: {e}"
             messages.append({
@@ -1338,7 +1517,7 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                     out = f"error: tool '{name}' denied by policy '{policy}'"
                 else:
                     try:
-                        out = run_tool(workdir, name, tc_args)
+                        out = run_tool(workdir, name, tc_args, policy=policy)
                     except Exception as exc:
                         out = f"error: {exc}"
                 preview = out.splitlines()[0][:100] if out else "(ok)"
@@ -1438,6 +1617,21 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
         spin_b_t0: float | None = None
         spin_frames = Spinner.FRAMES
         pending_admin_cmd: str | None = None
+        mention_open = False
+        mention_idx = 0
+
+        def _mention_candidates() -> list[tuple[str, str]]:
+            all_opts = [
+                (f"@{agent_a['name']}", f"A [{agent_a.get('tool_policy', 'none')} | {agent_a['backend']}]"),
+                (f"@{agent_b['name']}", f"B [{agent_b.get('tool_policy', 'none')} | {agent_b['backend']}]"),
+                ("@all", "send to both agents in parallel"),
+            ]
+            tok = input_buf.rsplit(" ", 1)[-1] if " " in input_buf else input_buf
+            if tok.startswith("@"):
+                q = tok[1:].lower()
+                filtered = [(m, d) for m, d in all_opts if m[1:].lower().startswith(q)]
+                return filtered or all_opts
+            return all_opts
 
         def _pane_line_attr(line: str, is_left: bool) -> int:
             s = line.lstrip()
@@ -1528,6 +1722,18 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 prompt_str = f"Admin (Esc stop | {sp_ch} {dt_s:.1f}s)> "
             else:
                 prompt_str = "Admin> "
+            if mention_open and not busy:
+                cands = _mention_candidates()
+                sel_i = min(mention_idx, max(0, len(cands) - 1))
+                base_y = max(2, rows - 2 - len(cands))
+                for idx, (m_txt, m_desc) in enumerate(cands):
+                    y = base_y + idx
+                    if y >= rows - 2:
+                        break
+                    prefix = " > " if idx == sel_i else "   "
+                    line_s = f"{prefix}{m_txt:<16} {m_desc}".ljust(cols - 1)
+                    attr = (curses.color_pair(3) | curses.A_REVERSE | curses.A_BOLD) if idx == sel_i else curses.color_pair(1)
+                    stdscr.addnstr(y, 0, line_s, cols - 1, attr)
             shown_in = input_buf[-(max(1, cols - len(prompt_str) - 2)):]
             stdscr.addnstr(rows - 1, 0, prompt_str + shown_in, cols - 1, curses.color_pair(3) | curses.A_BOLD)
             stdscr.move(rows - 1, min(cols - 1, len(prompt_str) + len(shown_in)))
@@ -1762,14 +1968,46 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     continue
                 if ch == 3:
                     raise KeyboardInterrupt
+                if mention_open:
+                    cands = _mention_candidates()
+                    if ch == curses.KEY_UP:
+                        mention_idx = (mention_idx - 1) % len(cands)
+                        _render()
+                        continue
+                    if ch == curses.KEY_DOWN:
+                        mention_idx = (mention_idx + 1) % len(cands)
+                        _render()
+                        continue
+                    if ch == 27:
+                        mention_open = False
+                        _render()
+                        continue
+                    if ch in (9, 10, 13):
+                        chosen = cands[min(mention_idx, len(cands) - 1)][0]
+                        if " " in input_buf:
+                            head, _ = input_buf.rsplit(" ", 1)
+                            input_buf = f"{head} {chosen} "
+                        else:
+                            input_buf = f"{chosen} "
+                        mention_open = False
+                        _render()
+                        continue
                 if ch not in (10, 13):
                     if ch in (curses.KEY_BACKSPACE, 127, 8):
                         input_buf = input_buf[:-1]
+                        tok = input_buf.rsplit(" ", 1)[-1] if " " in input_buf else input_buf
+                        mention_open = tok.startswith("@")
+                        mention_idx = 0
                         _render()
                     elif 32 <= ch <= 126:
                         input_buf += chr(ch)
+                        tok = input_buf.rsplit(" ", 1)[-1] if " " in input_buf else input_buf
+                        mention_open = tok.startswith("@")
+                        if not mention_open:
+                            mention_idx = 0
                         _render()
                     continue
+                mention_open = False
                 cmd = input_buf.strip()
                 input_buf = ""
 
@@ -1808,18 +2046,18 @@ def main():
     ap.add_argument("--llama-cpp-url", help="URL for llama_cpp when benchmarking alongside native_rust")
     ap.add_argument("--url", help="Override endpoint URL")
     ap.add_argument("--model", help="Override model name")
-    ap.add_argument("--workdir", default=os.getcwd(), help="Workspace directory for tool_call mode")
+    ap.add_argument("--workdir", default=None, help="Workspace directory for tool_call mode (default: ~/agentic_workspace/default)")
     ap.add_argument("--max-tokens", type=int, default=4096)
     ap.add_argument("--timeout", type=int, default=0, help="Request timeout in seconds (0 = no timeout, default)")
     ap.add_argument("-p", "--prompt", action="append", help="Run prompt(s) non-interactively")
     args = ap.parse_args()
 
-    workdir = Path(args.workdir).resolve()
     while True:
         sel = select_mode(args)
         if sel[0] == "bench":
             _, suite, backends, urls, model, formats, prompts = sel
-            run_bench(suite, backends, urls, model, formats, prompts, workdir, args.max_tokens, args.timeout)
+            bench_ws = _resolve_agentic_workspace(args.workdir, "default")
+            run_bench(suite, backends, urls, model, formats, prompts, bench_ws, args.max_tokens, args.timeout)
             return
         if sel[0] == "team":
             _, team_style, agent_a, agent_b = sel
@@ -1829,6 +2067,18 @@ def main():
             return
 
         _, suite, backend, url, model = sel
+        if suite == "tool_call":
+            if args.workdir:
+                workdir = Path(args.workdir).expanduser().resolve()
+                workdir.mkdir(parents=True, exist_ok=True)
+            elif not args.prompt and sys.stdin.isatty():
+                default_ws = str((Path.home() / "agentic_workspace" / "default").resolve())
+                ws_in = input(f"\n{CYAN}Workspace [default={default_ws} or folder in ~/agentic_workspace/]>{RESET} ").strip()
+                workdir = _resolve_agentic_workspace(ws_in, "default")
+            else:
+                workdir = _resolve_agentic_workspace(None, "default")
+        else:
+            workdir = _resolve_agentic_workspace(args.workdir, "default") if args.workdir else Path.cwd()
         messages: list = []
 
         def _run_one(prompt_text: str):
