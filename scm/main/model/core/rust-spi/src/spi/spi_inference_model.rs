@@ -1,6 +1,7 @@
-use llmmodel_spi::layers::PoolingStrategy;
-use llmmodel_spi::model::{LanguageModel, LlmModel, OptProfile};
-use llmmodel_spi::tokenizer::{Tokenizer, TokenizerResult};
+use llmodel_llmodel_lib::layers::PoolingStrategy;
+use llmodel_llmodel_lib::loader::LoadedTokenizer;
+use llmodel_llmodel_lib::model::{LanguageModel, LlmModel, OptProfile};
+use llmodel_llmodel_lib::tokenizer::{Tokenizer, TokenizerResult};
 use microinfer_generation_api::{CompletionParams, ToolCallConstraint};
 use microinfer_generation_lib::{Generator, PrefixCacheEntry};
 use microinfer_model_api::{
@@ -21,7 +22,7 @@ use llmtensor_tensor_api::tensor_ops::{
 
 type LoadedParts<Ten> = (
     LlmModel<Ten>,
-    Box<dyn Tokenizer + Send + Sync>,
+    LoadedTokenizer,
     String,
     Option<String>,
     Option<u32>,
@@ -45,7 +46,7 @@ impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> From<(Loaded
     fn from(((model, tokenizer, model_id, chat_template, eos_token_id, bos_token_id, profile), cache): (LoadedParts<Ten>, C)) -> Self {
         Self {
             model,
-            tokenizer,
+            tokenizer: Box::new(tokenizer),
             model_id,
             chat_template,
             eos_token_id,
@@ -62,7 +63,7 @@ impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> SpiInference
         Generator::from_config(
             &self.model,
             self,
-            self.model.output.weight.clone(),
+            self.model.output_weight().clone(),
             0.0,
             self.eos_token_id,
             self.bos_token_id,
@@ -152,8 +153,7 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
         let input_data: Vec<f32> = token_ids.iter().map(|&t| t as f32).collect();
         let input_tensor = self
             .model
-            .output
-            .weight
+            .output_weight()
             .from_vec(FromVecTensorOpsRequest::new(input_data, vec![1, seq_len]))
             .map_err(|e| ModelError::Execution(e.to_string()))?
             .tensor()

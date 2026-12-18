@@ -28,8 +28,8 @@ microinfer-runtime-api = { path = "../../api" }
 microinfer-thread-config-api = { path = "../../../thread_config/api" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-llmmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmmodel-spi = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
+llmodel-llmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
+llmodel-llmodel-lib = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
 llmweights = { git = "https://github.com/sweengineeringlabs/llmweights", tag = "v0.17.0" }
 num_cpus = "1.16"
 axum = { version = "0.8", features = ["json"] }
@@ -64,6 +64,7 @@ ctor = "0.2"
 infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+llmodel-llmodel-cpu-spi = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
 
 [package.metadata.arch]
 package_kind = "spi"

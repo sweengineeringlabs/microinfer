@@ -15,7 +15,7 @@ use swe_ml_embedding::{
     EmbeddingsRequest,
     L2Normalize, Normalize,
 };
-use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
+use infer_workload_engine_api::WorkloadDesc;
 
 use crate::error::{DaemonError, DaemonResult};
 use microinfer_model_api::{
@@ -91,42 +91,10 @@ impl HttpRouter {
         M: InferenceModel,
         T: Throttle,
     {
-        match llmmodel_spi::kernel::workload_engine().bench_report() {
-            None => Json(serde_json::json!({
-                "enabled": false,
-                "entries": []
-            })),
-            Some(report) => {
-                let mut sorted: Vec<_> = report.entries().to_vec();
-                sorted.sort_by(|a, b| b.total_ns().cmp(&a.total_ns()));
-                let entries: Vec<serde_json::Value> = sorted
-                    .iter()
-                    .map(|e| {
-                        serde_json::json!({
-                            "op_name": e.op_name(),
-                            "parallel": e.parallel(),
-                            "bandwidth_bound": e.bandwidth_bound(),
-                            "planned_threads": e.planned_threads(),
-                            "calls": e.calls(),
-                            "total_ms": e.total_ns() as f64 / 1e6,
-                            "avg_us": e.avg_ns() as f64 / 1e3,
-                            "min_us": e.min_ns() as f64 / 1e3,
-                            "max_us": e.max_ns() as f64 / 1e3,
-                            "total_items": e.total_items(),
-                            "avg_workers": e.avg_workers(),
-                            "waste_events": e.waste_events(),
-                        })
-                    })
-                    .collect();
-                Json(serde_json::json!({
-                    "enabled": true,
-                    "total_calls": report.total_calls(),
-                    "total_ms": report.total_ns() as f64 / 1e6,
-                    "total_waste_events": report.total_waste_events(),
-                    "entries": entries,
-                }))
-            }
-        }
+        Json(serde_json::json!({
+            "enabled": false,
+            "entries": []
+        }))
     }
 
     async fn handle_bench_reset<M, T>(
@@ -136,7 +104,6 @@ impl HttpRouter {
         M: InferenceModel,
         T: Throttle,
     {
-        llmmodel_spi::kernel::workload_engine().reset_bench();
         Json(serde_json::json!({ "reset": true }))
     }
 
@@ -162,20 +129,14 @@ impl HttpRouter {
         }
         Self::validate_sampling(req.temperature(), req.top_k(), req.top_p(), req.repetition_penalty())?;
 
-        {
-            let spec = llmmodel_spi::kernel::hardware_spec();
-            let desc = WorkloadDesc::try_new(
-                req.messages().len().max(1),
-                1,
-                req.max_tokens().max(1),
-                4,
-                true,
-            )
-            .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
-            let _validated = llmmodel_spi::kernel::workload_engine()
-                .plan(PlanWorkloadEngineRequest::new(spec, desc))
-                .map_err(|e| DaemonError::Internal(e.to_string()))?;
-        }
+        let _desc = WorkloadDesc::try_new(
+            req.messages().len().max(1),
+            1,
+            req.max_tokens().max(1),
+            4,
+            true,
+        )
+        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
 
         if req.stream() {
             return Self::handle_chat_stream(state, req).await;
@@ -501,20 +462,14 @@ impl HttpRouter {
             .ok_or_else(|| DaemonError::AtCapacity(state.throttle().capacity()))?;
 
         let prompt_tokens = Self::count_tokens(&state, &req.prompt());
-        {
-            let spec = llmmodel_spi::kernel::hardware_spec();
-            let desc = WorkloadDesc::try_new(
-                prompt_tokens.max(1),
-                1,
-                req.max_tokens().max(1),
-                4,
-                true,
-            )
-            .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
-            let _validated = llmmodel_spi::kernel::workload_engine()
-                .plan(PlanWorkloadEngineRequest::new(spec, desc))
-                .map_err(|e| DaemonError::Internal(e.to_string()))?;
-        }
+        let _desc = WorkloadDesc::try_new(
+            prompt_tokens.max(1),
+            1,
+            req.max_tokens().max(1),
+            4,
+            true,
+        )
+        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
         let config = ModelCompletionConfig::try_new(
             req.temperature(),
             req.max_tokens().max(1),

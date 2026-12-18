@@ -7,41 +7,40 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::Args;
 
-use llmmodel_spi::gguf::GGUFFile;
+use llmodel_llmodel_lib::gguf::GGUFFile;
 use llmweights::{Download, EdgeHttpDownload};
-use llmmodel_spi::model::{
-    LanguageModel, ModelBuilderRegistry, OptProfile, convert_tensors,
-    gguf_config_to_model_config,
+use llmodel_llmodel_lib::model::{
+    GgufBridge, LanguageModel, ModelBuilderRegistry, OptProfile,
 };
 use microinfer_generation_api::CompletionParams;
 use microinfer_generation_lib::Generator;
-use llmmodel_spi::tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
+use llmodel_llmodel_lib::tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
 use llmtensor_tensor_api::tensor_ops::TensorOps;
 
 impl InferArgs {
 pub fn create_registry<Ten: TensorOps + 'static>() -> ModelBuilderRegistry<Ten> {
     let mut reg = ModelBuilderRegistry::new();
-    reg.register("llama", Box::new(llmmodel_spi::arch::llama::LlamaArch));
-    reg.register("mistral", Box::new(llmmodel_spi::arch::llama::LlamaArch));
-    reg.register("qwen2", Box::new(llmmodel_spi::arch::llama::LlamaArch));
-    reg.register("phi3", Box::new(llmmodel_spi::arch::llama::LlamaArch));
-    reg.register("gpt2", Box::new(llmmodel_spi::arch::gpt2::Gpt2Arch));
-    reg.register("", Box::new(llmmodel_spi::arch::gpt2::Gpt2Arch));
-    reg.register("falcon", Box::new(llmmodel_spi::arch::falcon::FalconArch));
-    reg.register("mixtral", Box::new(llmmodel_spi::arch::mixtral::MixtralArch));
-    reg.register("gemma2", Box::new(llmmodel_spi::arch::llama::LlamaArch));
-    reg.register("gemma3", Box::new(llmmodel_spi::arch::gemma3::Gemma3Arch));
-    reg.register("gemma3_text", Box::new(llmmodel_spi::arch::gemma3::Gemma3Arch));
-    reg.register("gemma4", Box::new(llmmodel_spi::arch::gemma4::Gemma4Arch));
-    reg.register("gemma4_text", Box::new(llmmodel_spi::arch::gemma4::Gemma4Arch));
-    reg.register("bert", Box::new(llmmodel_spi::arch::bert::BertArch));
-    reg.register("nomic-bert", Box::new(llmmodel_spi::arch::nomic_bert::NomicBertArch));
-    reg.register("qwen35", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
-    reg.register("qwen35moe", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
-    reg.register("qwen3_5", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
-    reg.register("qwen3_5_text", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
-    reg.register("qwen3_vl", Box::new(llmmodel_spi::arch::llama::LlamaArch));
-    reg.register("qwen3_vl_text", Box::new(llmmodel_spi::arch::llama::LlamaArch));
+    reg.register("llama", Box::new(llmodel_llmodel_lib::arch::llama::LlamaArch));
+    reg.register("mistral", Box::new(llmodel_llmodel_lib::arch::llama::LlamaArch));
+    reg.register("qwen2", Box::new(llmodel_llmodel_lib::arch::llama::LlamaArch));
+    reg.register("phi3", Box::new(llmodel_llmodel_lib::arch::llama::LlamaArch));
+    reg.register("gpt2", Box::new(llmodel_llmodel_lib::arch::gpt2::Gpt2Arch));
+    reg.register("", Box::new(llmodel_llmodel_lib::arch::gpt2::Gpt2Arch));
+    reg.register("falcon", Box::new(llmodel_llmodel_lib::arch::falcon::FalconArch));
+    reg.register("mixtral", Box::new(llmodel_llmodel_lib::arch::mixtral::MixtralArch));
+    reg.register("gemma2", Box::new(llmodel_llmodel_lib::arch::llama::LlamaArch));
+    reg.register("gemma3", Box::new(llmodel_llmodel_lib::arch::gemma3::Gemma3Arch));
+    reg.register("gemma3_text", Box::new(llmodel_llmodel_lib::arch::gemma3::Gemma3Arch));
+    reg.register("gemma4", Box::new(llmodel_llmodel_lib::arch::gemma4::Gemma4Arch));
+    reg.register("gemma4_text", Box::new(llmodel_llmodel_lib::arch::gemma4::Gemma4Arch));
+    reg.register("bert", Box::new(llmodel_llmodel_lib::arch::bert::BertArch));
+    reg.register("nomic-bert", Box::new(llmodel_llmodel_lib::arch::nomic_bert::NomicBertArch));
+    reg.register("qwen35", Box::new(llmodel_llmodel_lib::arch::qwen35::Qwen35Arch));
+    reg.register("qwen35moe", Box::new(llmodel_llmodel_lib::arch::qwen35::Qwen35Arch));
+    reg.register("qwen3_5", Box::new(llmodel_llmodel_lib::arch::qwen35::Qwen35Arch));
+    reg.register("qwen3_5_text", Box::new(llmodel_llmodel_lib::arch::qwen35::Qwen35Arch));
+    reg.register("qwen3_vl", Box::new(llmodel_llmodel_lib::arch::llama::LlamaArch));
+    reg.register("qwen3_vl_text", Box::new(llmodel_llmodel_lib::arch::llama::LlamaArch));
     reg
 }
 
@@ -415,7 +414,7 @@ pub fn run_generation<
 pub fn run_interactive<
     Ten: TensorOps,
     M: LanguageModel<Ten> + Sync,
-    T: llmmodel_spi::tokenizer::Tokenizer + Sync,
+    T: llmodel_llmodel_lib::tokenizer::Tokenizer + Sync,
     C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
 >(
     generator: &Generator<'_, Ten, M, T, C>,
@@ -573,12 +572,12 @@ where
     )
     .with_context(|| "Failed to parse config.json")?;
     let model_type = json_config["model_type"].as_str().unwrap_or("").to_string();
-    let config = llmmodel_spi::model::ModelConfig::from_json_value(&json_config)
+    let config = llmodel_llmodel_lib::model::ModelConfig::from_json_value(&json_config)
         .with_context(|| "Failed to parse model config")?;
     eprintln!(
         "  Config: arch={}, dim={}, layers={}, heads={}, vocab={}",
         if model_type.is_empty() { "gpt2" } else { &model_type },
-        config.dim, config.n_layers, config.n_heads, config.vocab_size
+        config.dim(), config.n_layers(), config.n_heads(), config.vocab_size()
     );
 
     eprintln!("  Loading SafeTensors weights...");
@@ -587,15 +586,19 @@ where
     eprintln!("  {} tensors loaded", weights.len());
 
     eprintln!("  Building model...");
-    let mut config = config;
-    config.architecture = model_type.clone();
+    let config = config;
     let registry = InferArgs::create_registry();
     let mut model = registry.build_model(&config, weights)
         .with_context(|| format!("Failed to build {} model", if model_type.is_empty() { "gpt2" } else { &model_type }))?;
     model.set_optimization_profile(profile);
 
     // Quantize all F32 linear layers to Q8_0 for reduced memory bandwidth
-    if !model.output.is_quantized() {
+    if matches!(
+        model.output_weight().dtype(),
+        llmtensor_tensor_api::DType::F32
+            | llmtensor_tensor_api::DType::F16
+            | llmtensor_tensor_api::DType::BF16
+    ) {
         match model.quantize_all_weights(None) {
             Ok(n) if n > 0 => eprintln!("  Quantized {} linear layers F32 -> Q8_0", n),
             Ok(_) => {}
@@ -625,7 +628,7 @@ where
     let (total_params, _) = model.parameter_count();
     eprintln!("  Model ready: {:.1}M params", total_params as f64 / 1e6);
 
-    let eos = config.eos_token_id.or_else(|| {
+    let eos = config.eos_token_id().or_else(|| {
         // Fall back to GPT-2 EOS if no eos_token_id in config (legacy GPT-2 models)
         if model_type.is_empty() || model_type == "gpt2" {
             Some(BpeTokenizer::GPT2_EOS_TOKEN_ID)
@@ -643,12 +646,12 @@ where
         InferArgs::run_generation(
             &model,
             &hf,
-            model.output.weight.clone(),
+            model.output_weight().clone(),
             args,
             batch_contents,
             eos,
-            config.bos_token_id,
-            config.chat_template.clone(),
+            config.bos_token_id(),
+            config.chat_template().map(str::to_string),
             profile,
             cache,
         )
@@ -659,12 +662,12 @@ where
         InferArgs::run_generation(
             &model,
             &bpe,
-            model.output.weight.clone(),
+            model.output_weight().clone(),
             args,
             batch_contents,
             eos,
-            config.bos_token_id,
-            config.chat_template.clone(),
+            config.bos_token_id(),
+            config.chat_template().map(str::to_string),
             profile,
             cache,
         )
@@ -687,18 +690,18 @@ pub fn run_gguf<
         .with_context(|| format!("Failed to parse GGUF: {}", gguf_path.display()))?;
     eprintln!(
         "  GGUF v{}, {} tensors",
-        gguf.version,
-        gguf.tensor_infos.len()
+        gguf.version(),
+        gguf.tensor_infos().len()
     );
 
     let gguf_config = gguf
         .to_model_config()
         .with_context(|| "Failed to extract model config from GGUF")?;
-    let config = gguf_config_to_model_config(&gguf_config)
+    let config = GgufBridge::gguf_config_to_model_config(&gguf_config)
         .with_context(|| "Failed to convert GGUF config to model config")?;
     eprintln!(
         "  arch={}, dim={}, layers={}, heads={}, vocab={}",
-        gguf_config.architecture, config.dim, config.n_layers, config.n_heads, config.vocab_size
+        gguf_config.architecture(), config.dim(), config.n_layers(), config.n_heads(), config.vocab_size()
     );
 
     let tokenizer = GgufTokenizer::from_gguf(&gguf)
@@ -707,43 +710,43 @@ pub fn run_gguf<
 
     eprintln!("  Loading tensors...");
     let is_qwen4_or_nemotron = matches!(
-        gguf_config.architecture.as_str(),
+        gguf_config.architecture(),
         "nemotron_h_moe" | "qwen4_exp" | "qwen4_moe"
     );
-    let is_gemma3 = gguf_config.architecture == "gemma3";
-    let is_gemma4 = gguf_config.global_head_dim.is_some() || gguf_config.layer_types.is_some();
-    let is_qwen35 = gguf_config.architecture == "qwen35" || gguf_config.architecture == "qwen35moe";
+    let is_gemma3 = gguf_config.architecture() == "gemma3";
+    let is_gemma4 = gguf_config.global_head_dim().is_some() || gguf_config.layer_types().is_some();
+    let is_qwen35 = gguf_config.architecture() == "qwen35" || gguf_config.architecture() == "qwen35moe";
     let tensors = if is_qwen4_or_nemotron {
         gguf.load_tensors_mmap(&seed, gguf_path)
-            .with_context(|| format!("Failed to mmap {} tensors", gguf_config.architecture))?
+            .with_context(|| format!("Failed to mmap {} tensors", gguf_config.architecture()))?
     } else if is_qwen35 {
-        gguf.load_and_remap_qwen35_mmap(&seed, gguf_path, config.n_layers)
+        gguf.load_and_remap_qwen35_mmap(&seed, gguf_path, config.n_layers())
             .with_context(|| "Failed to load/remap qwen35 tensors")?
     } else if is_gemma4 {
-        let loaded_tensors = gguf.load_and_remap_gemma4(gguf_path, config.n_layers)
+        let loaded_tensors = gguf.load_and_remap_gemma4(gguf_path, config.n_layers())
             .with_context(|| "Failed to load/remap gemma4 tensors")?;
-        convert_tensors(&seed, loaded_tensors)?
+        GgufBridge::convert_tensors(&seed, loaded_tensors)?
     } else if is_gemma3 {
-        let loaded_tensors = gguf.load_and_remap_gemma3(gguf_path, config.n_layers)
+        let loaded_tensors = gguf.load_and_remap_gemma3(gguf_path, config.n_layers())
             .with_context(|| "Failed to load/remap gemma3 tensors")?;
-        convert_tensors(&seed, loaded_tensors)?
+        GgufBridge::convert_tensors(&seed, loaded_tensors)?
     } else {
-        let loaded_tensors = gguf.load_and_remap(gguf_path, config.n_layers)
+        let loaded_tensors = gguf.load_and_remap(gguf_path, config.n_layers())
             .with_context(|| "Failed to load/remap tensors")?;
-        convert_tensors(&seed, loaded_tensors)?
+        GgufBridge::convert_tensors(&seed, loaded_tensors)?
     };
     eprintln!("  {} tensors loaded", tensors.len());
 
     eprintln!("  Building model...");
-    let mut config = config;
-    config.architecture = gguf_config.architecture.clone();
+    let config = config;
+    // config.architecture() is already set by gguf_config_to_model_config
     let registry = Self::create_registry();
     let mut model = if is_qwen4_or_nemotron {
         registry.build_model_preremapped(&config, tensors)
     } else {
         registry.build_model(&config, tensors)
     }
-    .with_context(|| format!("Failed to build {} model", config.architecture))?;
+    .with_context(|| format!("Failed to build {} model", config.architecture()))?;
     model.set_optimization_profile(profile);
 
     // Fuse Q+K+V projections in attention layers
@@ -762,8 +765,8 @@ pub fn run_gguf<
     let (total_params, _) = model.parameter_count();
     eprintln!("  Model ready: {:.1}M params", total_params as f64 / 1e6);
 
-    let chat_template = config.chat_template.clone().or_else(|| {
-        match config.architecture.as_str() {
+    let chat_template = config.chat_template().map(str::to_string).or_else(|| {
+        match config.architecture() {
             "gemma3" | "gemma3_text" => Some("<start_of_turn>".to_string()),
             "gemma4" | "gemma4_text" => Some("<|turn>".to_string()),
             "qwen2" | "qwen35" | "qwen4_exp" | "qwen4_moe" | "nemotron_h_moe" => {
@@ -780,8 +783,8 @@ pub fn run_gguf<
         seed,
         args,
         batch_contents,
-        config.eos_token_id,
-        config.bos_token_id,
+        config.eos_token_id(),
+        config.bos_token_id(),
         chat_template,
         profile,
         cache,

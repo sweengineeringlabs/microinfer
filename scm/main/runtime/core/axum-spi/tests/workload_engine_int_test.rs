@@ -1,31 +1,40 @@
-use std::sync::Once;
-
 use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
 use infer_hardware_spi::SpiHardwareSvc;
 use infer_workload_engine_api::{
-    BenchPolicy, ExecuteWorkloadEngineRequest, ExecutionPlan, PlanWorkloadEngineRequest,
-    ValidateWorkloadEngineRequest, WorkloadDesc, WorkloadEngine, WorkloadEngineBuilder,
-    WorkloadEngineSvc,
+    BenchPolicy, ExecuteWorkloadEngineRequest, ExecutionPlan, HardwareSpec,
+    PlanWorkloadEngineRequest, SimdTierCode, ValidateWorkloadEngineRequest, WorkloadDesc,
+    WorkloadEngine, WorkloadEngineBuilder, WorkloadEngineSvc,
 };
 use infer_workload_engine_std::StdWorkloadEngineSvc;
-use llmmodel_spi::kernel::LlmodelWorkloadClassifier;
+use llmodel_llmodel_cpu_spi::SpiWorkloadClassifier;
 
-static INIT: Once = Once::new();
-
-fn hw_spec() -> infer_workload_engine_api::HardwareSpec {
-    INIT.call_once(|| {
-        let profile = SpiHardwareSvc::builder(SpiHardwareSvc)
-            .build()
-            .probe_profile()
-            .unwrap();
-        llmmodel_spi::kernel::register_hardware_profile(profile);
-    });
-    llmmodel_spi::kernel::hardware_spec()
+fn hw_spec() -> HardwareSpec {
+    let p = SpiHardwareSvc::builder(SpiHardwareSvc)
+        .build()
+        .probe_profile()
+        .unwrap();
+    let simd = if cfg!(target_arch = "x86_64") {
+        SimdTierCode::Avx2
+    } else {
+        SimdTierCode::Scalar
+    };
+    HardwareSpec::try_new(
+        p.physical_cores(),
+        p.bw_saturated_threads(),
+        simd,
+        p.l1d_bytes(),
+        p.l2_bytes(),
+        p.cache_line_bytes(),
+        p.spin_iters(),
+        p.barrier_cost_ns(),
+        p.huge_pages_supported(),
+    )
+    .unwrap()
 }
 
 #[test]
 fn test_plan_int_happy() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier).build();
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
     let spec = hw_spec();
     let desc = WorkloadDesc::try_new(2, 16, 16, 4, false).unwrap();
     let resp = engine.plan(PlanWorkloadEngineRequest::new(spec, desc)).unwrap();
@@ -39,7 +48,7 @@ fn test_plan_zero_int_error() {
 
 #[test]
 fn test_plan_one_int_edge() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier).build();
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
     let spec = hw_spec();
     let desc = WorkloadDesc::try_new(1, 1, 1, 1, false).unwrap();
     let resp = engine.plan(PlanWorkloadEngineRequest::new(spec, desc)).unwrap();
@@ -48,7 +57,7 @@ fn test_plan_one_int_edge() {
 
 #[test]
 fn test_validate_int_happy() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier).build();
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
     let spec = hw_spec();
     let desc = WorkloadDesc::try_new(2, 16, 16, 4, false).unwrap();
     let plan = ExecutionPlan::try_new(true, false, 8, 4, 1, 1, 1, false).unwrap();
@@ -65,7 +74,7 @@ fn test_validate_invalid_int_error() {
 
 #[test]
 fn test_validate_one_int_edge() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier).build();
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
     let spec = hw_spec();
     let desc = WorkloadDesc::try_new(1, 1, 1, 1, true).unwrap();
     let plan = ExecutionPlan::try_new(true, false, 8, 4, 1, 1, 1, false).unwrap();
@@ -77,7 +86,7 @@ fn test_validate_one_int_edge() {
 
 #[test]
 fn test_execute_int_happy() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier)
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier)
         .with_bench_policy(BenchPolicy::Collect)
         .build();
     let spec = hw_spec();
@@ -97,7 +106,7 @@ fn test_execute_int_happy() {
 
 #[test]
 fn test_execute_zero_int_error() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier).build();
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
     let spec = hw_spec();
     let desc = WorkloadDesc::try_new(1, 16, 16, 4, false).unwrap();
     let validated = engine
@@ -113,7 +122,7 @@ fn test_execute_zero_int_error() {
 
 #[test]
 fn test_execute_one_int_edge() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier).build();
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
     let spec = hw_spec();
     let desc = WorkloadDesc::try_new(1, 4, 4, 4, false).unwrap();
     let validated = engine
@@ -131,7 +140,7 @@ fn test_execute_one_int_edge() {
 
 #[test]
 fn test_bench_report() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier)
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier)
         .with_bench_policy(BenchPolicy::Collect)
         .build();
     assert!(engine.bench_report().is_some());
@@ -139,7 +148,7 @@ fn test_bench_report() {
 
 #[test]
 fn test_reset_bench() {
-    let engine = StdWorkloadEngineSvc::builder(LlmodelWorkloadClassifier)
+    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier)
         .with_bench_policy(BenchPolicy::Collect)
         .build();
     engine.reset_bench();

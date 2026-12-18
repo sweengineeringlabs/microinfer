@@ -7,13 +7,13 @@ fn test_serve_int_happy() {
         let _ = s.serve(r);
     };
     let _: fn((
-        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmmodel_spi::model::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
+        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmodel_llmodel_lib::model::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
         fn(&microinfer_runtime_spi::AppConfig) -> Result<StubThrottle, microinfer_runtime_api::ServeError>,
         fn(),
     )) -> SpiInferenceServer<
         StubModel,
         StubThrottle,
-        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmmodel_spi::model::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
+        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmodel_llmodel_lib::model::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
         fn(&microinfer_runtime_spi::AppConfig) -> Result<StubThrottle, microinfer_runtime_api::ServeError>,
         fn(),
     > = SpiInferenceServer::from;

@@ -1859,9 +1859,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "llmmodel-api"
+name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#37469ed054702cf260d37b6482fa1c2ada5c14c3"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#70f0408f86ff53b786c74e2a6394892c054c67cb"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1869,9 +1869,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "llmmodel-spi"
+name = "llmodel-llmodel-cpu-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#37469ed054702cf260d37b6482fa1c2ada5c14c3"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#70f0408f86ff53b786c74e2a6394892c054c67cb"
+dependencies = [
+ "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-lib",
+]
+
+[[package]]
+name = "llmodel-llmodel-lib"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#70f0408f86ff53b786c74e2a6394892c054c67cb"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1883,7 +1893,7 @@ dependencies = [
  "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmlora-api",
- "llmmodel-api",
+ "llmodel-llmodel-api",
  "llmtensor-tensor-api",
  "llmweights",
  "log",
@@ -2095,8 +2105,8 @@ dependencies = [
 name = "microinfer-generation-handler"
 version = "0.1.0"
 dependencies = [
- "llmmodel-api",
- "llmmodel-spi",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "microinfer-generation-api",
  "microinfer-generation-spi",
@@ -2113,8 +2123,8 @@ dependencies = [
  "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "llmmodel-api",
- "llmmodel-spi",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "log",
  "microinfer-generation-api",
@@ -2131,9 +2141,10 @@ dependencies = [
  "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "llmmodel-api",
- "llmmodel-spi",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
+ "llmtensor-tensor-handler",
  "log",
  "microinfer-generation-api",
  "microinfer-generation-lib",
@@ -2154,8 +2165,8 @@ name = "microinfer-model-handler"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "llmmodel-api",
- "llmmodel-spi",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "llmtensor-tensor-handler",
  "microinfer-model-api",
@@ -2168,8 +2179,8 @@ name = "microinfer-model-spi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "llmmodel-api",
- "llmmodel-spi",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "microinfer-generation-api",
  "microinfer-generation-lib",
@@ -2220,8 +2231,8 @@ dependencies = [
  "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmlora-lib",
  "llmlora-multilora-spi",
- "llmmodel-api",
- "llmmodel-spi",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "llmtensor-tensor-handler",
  "microinfer-model-api",
@@ -2262,8 +2273,9 @@ dependencies = [
  "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "llmmodel-api",
- "llmmodel-spi",
+ "llmodel-llmodel-api",
+ "llmodel-llmodel-cpu-spi",
+ "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "llmweights",
  "log",

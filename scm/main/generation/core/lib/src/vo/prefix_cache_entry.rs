@@ -1,4 +1,4 @@
-use llmmodel_spi::layers::{KVCache, RecurrentSnapshot};
+use llmodel_llmodel_lib::layers::{KVCache, RecurrentSnapshot};
 use llmtensor_tensor_api::tensor_ops::TensorOps;
 
 /// Cached KV + recurrent state from a previous turn for prefix reuse.

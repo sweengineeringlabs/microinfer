@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use llmmodel_spi::model::OptProfile;
+use llmodel_llmodel_lib::model::OptProfile;
 
 use super::{LlmError, LlmTokenCallback};
 use crate::backend::{ModelBackend, ModelSource};

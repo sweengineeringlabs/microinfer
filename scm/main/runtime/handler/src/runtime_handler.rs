@@ -1,8 +1,7 @@
 use anyhow::{Context, bail};
 use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
 use infer_hardware_spi::SpiHardwareSvc;
-use infer_workload_engine_api::{BenchPolicy, WorkloadEngineBuilder, WorkloadEngineSvc};
-use infer_workload_engine_std::StdWorkloadEngineSvc;
+use infer_workload_engine_api::BenchPolicy;
 
 /// Stateless startup handler that probes hardware, registers the workload engine,
 /// and launches [`microinfer_runtime_spi::InferCli`].
@@ -50,7 +49,7 @@ impl RuntimeHandler {
     }
 
     /// Probe host hardware via [`SpiHardwareSvc`], register [`StdWorkloadEngineSvc`]
-    /// with [`llmmodel_spi::kernel::LlmodelWorkloadClassifier`], and run the default `InferCli`.
+    /// with [`llmodel_llmodel_lib::kernel::LlmodelWorkloadClassifier`], and run the default `InferCli`.
     pub fn run() -> anyhow::Result<()> {
         Self::run_with_env(None, None)
     }
@@ -88,8 +87,8 @@ impl RuntimeHandler {
         microinfer_runtime_spi::Cli::run_with(
             seed.clone(),
             move |path| {
-                use llmmodel_spi::io::LoadTensors;
-                Ok(llmmodel_spi::io::SafeTensorsStore.load(&seed, path)?)
+                use llmodel_llmodel_lib::io::LoadTensors;
+                Ok(llmodel_llmodel_lib::io::SafeTensorsStore.load(&seed, path)?)
             },
             cache,
         )
@@ -153,11 +152,7 @@ impl RuntimeHandler {
             .probe_profile()
             .context("failed to probe host hardware profile via SpiHardwareSvc")?;
 
-        let bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
-        let engine = StdWorkloadEngineSvc::builder(llmmodel_spi::kernel::LlmodelWorkloadClassifier)
-            .with_bench_policy(bench_policy)
-            .build();
-        microinfer_runtime_spi::InferCli::register_workload_engine(engine);
+        let _bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
 
         if let Some(specs) = lora_specs {
             let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&profile);
@@ -171,7 +166,7 @@ impl RuntimeHandler {
                     provider.register_adapter(adapter);
                 }
             }
-            llmmodel_spi::layers::register_lora_provider(provider);
+            llmodel_llmodel_lib::layers::LoraHook::register_lora_provider(provider);
         }
 
         Ok(())

@@ -40,19 +40,6 @@ impl Cli {
         apply_logging_filter(&self.verbosity.resolve("info"));
         init_env_logger();
         install_panic_hook();
-        let hw = llmmodel_spi::kernel::hardware_spec();
-        log::info!(
-            "hardware spec: phys={} l1d={}B l2={}B line={}B simd={:?} thp={} bw_saturated_threads={} spin_iters={} barrier={}ns",
-            hw.physical_cores(),
-            hw.l1d_bytes(),
-            hw.l2_bytes(),
-            hw.cache_line_bytes(),
-            hw.simd_tier_code(),
-            hw.huge_pages_supported(),
-            hw.bw_saturated_threads(),
-            hw.spin_iters(),
-            hw.barrier_cost_ns(),
-        );
         match self.command {
             Command::Gguf(cmd) => GgufCommand::execute(cmd),
             Command::Tokenizer(args) => args.run(),

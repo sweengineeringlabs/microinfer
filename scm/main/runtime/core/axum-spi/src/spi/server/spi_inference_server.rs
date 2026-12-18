@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
-use llmmodel_spi::model::OptProfile;
+use llmodel_llmodel_lib::model::OptProfile;
 use microinfer_model_api::InferenceModel;
 use microinfer_runtime_api::ServeError;
 use microinfer_runtime_api::server::{

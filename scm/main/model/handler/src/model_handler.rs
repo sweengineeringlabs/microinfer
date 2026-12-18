@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
-use llmmodel_spi::loader::{DefaultLoader, LoadModel};
-use llmmodel_spi::model::OptProfile;
+use llmodel_llmodel_lib::loader::{DefaultLoader, LoadModel};
+use llmodel_llmodel_lib::model::OptProfile;
 use llmtensor_tensor_api::pool::PoolOps;
 use llmtensor_tensor_handler::TensorHandler;
 use microinfer_model_api::InferenceModel;

@@ -4,7 +4,7 @@ use std::process;
 use anyhow::{Context, Result};
 use clap::Subcommand;
 
-use llmmodel_spi::gguf::{GGUFFile, GGUFValue, TensorStats};
+use llmodel_llmodel_lib::gguf::{GGUFFile, GGUFValue, TensorStats};
 
 #[derive(Subcommand)]
 pub enum GgufCommand {
@@ -96,13 +96,13 @@ impl GgufCommand {
         .with_context(|| "Cannot extract model config (missing architecture metadata)")?;
 
     let tensor_names: std::collections::HashSet<&str> = gguf
-        .tensor_infos
+        .tensor_infos()
         .iter()
-        .map(|t| t.name.as_str())
+        .map(|t| t.name())
         .collect();
 
-    let find_tensor = |name: &str| -> Option<&llmmodel_spi::gguf::GGUFTensorInfo> {
-        gguf.tensor_infos.iter().find(|t| t.name == name)
+    let find_tensor = |name: &str| -> Option<&llmodel_llmodel_lib::gguf::GGUFTensorInfo> {
+        gguf.tensor_infos().iter().find(|t| t.name() == name)
     };
 
     let mut fails = 0u32;
@@ -119,34 +119,34 @@ impl GgufCommand {
     }
 
     if let Some(info) = embd {
-        if info.dimensions.len() == 2 && info.dimensions[0] == config.dim {
+        if info.dimensions().len() == 2 && info.dimensions()[0] == config.dim() {
             println!(
                 "PASS  token_embd.weight shape [{}x{}] matches dim={}",
-                info.dimensions[0], info.dimensions[1], config.dim
+                info.dimensions()[0], info.dimensions()[1], config.dim()
             );
             passes += 1;
         } else {
             println!(
                 "FAIL  token_embd.weight shape {:?} — expected dim[0]={}",
-                info.dimensions, config.dim
+                info.dimensions(), config.dim()
             );
             fails += 1;
         }
     }
 
     if let Some(info) = embd {
-        if info.dimensions.len() == 2 {
-            let embd_vocab = info.dimensions[1];
-            if embd_vocab == config.vocab_size {
+        if info.dimensions().len() == 2 {
+            let embd_vocab = info.dimensions()[1];
+            if embd_vocab == config.vocab_size() {
                 println!(
                     "PASS  vocab_size={} matches token_embd.weight[1]",
-                    config.vocab_size
+                    config.vocab_size()
                 );
                 passes += 1;
             } else {
                 println!(
                     "FAIL  vocab_size={} != token_embd.weight[1]={}",
-                    config.vocab_size, embd_vocab
+                    config.vocab_size(), embd_vocab
                 );
                 fails += 1;
             }
@@ -163,26 +163,26 @@ impl GgufCommand {
     }
 
     if let Some(info) = output {
-        if info.dimensions.len() == 2
-            && info.dimensions[0] == config.dim
-            && info.dimensions[1] == config.vocab_size
+        if info.dimensions().len() == 2
+            && info.dimensions()[0] == config.dim()
+            && info.dimensions()[1] == config.vocab_size()
         {
             println!(
                 "PASS  output.weight shape [{}x{}]",
-                info.dimensions[0], info.dimensions[1]
+                info.dimensions()[0], info.dimensions()[1]
             );
             passes += 1;
         } else {
             println!(
                 "FAIL  output.weight shape {:?} — expected [{}x{}]",
-                info.dimensions, config.dim, config.vocab_size
+                info.dimensions(), config.dim(), config.vocab_size()
             );
             fails += 1;
         }
     }
 
     let mut layer_ok = true;
-    for layer in 0..config.n_layers {
+    for layer in 0..config.n_layers() {
         for suffix in LAYER_SUFFIXES {
             let name = format!("blk.{layer}.{suffix}");
             if !tensor_names.contains(name.as_str()) {
@@ -195,22 +195,22 @@ impl GgufCommand {
     if layer_ok {
         println!(
             "PASS  all layer tensors present for {} layers ({} suffixes each)",
-            config.n_layers,
+            config.n_layers(),
             LAYER_SUFFIXES.len()
         );
         passes += 1;
     }
 
     let mut dim_ok = true;
-    for layer in 0..config.n_layers {
+    for layer in 0..config.n_layers() {
         for suffix in &["attn_q.weight", "attn_output.weight"] {
             let name = format!("blk.{layer}.{suffix}");
             if let Some(info) = find_tensor(&name) {
-                if info.dimensions.is_empty() || info.dimensions[0] != config.dim {
+                if info.dimensions().is_empty() || info.dimensions()[0] != config.dim() {
                     println!(
                         "FAIL  {name} dim[0]={} != embedding_dim={}",
-                        info.dimensions.first().unwrap_or(&0),
-                        config.dim
+                        info.dimensions().first().unwrap_or(&0),
+                        config.dim()
                     );
                     fails += 1;
                     dim_ok = false;
@@ -238,28 +238,28 @@ impl GgufCommand {
             let gguf = GGUFFile::parse_header(path)
                 .with_context(|| format!("Failed to parse GGUF: {}", path.display()))?;
 
-            println!("GGUF version:  {}", gguf.version);
-            println!("Tensor count:  {}", gguf.tensor_infos.len());
-            println!("Data offset:   {}", gguf.data_offset);
+            println!("GGUF version:  {}", gguf.version());
+            println!("Tensor count:  {}", gguf.tensor_infos().len());
+            println!("Data offset:   {}", gguf.data_offset());
 
             match gguf.to_model_config() {
                 Ok(config) => {
-                    println!("Architecture:  {}", config.architecture);
-                    println!("Dimensions:    {}", config.dim);
-                    println!("Hidden dim:    {}", config.hidden_dim);
-                    println!("Layers:        {}", config.n_layers);
-                    println!("Heads:         {}", config.n_heads);
-                    if let Some(kv) = config.n_kv_heads {
+                    println!("Architecture:  {}", config.architecture());
+                    println!("Dimensions:    {}", config.dim());
+                    println!("Hidden dim:    {}", config.hidden_dim());
+                    println!("Layers:        {}", config.n_layers());
+                    println!("Heads:         {}", config.n_heads());
+                    if let Some(kv) = config.n_kv_heads() {
                         println!("KV heads:      {kv}");
                     }
-                    println!("Vocab size:    {}", config.vocab_size);
-                    println!("Max seq len:   {}", config.max_seq_len);
-                    println!("Norm eps:      {}", config.norm_eps);
-                    println!("RoPE theta:    {}", config.rope_theta);
-                    if let Some(hd) = config.head_dim {
+                    println!("Vocab size:    {}", config.vocab_size());
+                    println!("Max seq len:   {}", config.max_seq_len());
+                    println!("Norm eps:      {}", config.norm_eps());
+                    println!("RoPE theta:    {}", config.rope_theta());
+                    if let Some(hd) = config.head_dim() {
                         println!("Head dim:      {hd}");
                     }
-                    if let Some(sw) = config.sliding_window {
+                    if let Some(sw) = config.sliding_window() {
                         println!("Sliding win:   {sw}");
                     }
                 }
@@ -274,15 +274,15 @@ impl GgufCommand {
                 .with_context(|| format!("Failed to parse GGUF: {}", path.display()))?;
 
             if let Some(filter_key) = key {
-                match gguf.metadata.get(filter_key) {
+                match gguf.metadata().get(filter_key) {
                     Some(val) => println!("{filter_key} = {}", Self::format_gguf_value(val)),
                     None => eprintln!("Key not found: {filter_key}"),
                 }
             } else {
-                let mut keys: Vec<&String> = gguf.metadata.keys().collect();
+                let mut keys: Vec<&String> = gguf.metadata().keys().collect();
                 keys.sort();
                 for k in keys {
-                    println!("{k} = {}", Self::format_gguf_value(&gguf.metadata[k]));
+                    println!("{k} = {}", Self::format_gguf_value(&gguf.metadata()[k]));
                 }
             }
         }
@@ -299,12 +299,12 @@ impl GgufCommand {
             let need_data = *stats || head.is_some();
 
             let filtered: Vec<_> = gguf
-                .tensor_infos
+                .tensor_infos()
                 .iter()
                 .filter(|t| {
                     filter
                         .as_ref()
-                        .map_or(true, |pat| t.name.contains(pat.as_str()))
+                        .map_or(true, |pat| t.name().contains(pat.as_str()))
                 })
                 .collect();
 
@@ -312,17 +312,17 @@ impl GgufCommand {
             for info in &filtered {
                 println!(
                     "{:<60} {:?}  {:?}  offset={}",
-                    info.name, info.ggml_type, info.dimensions, info.offset
+                    info.name(), info.ggml_type(), info.dimensions(), info.offset()
                 );
 
                 if need_data {
-                    match GGUFFile::read_tensor_f32(path, info, gguf.data_offset) {
+                    match GGUFFile::read_tensor_f32(path, info, gguf.data_offset()) {
                         Ok(values) => {
                             if *stats {
                                 if let Some(s) = TensorStats::compute(&values) {
                                     println!(
                                         "  stats: min={:.6} max={:.6} mean={:.6} std={:.6} n={}",
-                                        s.min, s.max, s.mean, s.std, s.n_elements
+                                        s.min(), s.max(), s.mean(), s.std(), s.n_elements()
                                     );
                                 }
                             }

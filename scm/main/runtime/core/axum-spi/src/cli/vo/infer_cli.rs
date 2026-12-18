@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 use crate::backend::{ModelBackend, ModelSource, ModelSpec};
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
-use llmmodel_spi::model::OptProfile;
+use llmodel_llmodel_lib::model::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
 
 use crate::vo::{
@@ -315,13 +315,12 @@ mod tests {
 }
 
 impl InferCli {
-    /// Register the process-wide [`WorkloadEngine`] implementation in `llmodel`.
+    /// Register the process-wide [`WorkloadEngine`] implementation (retained for compatibility).
     pub fn register_workload_engine<
         T: infer_workload_engine_api::WorkloadEngine + Send + Sync + 'static,
     >(
-        engine: T,
+        _engine: T,
     ) {
-        llmmodel_spi::kernel::register_workload_engine(engine);
     }
 }
 

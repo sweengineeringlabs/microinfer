@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use llmmodel_spi::tokenizer::{BpeTokenizer, ByteTokenizer, GgufTokenizer, HFTokenizer};
+use llmodel_llmodel_lib::tokenizer::{BpeTokenizer, ByteTokenizer, GgufTokenizer, HFTokenizer};
 
 use super::tokenizer_args::TokenizerArgs;
 use super::tokenizer_command::TokenizerCommand;
@@ -32,7 +32,7 @@ impl Backend {
     pub fn run(&self, command: &TokenizerCommand) -> Result<()> {
         if let Some(path) = &self.gguf {
             eprintln!("Loading GGUF tokenizer from {}", path.display());
-            let gguf_file = llmmodel_spi::gguf::GGUFFile::parse_header(path)
+            let gguf_file = llmodel_llmodel_lib::gguf::GGUFFile::parse_header(path)
                 .with_context(|| format!("Failed to parse GGUF file: {}", path.display()))?;
             let tok = GgufTokenizer::from_gguf(&gguf_file)
                 .with_context(|| "Failed to build GGUF tokenizer")?;

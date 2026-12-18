@@ -1,9 +1,9 @@
 use std::time::Instant;
 
-use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
-use llmmodel_spi::layers::{KVCache, RecurrentSnapshot};
-use llmmodel_spi::model::{LanguageModel, NgramDrafter, TokenDrafter};
-use llmmodel_spi::tokenizer::Tokenizer;
+use infer_workload_engine_api::WorkloadDesc;
+use llmodel_llmodel_lib::layers::{KVCache, RecurrentSnapshot};
+use llmodel_llmodel_lib::model::{LanguageModel, NgramDrafter, TokenDrafter};
+use llmodel_llmodel_lib::tokenizer::Tokenizer;
 use llmtensor_tensor_api::tensor_ops::{
     FromVecTensorOpsRequest, TensorOps, ToVecTensorOpsRequest,
 };
@@ -328,12 +328,8 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         }
         let mut cache = self.make_cache()?;
         let vocab_size = self.model.vocab_size().max(1);
-        let spec = llmmodel_spi::kernel::hardware_spec();
-        let desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
+        let _desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
             .map_err(GenerationError::Generation)?;
-        let _validated = llmmodel_spi::kernel::workload_engine()
-            .plan(PlanWorkloadEngineRequest::new(spec, desc))
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
         let v = self.model.vocab_size();
         let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
         let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
@@ -414,12 +410,8 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         }
         let mut cache = self.make_cache()?;
         let vocab_size = self.model.vocab_size().max(1);
-        let spec = llmmodel_spi::kernel::hardware_spec();
-        let desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
+        let _desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
             .map_err(GenerationError::Generation)?;
-        let _validated = llmmodel_spi::kernel::workload_engine()
-            .plan(PlanWorkloadEngineRequest::new(spec, desc))
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
         let v = self.model.vocab_size();
         let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
         let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
@@ -615,7 +607,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         while generated < max_tokens {
             self.check_deadline()?;
             let remaining = max_tokens - generated;
-            let room = max_seq.saturating_sub(cache.current_len + 1);
+            let room = max_seq.saturating_sub(cache.current_len() + 1);
             let k_cap = draft_k.min(remaining.saturating_sub(1)).min(room);
             let draft = if k_cap > 0 {
                 drafter.draft(tokens, k_cap).map_err(|e| GenerationError::Backend(Box::new(e)))?
@@ -635,7 +627,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             }
 
             let m = draft.len();
-            let base_cache_len = cache.current_len;
+            let base_cache_len = cache.current_len();
             let mut batch_ids = Vec::with_capacity(1 + m);
             batch_ids.push(next_token as f32);
             for &d in &draft {
@@ -806,7 +798,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
 
             for _ in 1..max_tokens {
                 self.check_deadline()?;
-                if finished.iter().all(|&f| f) || cache.current_len >= max_seq {
+                if finished.iter().all(|&f| f) || cache.current_len() >= max_seq {
                     break;
                 }
                 let step_data: Vec<f32> = last_tokens.iter().map(|&t| t as f32).collect();
@@ -970,9 +962,9 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
                     reuse_start = lcp;
                     log::info!("[kv-reuse] hybrid KV+SSM full hit {}/{} tokens", lcp, prompt_len);
                 } else if let Some(snap) = entry_snap {
-                    if lcp >= snap.seq_len && snap.seq_len > 0 && snap.seq_len < prompt_len {
+                    if lcp >= snap.seq_len() && snap.seq_len() > 0 && snap.seq_len() < prompt_len {
                         c.restore_recurrent(snap);
-                        reuse_start = c.current_len;
+                        reuse_start = c.current_len();
                         log::info!("[kv-reuse] hybrid KV+SSM prompt-checkpoint hit {}/{} tokens", reuse_start, prompt_len);
                     } else {
                         log::info!(
@@ -980,7 +972,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
                             lcp,
                             entry_tokens.len(),
                             prompt_len,
-                            snap.seq_len,
+                            snap.seq_len(),
                             c.has_recurrent_state()
                         );
                         c.reset();

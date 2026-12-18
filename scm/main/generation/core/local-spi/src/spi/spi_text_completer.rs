@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use llmtensor_tensor_api::tensor_ops::TensorOps;
-use llmmodel_spi::model::{LanguageModel, OptProfile};
-use llmmodel_spi::tokenizer::Tokenizer;
+use llmodel_llmodel_lib::model::{LanguageModel, OptProfile};
+use llmodel_llmodel_lib::tokenizer::Tokenizer;
 use microinfer_generation_api::{
     CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
     CompleteTextCompleterRequest, CompleteTextCompleterResponse,
