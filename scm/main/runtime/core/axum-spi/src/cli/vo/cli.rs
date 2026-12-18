@@ -20,35 +20,34 @@ pub struct Cli {
 
 impl Cli {
     /// Parse and dispatch `mictl` with handler-injected SafeTensors loader and prefix cache.
-    pub fn run_with<FLoad, C>(load_tensors: FLoad, cache: C) -> Result<()>
+    pub fn run_with<Ten, FLoad, C>(seed: Ten, load_tensors: FLoad, cache: C) -> Result<()>
     where
-        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, swe_ml_tensor::Tensor>>,
-        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+        Ten: llmtensor_tensor_api::tensor_ops::TensorOps + 'static,
+        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, Ten>>,
+        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
     {
         let cli = <Self as Parser>::parse();
-        cli.dispatch_with(load_tensors, cache)
+        cli.dispatch_with(seed, load_tensors, cache)
     }
 
     /// Dispatch a parsed `Cli` with handler-injected SafeTensors loader and prefix cache.
-    pub fn dispatch_with<FLoad, C>(self, load_tensors: FLoad, cache: C) -> Result<()>
+    pub fn dispatch_with<Ten, FLoad, C>(self, seed: Ten, load_tensors: FLoad, cache: C) -> Result<()>
     where
-        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, swe_ml_tensor::Tensor>>,
-        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+        Ten: llmtensor_tensor_api::tensor_ops::TensorOps + 'static,
+        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, Ten>>,
+        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
     {
         apply_logging_filter(&self.verbosity.resolve("info"));
         init_env_logger();
         install_panic_hook();
-        let hw = llmmodel_kernel::hardware_profile();
+        let hw = llmmodel_spi::kernel::hardware_spec();
         log::info!(
-            "hardware profile: phys={} logical={} numa={} l1d={}B l2={}B l3={}B line={}B simd={} thp={} bw_saturated_threads={} spin_iters={} barrier={}ns",
+            "hardware spec: phys={} l1d={}B l2={}B line={}B simd={:?} thp={} bw_saturated_threads={} spin_iters={} barrier={}ns",
             hw.physical_cores(),
-            hw.logical_cores(),
-            hw.numa_nodes(),
             hw.l1d_bytes(),
             hw.l2_bytes(),
-            hw.l3_bytes(),
             hw.cache_line_bytes(),
-            hw.simd_tier().tier(),
+            hw.simd_tier_code(),
             hw.huge_pages_supported(),
             hw.bw_saturated_threads(),
             hw.spin_iters(),
@@ -57,7 +56,7 @@ impl Cli {
         match self.command {
             Command::Gguf(cmd) => GgufCommand::execute(cmd),
             Command::Tokenizer(args) => args.run(),
-            Command::Infer(args) => args.run_with(load_tensors, cache),
+            Command::Infer(args) => args.run_with(seed, load_tensors, cache),
             Command::Load(args) => args.run(),
         }
     }

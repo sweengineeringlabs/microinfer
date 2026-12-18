@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use llmmodel_model::OptProfile;
+use llmmodel_spi::model::OptProfile;
 
 use super::{LlmError, LlmTokenCallback};
 use crate::backend::{ModelBackend, ModelSource};
@@ -37,16 +37,12 @@ impl FfiApi {
             let profile = match loaded.app().runtime().opt_profile() {
                 "optimized" => OptProfile::Optimized,
                 "baseline" => OptProfile::Baseline,
-                "aggressive" => OptProfile::Aggressive,
+                "aggressive" => OptProfile::Optimized,
                 other => {
                     log::error!("llminference_init: unknown [runtime].opt_profile '{}'", other);
                     return Err(LlmError::InvalidInput);
                 }
             };
-            profile.apply().map_err(|e| {
-                log::error!("llminference_init: profile.apply failed: {}", e);
-                LlmError::LoadFailed
-            })?;
 
             let handle = match loaded.app().model().backend() {
                 ModelBackend::NativeRust => {

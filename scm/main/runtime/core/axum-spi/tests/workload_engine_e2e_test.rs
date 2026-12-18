@@ -8,7 +8,7 @@ use infer_workload_engine_api::{
     WorkloadEngineSvc,
 };
 use infer_workload_engine_std::StdWorkloadEngineSvc;
-use llmmodel_kernel::LlmodelWorkloadClassifier;
+use llmmodel_spi::kernel::LlmodelWorkloadClassifier;
 
 static INIT: Once = Once::new();
 
@@ -18,9 +18,9 @@ fn hw_spec() -> infer_workload_engine_api::HardwareSpec {
             .build()
             .probe_profile()
             .unwrap();
-        llmmodel_kernel::register_hardware_profile(profile);
+        llmmodel_spi::kernel::register_hardware_profile(profile);
     });
-    llmmodel_kernel::hardware_spec()
+    llmmodel_spi::kernel::hardware_spec()
 }
 
 #[test]

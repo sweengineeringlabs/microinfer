@@ -4,7 +4,7 @@ use std::process;
 use anyhow::{Context, Result};
 use clap::Subcommand;
 
-use llmmodel_gguf::{GGUFFile, GGUFValue, TensorStats};
+use llmmodel_spi::gguf::{GGUFFile, GGUFValue, TensorStats};
 
 #[derive(Subcommand)]
 pub enum GgufCommand {
@@ -101,7 +101,7 @@ impl GgufCommand {
         .map(|t| t.name.as_str())
         .collect();
 
-    let find_tensor = |name: &str| -> Option<&llmmodel_gguf::GGUFTensorInfo> {
+    let find_tensor = |name: &str| -> Option<&llmmodel_spi::gguf::GGUFTensorInfo> {
         gguf.tensor_infos.iter().find(|t| t.name == name)
     };
 

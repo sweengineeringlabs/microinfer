@@ -1,7 +1,8 @@
 use std::sync::Mutex;
 
-use llmmodel_model::{LanguageModel, OptProfile};
-use llmmodel_tokenizer::Tokenizer;
+use llmtensor_tensor_api::tensor_ops::TensorOps;
+use llmmodel_spi::model::{LanguageModel, OptProfile};
+use llmmodel_spi::tokenizer::Tokenizer;
 use microinfer_generation_api::{
     CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
     CompleteTextCompleterRequest, CompleteTextCompleterResponse,
@@ -13,24 +14,26 @@ use microinfer_generation_lib::Generator;
 
 use crate::vo::PrefixCacheSlot;
 
-pub(crate) struct CompleterState<'a> {
-    model: &'a (dyn LanguageModel + Sync + 'a),
+pub(crate) struct CompleterState<'a, Ten: TensorOps> {
+    model: &'a (dyn LanguageModel<Ten> + Sync + 'a),
     tokenizer: &'a (dyn Tokenizer + Sync + 'a),
+    seed: Ten,
     profile: OptProfile,
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
     chat_template: Option<String>,
-    prefix_cache: Option<PrefixCacheSlot>,
-    generator: Option<Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a, PrefixCacheSlot>>,
+    prefix_cache: Option<PrefixCacheSlot<Ten>>,
+    generator: Option<Generator<'a, Ten, dyn LanguageModel<Ten> + Sync + 'a, dyn Tokenizer + Sync + 'a, PrefixCacheSlot<Ten>>>,
 }
 
-impl<'a> CompleterState<'a> {
-    fn generator(&mut self) -> &Generator<'a, dyn LanguageModel + Sync + 'a, dyn Tokenizer + Sync + 'a, PrefixCacheSlot> {
+impl<'a, Ten: TensorOps> CompleterState<'a, Ten> {
+    fn generator(&mut self) -> &Generator<'a, Ten, dyn LanguageModel<Ten> + Sync + 'a, dyn Tokenizer + Sync + 'a, PrefixCacheSlot<Ten>> {
         if self.generator.is_none() {
             let _ = self.profile;
             self.generator = Some(Generator::from_config(
                 self.model,
                 self.tokenizer,
+                self.seed.clone(),
                 0.0,
                 self.eos_token_id,
                 self.bos_token_id,
@@ -44,33 +47,36 @@ impl<'a> CompleterState<'a> {
 }
 
 /// SPI [`TextCompleter`] backed by [`Generator`].
-pub struct SpiTextCompleter<'a>(Mutex<CompleterState<'a>>);
+pub struct SpiTextCompleter<'a, Ten: TensorOps>(Mutex<CompleterState<'a, Ten>>);
 
-impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
+impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync, T: Tokenizer + Sync>
     From<(
         &'a M,
         &'a T,
+        Ten,
         OptProfile,
         Option<u32>,
         Option<u32>,
         Option<String>,
-    )> for SpiTextCompleter<'a>
+    )> for SpiTextCompleter<'a, Ten>
 {
     fn from(
-        (model, tokenizer, profile, eos_token_id, bos_token_id, chat_template): (
+        (model, tokenizer, seed, profile, eos_token_id, bos_token_id, chat_template): (
             &'a M,
             &'a T,
+            Ten,
             OptProfile,
             Option<u32>,
             Option<u32>,
             Option<String>,
         ),
     ) -> Self {
-        let model_dyn: &'a (dyn LanguageModel + Sync) = model;
+        let model_dyn: &'a (dyn LanguageModel<Ten> + Sync) = model;
         let tokenizer_dyn: &'a (dyn Tokenizer + Sync) = tokenizer;
         Self(Mutex::new(CompleterState {
             model: model_dyn,
             tokenizer: tokenizer_dyn,
+            seed,
             profile,
             eos_token_id,
             bos_token_id,
@@ -81,33 +87,36 @@ impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
     }
 }
 
-impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
+impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync, T: Tokenizer + Sync>
     From<(
         &'a M,
         &'a T,
+        Ten,
         OptProfile,
         Option<u32>,
         Option<u32>,
         Option<String>,
-        Option<PrefixCacheSlot>,
-    )> for SpiTextCompleter<'a>
+        Option<PrefixCacheSlot<Ten>>,
+    )> for SpiTextCompleter<'a, Ten>
 {
     fn from(
-        (model, tokenizer, profile, eos_token_id, bos_token_id, chat_template, prefix_cache): (
+        (model, tokenizer, seed, profile, eos_token_id, bos_token_id, chat_template, prefix_cache): (
             &'a M,
             &'a T,
+            Ten,
             OptProfile,
             Option<u32>,
             Option<u32>,
             Option<String>,
-            Option<PrefixCacheSlot>,
+            Option<PrefixCacheSlot<Ten>>,
         ),
     ) -> Self {
-        let model_dyn: &'a (dyn LanguageModel + Sync) = model;
+        let model_dyn: &'a (dyn LanguageModel<Ten> + Sync) = model;
         let tokenizer_dyn: &'a (dyn Tokenizer + Sync) = tokenizer;
         Self(Mutex::new(CompleterState {
             model: model_dyn,
             tokenizer: tokenizer_dyn,
+            seed,
             profile,
             eos_token_id,
             bos_token_id,
@@ -118,7 +127,7 @@ impl<'a, M: LanguageModel + Sync, T: Tokenizer + Sync>
     }
 }
 
-impl<'a> TextCompleter for SpiTextCompleter<'a> {
+impl<'a, Ten: TensorOps> TextCompleter for SpiTextCompleter<'a, Ten> {
     fn complete(
         &self,
         req: CompleteTextCompleterRequest<'_>,

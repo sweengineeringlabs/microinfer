@@ -1,6 +1,6 @@
-use llmmodel_layers::PoolingStrategy;
-use llmmodel_model::{LanguageModel, LlmModel, OptProfile};
-use llmmodel_tokenizer::{Tokenizer, TokenizerResult};
+use llmmodel_spi::layers::PoolingStrategy;
+use llmmodel_spi::model::{LanguageModel, LlmModel, OptProfile};
+use llmmodel_spi::tokenizer::{Tokenizer, TokenizerResult};
 use microinfer_generation_api::{CompletionParams, ToolCallConstraint};
 use microinfer_generation_lib::{Generator, PrefixCacheEntry};
 use microinfer_model_api::{
@@ -15,10 +15,12 @@ use microinfer_model_api::{
     ModelIdInferenceModelResponse, PoolingMode,
 };
 use microinfer_prefix_cache_api::PrefixCache;
-use swe_ml_tensor::{DType, Tensor, f32_vec_to_bytes};
+use llmtensor_tensor_api::tensor_ops::{
+    FromVecTensorOpsRequest, TensorOps, ToVecTensorOpsRequest,
+};
 
-type LoadedParts = (
-    LlmModel,
+type LoadedParts<Ten> = (
+    LlmModel<Ten>,
     Box<dyn Tokenizer + Send + Sync>,
     String,
     Option<String>,
@@ -28,8 +30,8 @@ type LoadedParts = (
 );
 
 /// Native Rust inference model implementation of [`InferenceModel`].
-pub struct SpiInferenceModel<C: PrefixCache<PrefixCacheEntry> + Clone> {
-    model: LlmModel,
+pub struct SpiInferenceModel<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> {
+    model: LlmModel<Ten>,
     tokenizer: Box<dyn Tokenizer + Send + Sync>,
     model_id: String,
     chat_template: Option<String>,
@@ -39,8 +41,8 @@ pub struct SpiInferenceModel<C: PrefixCache<PrefixCacheEntry> + Clone> {
     prefix_cache: C,
 }
 
-impl<C: PrefixCache<PrefixCacheEntry> + Clone> From<(LoadedParts, C)> for SpiInferenceModel<C> {
-    fn from(((model, tokenizer, model_id, chat_template, eos_token_id, bos_token_id, profile), cache): (LoadedParts, C)) -> Self {
+impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> From<(LoadedParts<Ten>, C)> for SpiInferenceModel<Ten, C> {
+    fn from(((model, tokenizer, model_id, chat_template, eos_token_id, bos_token_id, profile), cache): (LoadedParts<Ten>, C)) -> Self {
         Self {
             model,
             tokenizer,
@@ -54,12 +56,13 @@ impl<C: PrefixCache<PrefixCacheEntry> + Clone> From<(LoadedParts, C)> for SpiInf
     }
 }
 
-impl<C: PrefixCache<PrefixCacheEntry> + Clone> SpiInferenceModel<C> {
-    fn generator(&self) -> Generator<'_, LlmModel, Self, C> {
+impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> SpiInferenceModel<Ten, C> {
+    fn generator(&self) -> Generator<'_, Ten, LlmModel<Ten>, Self, C> {
         let _ = self.profile;
         Generator::from_config(
             &self.model,
             self,
+            self.model.output.weight.clone(),
             0.0,
             self.eos_token_id,
             self.bos_token_id,
@@ -88,7 +91,7 @@ impl<C: PrefixCache<PrefixCacheEntry> + Clone> SpiInferenceModel<C> {
     }
 }
 
-impl<C: PrefixCache<PrefixCacheEntry> + Clone> Tokenizer for SpiInferenceModel<C> {
+impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> Tokenizer for SpiInferenceModel<Ten, C> {
     fn encode(&self, text: &str) -> TokenizerResult<Vec<u32>> {
         self.tokenizer.encode(text)
     }
@@ -106,7 +109,7 @@ impl<C: PrefixCache<PrefixCacheEntry> + Clone> Tokenizer for SpiInferenceModel<C
     }
 }
 
-impl<C: PrefixCache<PrefixCacheEntry> + Clone + 'static> InferenceModel for SpiInferenceModel<C> {
+impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + 'static> InferenceModel for SpiInferenceModel<Ten, C> {
     fn model_id(
         &self,
         _req: ModelIdInferenceModelRequest,
@@ -147,12 +150,24 @@ impl<C: PrefixCache<PrefixCacheEntry> + Clone + 'static> InferenceModel for SpiI
         let token_ids = req.token_ids();
         let seq_len = token_ids.len();
         let input_data: Vec<f32> = token_ids.iter().map(|&t| t as f32).collect();
-        let input_tensor = Tensor::new(f32_vec_to_bytes(input_data), vec![1, seq_len], DType::F32);
+        let input_tensor = self
+            .model
+            .output
+            .weight
+            .from_vec(FromVecTensorOpsRequest::new(input_data, vec![1, seq_len]))
+            .map_err(|e| ModelError::Execution(e.to_string()))?
+            .tensor()
+            .clone();
         let out = self
             .model
             .embed(&input_tensor, strategy)
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(EmbedInferenceModelResponse::new(out.iter().collect()))
+        let out_vec = out
+            .to_vec(ToVecTensorOpsRequest::new())
+            .map_err(|e| ModelError::Execution(e.to_string()))?
+            .values()
+            .to_vec();
+        Ok(EmbedInferenceModelResponse::new(out_vec))
     }
 
     fn complete(

@@ -1,14 +1,15 @@
-use llmmodel_layers::{KVCache, RecurrentSnapshot};
+use llmmodel_spi::layers::{KVCache, RecurrentSnapshot};
+use llmtensor_tensor_api::tensor_ops::TensorOps;
 
 /// Cached KV + recurrent state from a previous turn for prefix reuse.
-pub struct PrefixCacheEntry {
-    cache: KVCache,
+pub struct PrefixCacheEntry<T: TensorOps> {
+    cache: KVCache<T>,
     prompt_snapshot: Option<RecurrentSnapshot>,
 }
 
-impl PrefixCacheEntry {
+impl<T: TensorOps> PrefixCacheEntry<T> {
     /// Create a cached prefix entry from KV cache and optional recurrent snapshot.
-    pub fn new(cache: KVCache, prompt_snapshot: Option<RecurrentSnapshot>) -> Self {
+    pub fn new(cache: KVCache<T>, prompt_snapshot: Option<RecurrentSnapshot>) -> Self {
         Self {
             cache,
             prompt_snapshot,
@@ -16,7 +17,7 @@ impl PrefixCacheEntry {
     }
 
     /// Consume the entry into `(cache, prompt_snapshot)`.
-    pub fn into_parts(self) -> (KVCache, Option<RecurrentSnapshot>) {
+    pub fn into_parts(self) -> (KVCache<T>, Option<RecurrentSnapshot>) {
         (self.cache, self.prompt_snapshot)
     }
 }

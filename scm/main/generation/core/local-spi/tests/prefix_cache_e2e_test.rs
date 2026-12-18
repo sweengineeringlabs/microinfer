@@ -1,4 +1,4 @@
-use llmmodel_layers::KVCache;
+use llmmodel_spi::layers::KVCache;
 use microinfer_generation_lib::PrefixCacheEntry;
 use microinfer_generation_spi::PrefixCacheSlot;
 use microinfer_prefix_cache_api::{

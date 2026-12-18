@@ -1,10 +1,12 @@
 use std::time::Instant;
 
 use infer_workload_engine_api::{PlanWorkloadEngineRequest, WorkloadDesc, WorkloadEngine};
-use llmmodel_layers::{KVCache, RecurrentSnapshot};
-use llmmodel_model::{LanguageModel, NgramDrafter, TokenDrafter};
-use llmmodel_tokenizer::Tokenizer;
-use swe_ml_tensor::{DType, Tensor, f32_vec_to_bytes};
+use llmmodel_spi::layers::{KVCache, RecurrentSnapshot};
+use llmmodel_spi::model::{LanguageModel, NgramDrafter, TokenDrafter};
+use llmmodel_spi::tokenizer::Tokenizer;
+use llmtensor_tensor_api::tensor_ops::{
+    FromVecTensorOpsRequest, TensorOps, ToVecTensorOpsRequest,
+};
 
 use microinfer_generation_api::{CompletionParams, GenerationError, GenerationResult, ToolCallConstraint};
 use microinfer_prefix_cache_api::{
@@ -15,9 +17,10 @@ use super::{PrefixCacheEntry, SamplingBuffer, TemplateSegment};
 ///
 /// Supports greedy/sampling generation, streaming output, beam search, and
 /// chat template application.
-pub struct Generator<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> {
+pub struct Generator<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> {
     model: &'a M,
     tokenizer: &'a T,
+    seed: Ten,
     temperature: f32,
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
@@ -38,15 +41,17 @@ pub struct Generator<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync +
     tool_constraint: Option<ToolCallConstraint>,
 }
 
-impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> Generator<'a, M, T, C> {
+impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> Generator<'a, Ten, M, T, C> {
     pub fn new(
         model: &'a M,
         tokenizer: &'a T,
+        seed: Ten,
         temperature: f32,
     ) -> Self {
         Self {
             model,
             tokenizer,
+            seed,
             temperature,
             eos_token_id: None,
             bos_token_id: None,
@@ -68,6 +73,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
     pub fn from_config(
         model: &'a M,
         tokenizer: &'a T,
+        seed: Ten,
         temperature: f32,
         eos_token_id: Option<u32>,
         bos_token_id: Option<u32>,
@@ -78,6 +84,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
         Self {
             model,
             tokenizer,
+            seed,
             temperature,
             eos_token_id,
             bos_token_id,
@@ -99,6 +106,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
         Self {
             model: self.model,
             tokenizer: self.tokenizer,
+            seed: self.seed.clone(),
             temperature: params.temperature(),
             eos_token_id: self.eos_token_id,
             bos_token_id: self.bos_token_id,
@@ -217,39 +225,55 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
         }
     }
 
-    fn make_cache(&self) -> KVCache {
+    fn make_cache(&self) -> GenerationResult<KVCache<Ten>> {
         let max_seq = self.model.max_sequence_length();
         let effective = match self.context_len_override {
             Some(n) => n.min(max_seq),
             None => max_seq,
         };
-        self.model.build_kv_cache(effective)
+        self.model
+            .build_kv_cache(&self.seed, effective)
+            .map_err(|e| GenerationError::Backend(Box::new(e)))
     }
 
-    fn prefill(&self, tokens: &[u32], cache: &mut KVCache) -> GenerationResult<Vec<f32>> {
+    fn prefill(&self, tokens: &[u32], cache: &mut KVCache<Ten>) -> GenerationResult<Vec<f32>> {
         let seq_len = tokens.len();
         let input_data: Vec<f32> = tokens.iter().map(|&t| t as f32).collect();
-        let input_bytes = f32_vec_to_bytes(input_data);
-        let input = Tensor::new(input_bytes, vec![1, seq_len], DType::F32);
+        let input = self
+            .seed
+            .from_vec(FromVecTensorOpsRequest::new(input_data, vec![1, seq_len]))
+            .map_err(|e| GenerationError::Backend(Box::new(e)))?
+            .tensor()
+            .clone();
 
         let logits = self.model.forward_last_logits_with_cache(&input, cache).map_err(|e| GenerationError::Backend(Box::new(e)))?;
         cache.advance(seq_len);
 
-        let logits_data = logits.to_vec();
+        let logits_resp = logits
+            .to_vec(ToVecTensorOpsRequest::new())
+            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+        let logits_data = logits_resp.values();
         let vocab_size = self.model.vocab_size();
         let start = logits_data.len().saturating_sub(vocab_size);
         Ok(logits_data[start..start + vocab_size].to_vec())
     }
 
-    fn decode_step(&self, token: u32, cache: &mut KVCache) -> GenerationResult<Vec<f32>> {
-        let input_val = token as f32;
-        let input_bytes = input_val.to_ne_bytes().to_vec();
-        let input = Tensor::new(input_bytes, vec![1, 1], DType::F32);
+    fn decode_step(&self, token: u32, cache: &mut KVCache<Ten>) -> GenerationResult<Vec<f32>> {
+        let input = self
+            .seed
+            .from_vec(FromVecTensorOpsRequest::new(vec![token as f32], vec![1, 1]))
+            .map_err(|e| GenerationError::Backend(Box::new(e)))?
+            .tensor()
+            .clone();
 
         let logits = self.model.forward_with_cache(&input, cache).map_err(|e| GenerationError::Backend(Box::new(e)))?;
         cache.advance(1);
 
-        Ok(logits.to_vec())
+        Ok(logits
+            .to_vec(ToVecTensorOpsRequest::new())
+            .map_err(|e| GenerationError::Backend(Box::new(e)))?
+            .values()
+            .to_vec())
     }
 
     /// Validate sampling parameters before generation.
@@ -302,12 +326,12 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
         if let Some(bos) = self.bos_token_id {
             tokens.insert(0, bos);
         }
-        let mut cache = self.make_cache();
+        let mut cache = self.make_cache()?;
         let vocab_size = self.model.vocab_size().max(1);
-        let spec = llmmodel_kernel::hardware_spec();
+        let spec = llmmodel_spi::kernel::hardware_spec();
         let desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
             .map_err(GenerationError::Generation)?;
-        let _validated = llmmodel_kernel::workload_engine()
+        let _validated = llmmodel_spi::kernel::workload_engine()
             .plan(PlanWorkloadEngineRequest::new(spec, desc))
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
         let v = self.model.vocab_size();
@@ -388,12 +412,12 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
         if let Some(bos) = self.bos_token_id {
             tokens.insert(0, bos);
         }
-        let mut cache = self.make_cache();
+        let mut cache = self.make_cache()?;
         let vocab_size = self.model.vocab_size().max(1);
-        let spec = llmmodel_kernel::hardware_spec();
+        let spec = llmmodel_spi::kernel::hardware_spec();
         let desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
             .map_err(GenerationError::Generation)?;
-        let _validated = llmmodel_kernel::workload_engine()
+        let _validated = llmmodel_spi::kernel::workload_engine()
             .plan(PlanWorkloadEngineRequest::new(spec, desc))
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
         let v = self.model.vocab_size();
@@ -467,7 +491,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
             .tokenizer
             .encode(prompt)
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        let mut cache = self.make_cache();
+        let mut cache = self.make_cache()?;
 
         let logits = self.prefill(&prompt_tokens, &mut cache)?;
         let log_probs = SamplingBuffer::compute_log_probs(&logits);
@@ -578,7 +602,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
         max_tokens: usize,
         ngram_size: usize,
         draft_k: usize,
-        cache: &mut KVCache,
+        cache: &mut KVCache<Ten>,
     ) -> GenerationResult<()> {
         let mut drafter = NgramDrafter::new(ngram_size);
         let vocab_size = self.model.vocab_size();
@@ -617,10 +641,18 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
             for &d in &draft {
                 batch_ids.push(d as f32);
             }
-            let input = Tensor::new(f32_vec_to_bytes(batch_ids), vec![1, 1 + m], DType::F32);
+            let input = self
+                .seed
+                .from_vec(FromVecTensorOpsRequest::new(batch_ids, vec![1, 1 + m]))
+                .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                .tensor()
+                .clone();
             let logits = self.model.forward_with_cache(&input, cache).map_err(|e| GenerationError::Backend(Box::new(e)))?;
             cache.advance(1 + m);
-            let logits_data = logits.to_vec();
+            let logits_resp = logits
+                .to_vec(ToVecTensorOpsRequest::new())
+                .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+            let logits_data = logits_resp.values();
 
             let mut rejected = false;
             let mut hit_eos = false;
@@ -723,12 +755,14 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
 
             let b = indices.len();
             let mut cache = KVCache::new_batched(
+                &self.seed,
                 self.model.num_layers(),
                 max_seq,
                 self.model.head_dim(),
                 self.model.num_kv_heads(),
                 b,
-            );
+            )
+            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
 
             // Batched prefill: [B, prompt_len]
             let mut prefill_data = Vec::with_capacity(b * prompt_len);
@@ -737,17 +771,21 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
                     prefill_data.push(t as f32);
                 }
             }
-            let prefill_t = Tensor::new(
-                f32_vec_to_bytes(prefill_data),
-                vec![b, prompt_len],
-                DType::F32,
-            );
+            let prefill_t = self
+                .seed
+                .from_vec(FromVecTensorOpsRequest::new(prefill_data, vec![b, prompt_len]))
+                .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                .tensor()
+                .clone();
             let logits = self
                 .model
                 .forward_with_cache(&prefill_t, &mut cache)
                 .map_err(|e| GenerationError::Backend(Box::new(e)))?;
             cache.advance(prompt_len);
-            let logits_data = logits.to_vec();
+            let logits_resp = logits
+                .to_vec(ToVecTensorOpsRequest::new())
+                .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+            let logits_data = logits_resp.values();
 
             let mut seqs: Vec<Vec<u32>> = indices.iter().map(|&i| encoded[i].clone()).collect();
             let mut finished = vec![max_tokens == 0; b];
@@ -772,13 +810,21 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
                     break;
                 }
                 let step_data: Vec<f32> = last_tokens.iter().map(|&t| t as f32).collect();
-                let step_t = Tensor::new(f32_vec_to_bytes(step_data), vec![b, 1], DType::F32);
+                let step_t = self
+                    .seed
+                    .from_vec(FromVecTensorOpsRequest::new(step_data, vec![b, 1]))
+                    .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                    .tensor()
+                    .clone();
                 let step_logits = self
                     .model
                     .forward_with_cache(&step_t, &mut cache)
                     .map_err(|e| GenerationError::Backend(Box::new(e)))?;
                 cache.advance(1);
-                let step_vec = step_logits.to_vec();
+                let step_resp = step_logits
+                    .to_vec(ToVecTensorOpsRequest::new())
+                    .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+                let step_vec = step_resp.values();
 
                 for slot in 0..b {
                     if !finished[slot] {
@@ -951,10 +997,10 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
                 }
                 c
             } else {
-                self.make_cache()
+                self.make_cache()?
             }
         } else {
-            self.make_cache()
+            self.make_cache()?
         };
 
         let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
@@ -1008,14 +1054,17 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
         let total_seq = embeddings.shape()[1];
 
-        let mut cache = self.make_cache();
+        let mut cache = self.make_cache()?;
         let logits = self
             .model
             .forward_embeddings_with_cache(&embeddings, &mut cache)
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
         cache.advance(total_seq);
 
-        let logits_data = logits.to_vec();
+        let logits_resp = logits
+            .to_vec(ToVecTensorOpsRequest::new())
+            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+        let logits_data = logits_resp.values();
         let vocab_size = self.model.vocab_size();
         let start = (total_seq - 1) * vocab_size;
         let last_logits = logits_data[start..start + vocab_size].to_vec();
@@ -1028,7 +1077,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
         &self,
         mut tokens: Vec<u32>,
         last_logits: Vec<f32>,
-        mut cache: KVCache,
+        mut cache: KVCache<Ten>,
         prompt_snapshot: Option<RecurrentSnapshot>,
         prompt_len: usize,
         max_tokens: usize,
@@ -1126,7 +1175,7 @@ impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: Pref
     }
 }
 
-impl<'a, M: LanguageModel + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> Generator<'a, M, T, C> {
+impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> Generator<'a, Ten, M, T, C> {
     /// Apply per-request sampling parameters to this Generator's fields.
     ///
     /// Called at the start of each `TextCompleter` method. Model-level

@@ -91,7 +91,7 @@ impl HttpRouter {
         M: InferenceModel,
         T: Throttle,
     {
-        match llmmodel_kernel::workload_engine().bench_report() {
+        match llmmodel_spi::kernel::workload_engine().bench_report() {
             None => Json(serde_json::json!({
                 "enabled": false,
                 "entries": []
@@ -136,7 +136,7 @@ impl HttpRouter {
         M: InferenceModel,
         T: Throttle,
     {
-        llmmodel_kernel::workload_engine().reset_bench();
+        llmmodel_spi::kernel::workload_engine().reset_bench();
         Json(serde_json::json!({ "reset": true }))
     }
 
@@ -163,7 +163,7 @@ impl HttpRouter {
         Self::validate_sampling(req.temperature(), req.top_k(), req.top_p(), req.repetition_penalty())?;
 
         {
-            let spec = llmmodel_kernel::hardware_spec();
+            let spec = llmmodel_spi::kernel::hardware_spec();
             let desc = WorkloadDesc::try_new(
                 req.messages().len().max(1),
                 1,
@@ -172,7 +172,7 @@ impl HttpRouter {
                 true,
             )
             .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
-            let _validated = llmmodel_kernel::workload_engine()
+            let _validated = llmmodel_spi::kernel::workload_engine()
                 .plan(PlanWorkloadEngineRequest::new(spec, desc))
                 .map_err(|e| DaemonError::Internal(e.to_string()))?;
         }
@@ -502,7 +502,7 @@ impl HttpRouter {
 
         let prompt_tokens = Self::count_tokens(&state, &req.prompt());
         {
-            let spec = llmmodel_kernel::hardware_spec();
+            let spec = llmmodel_spi::kernel::hardware_spec();
             let desc = WorkloadDesc::try_new(
                 prompt_tokens.max(1),
                 1,
@@ -511,7 +511,7 @@ impl HttpRouter {
                 true,
             )
             .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
-            let _validated = llmmodel_kernel::workload_engine()
+            let _validated = llmmodel_spi::kernel::workload_engine()
                 .plan(PlanWorkloadEngineRequest::new(spec, desc))
                 .map_err(|e| DaemonError::Internal(e.to_string()))?;
         }

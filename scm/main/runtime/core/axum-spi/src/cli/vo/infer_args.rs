@@ -7,41 +7,41 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::Args;
 
-use llmmodel_gguf::GGUFFile;
+use llmmodel_spi::gguf::GGUFFile;
 use llmweights::{Download, EdgeHttpDownload};
-use llmmodel_model::{
+use llmmodel_spi::model::{
     LanguageModel, ModelBuilderRegistry, OptProfile, convert_tensors,
     gguf_config_to_model_config,
 };
 use microinfer_generation_api::CompletionParams;
 use microinfer_generation_lib::Generator;
-use llmmodel_tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
-use swe_ml_tensor::Tensor;
+use llmmodel_spi::tokenizer::{BpeTokenizer, GgufTokenizer, HFTokenizer, Tokenizer};
+use llmtensor_tensor_api::tensor_ops::TensorOps;
 
 impl InferArgs {
-pub fn create_registry() -> ModelBuilderRegistry {
+pub fn create_registry<Ten: TensorOps + 'static>() -> ModelBuilderRegistry<Ten> {
     let mut reg = ModelBuilderRegistry::new();
-    reg.register("llama", Box::new(llmmodel_arch_llama::LlamaArch));
-    reg.register("mistral", Box::new(llmmodel_arch_llama::LlamaArch));
-    reg.register("qwen2", Box::new(llmmodel_arch_llama::LlamaArch));
-    reg.register("phi3", Box::new(llmmodel_arch_llama::LlamaArch));
-    reg.register("gpt2", Box::new(llmmodel_arch_gpt2::Gpt2Arch));
-    reg.register("", Box::new(llmmodel_arch_gpt2::Gpt2Arch));
-    reg.register("falcon", Box::new(llmmodel_arch_falcon::FalconArch));
-    reg.register("mixtral", Box::new(llmmodel_arch_mixtral::MixtralArch));
-    reg.register("gemma2", Box::new(llmmodel_arch_llama::LlamaArch));
-    reg.register("gemma3", Box::new(llmmodel_arch_gemma3::Gemma3Arch));
-    reg.register("gemma3_text", Box::new(llmmodel_arch_gemma3::Gemma3Arch));
-    reg.register("gemma4", Box::new(llmmodel_arch_gemma4::Gemma4Arch));
-    reg.register("gemma4_text", Box::new(llmmodel_arch_gemma4::Gemma4Arch));
-    reg.register("bert", Box::new(llmmodel_arch_bert::BertArch));
-    reg.register("nomic-bert", Box::new(llmmodel_arch_nomic_bert::NomicBertArch));
-    reg.register("qwen35", Box::new(llmmodel_arch_qwen35::Qwen35Arch));
-    reg.register("qwen35moe", Box::new(llmmodel_arch_qwen35::Qwen35Arch));
-    reg.register("qwen3_5", Box::new(llmmodel_arch_qwen35::Qwen35Arch));
-    reg.register("qwen3_5_text", Box::new(llmmodel_arch_qwen35::Qwen35Arch));
-    reg.register("qwen3_vl", Box::new(llmmodel_arch_llama::LlamaArch));
-    reg.register("qwen3_vl_text", Box::new(llmmodel_arch_llama::LlamaArch));
+    reg.register("llama", Box::new(llmmodel_spi::arch::llama::LlamaArch));
+    reg.register("mistral", Box::new(llmmodel_spi::arch::llama::LlamaArch));
+    reg.register("qwen2", Box::new(llmmodel_spi::arch::llama::LlamaArch));
+    reg.register("phi3", Box::new(llmmodel_spi::arch::llama::LlamaArch));
+    reg.register("gpt2", Box::new(llmmodel_spi::arch::gpt2::Gpt2Arch));
+    reg.register("", Box::new(llmmodel_spi::arch::gpt2::Gpt2Arch));
+    reg.register("falcon", Box::new(llmmodel_spi::arch::falcon::FalconArch));
+    reg.register("mixtral", Box::new(llmmodel_spi::arch::mixtral::MixtralArch));
+    reg.register("gemma2", Box::new(llmmodel_spi::arch::llama::LlamaArch));
+    reg.register("gemma3", Box::new(llmmodel_spi::arch::gemma3::Gemma3Arch));
+    reg.register("gemma3_text", Box::new(llmmodel_spi::arch::gemma3::Gemma3Arch));
+    reg.register("gemma4", Box::new(llmmodel_spi::arch::gemma4::Gemma4Arch));
+    reg.register("gemma4_text", Box::new(llmmodel_spi::arch::gemma4::Gemma4Arch));
+    reg.register("bert", Box::new(llmmodel_spi::arch::bert::BertArch));
+    reg.register("nomic-bert", Box::new(llmmodel_spi::arch::nomic_bert::NomicBertArch));
+    reg.register("qwen35", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
+    reg.register("qwen35moe", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
+    reg.register("qwen3_5", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
+    reg.register("qwen3_5_text", Box::new(llmmodel_spi::arch::qwen35::Qwen35Arch));
+    reg.register("qwen3_vl", Box::new(llmmodel_spi::arch::llama::LlamaArch));
+    reg.register("qwen3_vl_text", Box::new(llmmodel_spi::arch::llama::LlamaArch));
     reg
 }
 
@@ -189,18 +189,20 @@ pub fn parse_opt_profile(s: &str) -> Result<OptProfile> {
     match s {
         "optimized" => Ok(OptProfile::Optimized),
         "baseline" => Ok(OptProfile::Baseline),
-        "aggressive" => Ok(OptProfile::Aggressive),
+        "aggressive" => Ok(OptProfile::Optimized),
         other => bail!("Unknown --opt-profile '{}' (expected: optimized, baseline, aggressive)", other),
     }
 }
 
 pub fn run_generation<
-    M: LanguageModel + Sync,
+    Ten: TensorOps,
+    M: LanguageModel<Ten> + Sync,
     T: Tokenizer + Sync,
-    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
 >(
     model: &M,
     tokenizer: &T,
+    seed: Ten,
     args: &InferArgs,
     batch_contents: Option<String>,
     eos_token_id: Option<u32>,
@@ -270,6 +272,7 @@ pub fn run_generation<
     let generator = Generator::from_config(
         model,
         tokenizer,
+        seed,
         0.0,
         eos_token_id,
         bos_token_id,
@@ -410,11 +413,12 @@ pub fn run_generation<
 }
 
 pub fn run_interactive<
-    M: LanguageModel + Sync,
-    T: llmmodel_tokenizer::Tokenizer + Sync,
-    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+    Ten: TensorOps,
+    M: LanguageModel<Ten> + Sync,
+    T: llmmodel_spi::tokenizer::Tokenizer + Sync,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
 >(
-    generator: &Generator<'_, M, T, C>,
+    generator: &Generator<'_, Ten, M, T, C>,
     tokenizer: &T,
     params: &CompletionParams,
 ) -> Result<()> {
@@ -516,29 +520,27 @@ pub fn run_interactive<
     Ok(())
 }
 
-pub fn run_with<FLoad, C>(self, load_tensors: FLoad, cache: C) -> Result<()>
+pub fn run_with<Ten, FLoad, C>(self, seed: Ten, load_tensors: FLoad, cache: C) -> Result<()>
 where
-    FLoad: FnOnce(&std::path::Path) -> Result<HashMap<String, Tensor>>,
-    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+    Ten: TensorOps + 'static,
+    FLoad: FnOnce(&std::path::Path) -> Result<HashMap<String, Ten>>,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
 {
     let args = &self;
     let batch_contents = InferArgs::validate_args(&args)?;
     let profile = InferArgs::parse_opt_profile(&args.opt_profile)?;
 
-    // Apply runtime config (rayon thresholds) for this profile
-    profile.apply()
-        .map_err(|e| anyhow::anyhow!("Failed to apply runtime config: {}", e))?;
     eprintln!("  Optimization profile: {:?}", profile);
 
     if let Some(ref model_id) = args.safetensors {
         InferArgs::run_safetensors(model_id, &args, batch_contents, profile, load_tensors, cache)
     } else {
         let gguf_path = args.gguf_path.as_ref().unwrap();
-        InferArgs::run_gguf(gguf_path, &args, batch_contents, profile, cache)
+        InferArgs::run_gguf(gguf_path, &args, batch_contents, profile, seed, cache)
     }
 }
 
-pub fn run_safetensors<FLoad, C>(
+pub fn run_safetensors<Ten, FLoad, C>(
     model_id: &str,
     args: &InferArgs,
     batch_contents: Option<String>,
@@ -547,8 +549,9 @@ pub fn run_safetensors<FLoad, C>(
     cache: C,
 ) -> Result<()>
 where
-    FLoad: FnOnce(&std::path::Path) -> Result<HashMap<String, Tensor>>,
-    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+    Ten: TensorOps + 'static,
+    FLoad: FnOnce(&std::path::Path) -> Result<HashMap<String, Ten>>,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
 {
     let downloader = EdgeHttpDownload::new();
     let bundle = match downloader.get_cached(model_id) {
@@ -570,7 +573,7 @@ where
     )
     .with_context(|| "Failed to parse config.json")?;
     let model_type = json_config["model_type"].as_str().unwrap_or("").to_string();
-    let config = llmmodel_model::ModelConfig::from_json_value(&json_config)
+    let config = llmmodel_spi::model::ModelConfig::from_json_value(&json_config)
         .with_context(|| "Failed to parse model config")?;
     eprintln!(
         "  Config: arch={}, dim={}, layers={}, heads={}, vocab={}",
@@ -640,6 +643,7 @@ where
         InferArgs::run_generation(
             &model,
             &hf,
+            model.output.weight.clone(),
             args,
             batch_contents,
             eos,
@@ -655,6 +659,7 @@ where
         InferArgs::run_generation(
             &model,
             &bpe,
+            model.output.weight.clone(),
             args,
             batch_contents,
             eos,
@@ -667,12 +672,14 @@ where
 }
 
 pub fn run_gguf<
-    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry> + Clone,
+    Ten: TensorOps + 'static,
+    C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
 >(
     gguf_path: &PathBuf,
     args: &InferArgs,
     batch_contents: Option<String>,
     profile: OptProfile,
+    seed: Ten,
     cache: C,
 ) -> Result<()> {
     eprintln!("Loading GGUF: {}", gguf_path.display());
@@ -707,23 +714,23 @@ pub fn run_gguf<
     let is_gemma4 = gguf_config.global_head_dim.is_some() || gguf_config.layer_types.is_some();
     let is_qwen35 = gguf_config.architecture == "qwen35" || gguf_config.architecture == "qwen35moe";
     let tensors = if is_qwen4_or_nemotron {
-        gguf.load_tensors_mmap(gguf_path)
+        gguf.load_tensors_mmap(&seed, gguf_path)
             .with_context(|| format!("Failed to mmap {} tensors", gguf_config.architecture))?
     } else if is_qwen35 {
-        gguf.load_and_remap_qwen35_mmap(gguf_path, config.n_layers)
+        gguf.load_and_remap_qwen35_mmap(&seed, gguf_path, config.n_layers)
             .with_context(|| "Failed to load/remap qwen35 tensors")?
     } else if is_gemma4 {
         let loaded_tensors = gguf.load_and_remap_gemma4(gguf_path, config.n_layers)
             .with_context(|| "Failed to load/remap gemma4 tensors")?;
-        convert_tensors(loaded_tensors)
+        convert_tensors(&seed, loaded_tensors)?
     } else if is_gemma3 {
         let loaded_tensors = gguf.load_and_remap_gemma3(gguf_path, config.n_layers)
             .with_context(|| "Failed to load/remap gemma3 tensors")?;
-        convert_tensors(loaded_tensors)
+        convert_tensors(&seed, loaded_tensors)?
     } else {
         let loaded_tensors = gguf.load_and_remap(gguf_path, config.n_layers)
             .with_context(|| "Failed to load/remap tensors")?;
-        convert_tensors(loaded_tensors)
+        convert_tensors(&seed, loaded_tensors)?
     };
     eprintln!("  {} tensors loaded", tensors.len());
 
@@ -770,6 +777,7 @@ pub fn run_gguf<
     InferArgs::run_generation(
         &model,
         &tokenizer,
+        seed,
         args,
         batch_contents,
         config.eos_token_id,

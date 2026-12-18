@@ -12,10 +12,8 @@ pub struct FfiHandler;
 impl FfiHandler {
     /// Probe host hardware, register the workload engine, and load the model specified by `application.toml`.
     pub fn open(out_handle: *mut *mut LlmHandle) -> c_int {
-        if let Ok(profile) = SpiHardwareSvc::builder(SpiHardwareSvc).build().probe_profile() {
-            llmmodel_kernel::register_hardware_profile(profile.clone());
-            swe_ml_tensor::register_hardware_profile(profile);
-            let engine = StdWorkloadEngineSvc::builder(llmmodel_kernel::LlmodelWorkloadClassifier).build();
+        if let Ok(_profile) = SpiHardwareSvc::builder(SpiHardwareSvc).build().probe_profile() {
+            let engine = StdWorkloadEngineSvc::builder(llmmodel_spi::kernel::LlmodelWorkloadClassifier).build();
             InferCli::register_workload_engine(engine);
         }
         FfiApi::open(

@@ -1,11 +1,19 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
-use llmmodel_loader::{DefaultLoader, LoadModel};
-use llmmodel_model::OptProfile;
+use llmmodel_spi::loader::{DefaultLoader, LoadModel};
+use llmmodel_spi::model::OptProfile;
+use llmtensor_tensor_api::pool::PoolOps;
+use llmtensor_tensor_handler::TensorHandler;
 use microinfer_model_api::{BuilderError, InferenceModel, ModelBuilder, ModelSvc};
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, SpiInferenceModel, SpiModelSvc};
 use microinfer_prefix_cache_handler::PrefixCacheHandler;
+
+struct DummyPool;
+impl PoolOps for DummyPool {
+    fn len(&self) -> usize { 0 }
+    fn is_empty(&self) -> bool { true }
+}
 
 /// Entry point for loading [`InferenceModel`] instances and assembling [`ModelSvc`].
 pub struct ModelHandler;
@@ -22,7 +30,9 @@ impl ModelHandler {
         prefix_cache_capacity: usize,
     ) -> Result<impl InferenceModel + use<>> {
         let spec = ModelSourceSpec::new(source, id, path);
-        let loader = DefaultLoader::new();
+        let seed = TensorHandler::open(DummyPool)
+            .map_err(|e| anyhow!("open tensor handler: {e}"))?;
+        let loader = DefaultLoader::new(seed);
         let loaded = match spec.source() {
             ModelSourceKind::Safetensors => {
                 let target = spec.path().or(spec.id()).ok_or_else(|| {

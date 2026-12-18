@@ -51,7 +51,7 @@
 //! download (HF case) or a pre-staged GGUF (llama_cpp case). Worth
 //! the cost — the alternative is shipping silent bugs.
 
-use llmmodel_model::OptProfile;
+use llmmodel_spi::model::OptProfile;
 use microinfer_model_api::{
     CompleteTurnStreamInferenceModelRequest, InferenceModel, ModelCompletionConfig,
 };

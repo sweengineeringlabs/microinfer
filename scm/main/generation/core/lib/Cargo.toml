@@ -11,11 +11,9 @@ repository.workspace = true
 microinfer-generation-api = { path = "../../api" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-layers = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-model = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-llmmodel-tokenizer = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
-swe-ml-tensor = { package = "llmtensor", git = "https://github.com/sweengineeringlabs/llmtensor", rev = "311bfce" }
+llmmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
+llmmodel-spi = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
+llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.5" }
 log = "0.4"
 rand = "0.8"
 
@@ -24,7 +22,6 @@ ctor = "0.2"
 infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-llmmodel-kernel = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.20.21" }
 
 [package.metadata.arch]
 package_kind = "lib"

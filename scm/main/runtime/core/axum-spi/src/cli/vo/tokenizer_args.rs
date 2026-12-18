@@ -64,7 +64,7 @@ impl TokenizerArgs {
         self.backend.run(&self.command)
     }
 
-    pub fn execute<T: llmmodel_tokenizer::Tokenizer>(
+    pub fn execute<T: llmmodel_spi::tokenizer::Tokenizer>(
         command: &TokenizerCommand,
         tokenizer: &T,
     ) -> Result<()> {

@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
-use llmmodel_model::OptProfile;
+use llmmodel_spi::model::OptProfile;
 use microinfer_model_api::InferenceModel;
 use microinfer_runtime_api::ServeError;
 use microinfer_runtime_api::server::{
@@ -73,7 +73,6 @@ where
 
             let profile = InferCli::parse_opt_profile(app_cfg.runtime().opt_profile())
                 .map_err(|e| ServeError::Config(format!("opt_profile failed: {e}")))?;
-            let _ = profile.apply();
             (self.apply_threads)();
 
             let merged_toml = LoadedConfig::load_merged_toml(&loader);

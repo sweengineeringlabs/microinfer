@@ -50,7 +50,7 @@ impl RuntimeHandler {
     }
 
     /// Probe host hardware via [`SpiHardwareSvc`], register [`StdWorkloadEngineSvc`]
-    /// with [`llmmodel_kernel::LlmodelWorkloadClassifier`], and run the default `InferCli`.
+    /// with [`llmmodel_spi::kernel::LlmodelWorkloadClassifier`], and run the default `InferCli`.
     pub fn run() -> anyhow::Result<()> {
         Self::run_with_env(None, None)
     }
@@ -63,11 +63,19 @@ impl RuntimeHandler {
     /// Run the `mictl` CLI entrypoint.
     pub fn run_mictl() -> anyhow::Result<()> {
         Self::init_runtime(None, None)?;
+        struct DummyPool;
+        impl llmtensor_tensor_api::pool::PoolOps for DummyPool {
+            fn len(&self) -> usize { 0 }
+            fn is_empty(&self) -> bool { true }
+        }
+        let seed = llmtensor_tensor_handler::TensorHandler::open(DummyPool)
+            .map_err(|e| anyhow::anyhow!("open tensor handler: {e}"))?;
         let cache = microinfer_prefix_cache_handler::PrefixCacheHandler::open_in_memory(1);
         microinfer_runtime_spi::Cli::run_with(
-            |path| {
-                use llmmodel_io::LoadTensors;
-                Ok(llmmodel_io::SafeTensorsStore.load(path)?)
+            seed.clone(),
+            move |path| {
+                use llmmodel_spi::io::LoadTensors;
+                Ok(llmmodel_spi::io::SafeTensorsStore.load(&seed, path)?)
             },
             cache,
         )
@@ -131,11 +139,9 @@ impl RuntimeHandler {
             .build()
             .probe_profile()
             .context("failed to probe host hardware profile via SpiHardwareSvc")?;
-        llmmodel_kernel::register_hardware_profile(profile.clone());
-        swe_ml_tensor::register_hardware_profile(profile.clone());
 
         let bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
-        let engine = StdWorkloadEngineSvc::builder(llmmodel_kernel::LlmodelWorkloadClassifier)
+        let engine = StdWorkloadEngineSvc::builder(llmmodel_spi::kernel::LlmodelWorkloadClassifier)
             .with_bench_policy(bench_policy)
             .build();
         microinfer_runtime_spi::InferCli::register_workload_engine(engine);
@@ -152,7 +158,7 @@ impl RuntimeHandler {
                     provider.register_adapter(adapter);
                 }
             }
-            llmmodel_layers::register_lora_provider(provider);
+            llmmodel_spi::layers::register_lora_provider(provider);
         }
 
         Ok(())

@@ -5,7 +5,7 @@ use infer_workload_engine_api::{
 };
 use std::sync::Arc;
 
-/// Shared [`WorkloadEngine`] handle allowing `llmmodel_kernel` and `swe_ml_tensor`
+/// Shared [`WorkloadEngine`] handle allowing `llmmodel_spi::kernel` and `swe_ml_tensor`
 /// to report into a single [`BenchReport`] instance.
 pub(crate) struct SharedWorkloadEngine<T>(Arc<T>);
 

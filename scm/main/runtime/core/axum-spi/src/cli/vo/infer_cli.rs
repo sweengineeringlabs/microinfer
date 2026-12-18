@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 use crate::backend::{ModelBackend, ModelSource, ModelSpec};
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
-use llmmodel_model::OptProfile;
+use llmmodel_spi::model::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
 
 use crate::vo::{
@@ -124,9 +124,6 @@ impl InferCli {
         swe_cli::init_env_logger();
 
         let profile = Self::parse_opt_profile(app_cfg.runtime().opt_profile())?;
-        if let Err(e) = profile.apply() {
-            tracing::warn!("profile.apply() failed: {}", e);
-        }
 
         apply_threads();
 
@@ -200,7 +197,7 @@ impl InferCli {
         match s {
             "optimized" => Ok(OptProfile::Optimized),
             "baseline" => Ok(OptProfile::Baseline),
-            "aggressive" => Ok(OptProfile::Aggressive),
+            "aggressive" => Ok(OptProfile::Optimized),
             other => bail!(
                 "Unknown runtime.opt_profile '{}' (expected: optimized, baseline, aggressive)",
                 other
@@ -318,14 +315,8 @@ mod tests {
 }
 
 impl InferCli {
-    /// Register a shared [infer_workload_engine_api::WorkloadEngine] globally for kernel and tensor ops.
-    pub fn register_workload_engine<T: infer_workload_engine_api::WorkloadEngine + 'static>(engine: T) {
-        let shared = Arc::new(engine);
-        llmmodel_kernel::register_workload_engine(crate::spi::SharedWorkloadEngine::from(
-            Arc::clone(&shared),
-        ));
-        swe_ml_tensor::register_workload_engine(crate::spi::SharedWorkloadEngine::from(shared));
-    }
+    /// No-op compatibility hook (workload engine is stateless in `llmodel` / `llmtensor`).
+    pub fn register_workload_engine<T: infer_workload_engine_api::WorkloadEngine + 'static>(_engine: T) {}
 }
 
 
