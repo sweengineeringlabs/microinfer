@@ -1880,6 +1880,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
         spin_b_t0: float | None = None
         spin_frames = Spinner.FRAMES
         pending_admin_cmd: str | None = None
+        active_side: str | None = None
         mention_open = False
         mention_idx = 0
 
@@ -1955,6 +1956,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 (f"@{agent_b['name']}", curses.color_pair(2) | curses.A_BOLD),
                 ("@all", curses.color_pair(3) | curses.A_BOLD),
                 ("Esc stop", curses.color_pair(3)),
+                ("/bye", curses.A_DIM),
                 ("/clear", curses.A_DIM),
                 ("/back", curses.A_DIM),
                 ("/quit", curses.A_DIM),
@@ -1983,6 +1985,10 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 dt_s = now - t_ref
                 sp_ch = spin_frames[int(dt_s * 10) % len(spin_frames)]
                 prompt_str = f"{_PM_LABEL} (Esc stop | {sp_ch} {dt_s:.1f}s)> "
+            elif active_side == "A":
+                prompt_str = f"{_PM_LABEL} (@{agent_a['name']})> "
+            elif active_side == "B":
+                prompt_str = f"{_PM_LABEL} (@{agent_b['name']})> "
             else:
                 prompt_str = f"{_PM_LABEL}> "
             if mention_open and not busy:
@@ -2103,12 +2109,48 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 _render()
 
         def _run_exchange(raw_topic: str):
-            nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0
+            nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0, active_side
             target_side, topic = _parse_admin_target(raw_topic, agent_a, agent_b)
-            if target_side is None:
-                status_msg = f"missing @tag — use @{agent_a['name']} (@A), @{agent_b['name']} (@B), or @all"
+            if topic.strip().lower() == "/bye":
+                if target_side == "ALL" or target_side is None:
+                    if active_side is not None:
+                        prev_name = agent_a["name"] if active_side == "A" else agent_b["name"]
+                        if active_side == "A":
+                            buf_a += f"\n[session ended by {_PM_NAME}]\n"
+                        else:
+                            buf_b += f"\n[session ended by {_PM_NAME}]\n"
+                        active_side = None
+                        status_msg = f"ended session with @{prev_name} — tag @{agent_a['name']}, @{agent_b['name']}, or @all"
+                    else:
+                        status_msg = f"no active session — tag @{agent_a['name']}, @{agent_b['name']}, or @all"
+                elif target_side == "A":
+                    buf_a += f"\n[session ended by {_PM_NAME}]\n"
+                    if active_side == "A":
+                        active_side = None
+                    status_msg = f"ended session with @{agent_a['name']} — tag @{agent_a['name']}, @{agent_b['name']}, or @all"
+                elif target_side == "B":
+                    buf_b += f"\n[session ended by {_PM_NAME}]\n"
+                    if active_side == "B":
+                        active_side = None
+                    status_msg = f"ended session with @{agent_b['name']} — tag @{agent_a['name']}, @{agent_b['name']}, or @all"
                 _render()
                 return
+            if target_side is None:
+                if active_side in ("A", "B"):
+                    target_side = active_side
+                else:
+                    status_msg = f"missing @tag — use @{agent_a['name']}, @{agent_b['name']}, or @all"
+                    _render()
+                    return
+            elif target_side == "ALL":
+                active_side = None
+            else:
+                active_side = target_side
+                if topic.strip().lower() == f"@{agent_a['name'].lower()}" or topic.strip().lower() == f"@{agent_b['name'].lower()}":
+                    cur_name = agent_a["name"] if active_side == "A" else agent_b["name"]
+                    status_msg = f"in session with @{cur_name} — type freely or /bye to exit"
+                    _render()
+                    return
 
             busy = True
             cancel_ev = threading.Event()
@@ -2176,7 +2218,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                         done_sides.add(side)
                     _render()
                 if "stopped" not in status_msg:
-                    status_msg = f"ready — tag @{agent_a['name']}, @{agent_b['name']}, or @all"
+                    status_msg = f"both active — tag @{agent_a['name']}, @{agent_b['name']}, or @all (or @<name> /bye)"
             else:
                 cur_side = target_side
                 cur_agent = agent_a if cur_side == "A" else agent_b
@@ -2203,7 +2245,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
 
                     handoff = _extract_peer_handoff(reply, peer_agent, peer_side) if team_style == "dialogue" else None
                     if handoff is None:
-                        status_msg = f"ready ({cur_agent['name']} replied — tag @{agent_a['name']}, @{agent_b['name']}, or @all)"
+                        status_msg = f"in session with @{cur_agent['name']} — type freely or /bye to exit"
                         break
 
                     if peer_side == "A":
@@ -2290,6 +2332,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 buf_b = ""
                 hist_a[:] = hist_a[:1]
                 hist_b[:] = hist_b[:1]
+                active_side = None
                 status_msg = "cleared"
                 _render()
                 continue
