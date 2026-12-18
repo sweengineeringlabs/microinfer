@@ -151,6 +151,8 @@ def probe_live_endpoints(ports: tuple[int, ...] = PORTS_TO_PROBE) -> list[tuple[
             with urllib.request.urlopen(f"{base}/v1/models", timeout=0.35) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             items = data.get("data") or []
+            if items and items[0].get("owned_by") == "llamacpp":
+                continue
             model_id = items[0].get("id", "unknown") if items else "unknown"
             found.append((f"{base}/v1/chat/completions", model_id))
         except Exception:
@@ -1852,6 +1854,11 @@ def main():
         except Exception as exc:
             print(f"{RED}error:{RESET} {format_request_error(exc)}")
             if sys.stdin.isatty():
+                try:
+                    input(f"{DIM}Press Enter to return to menu...{RESET}")
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    return
                 continue
             sys.exit(1)
 
