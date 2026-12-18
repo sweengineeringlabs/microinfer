@@ -1861,7 +1861,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#d44f608fa38d60f49d8db27a2e3055f7829e3602"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#21554f3ebf8a407eb8010426c2b9253d087cd85c"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1871,7 +1871,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-cpu-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#d44f608fa38d60f49d8db27a2e3055f7829e3602"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#21554f3ebf8a407eb8010426c2b9253d087cd85c"
 dependencies = [
  "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmodel-llmodel-api",
@@ -1881,7 +1881,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-lib"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#d44f608fa38d60f49d8db27a2e3055f7829e3602"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#21554f3ebf8a407eb8010426c2b9253d087cd85c"
 dependencies = [
  "anyhow",
  "bytemuck",
