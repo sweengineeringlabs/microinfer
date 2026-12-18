@@ -211,18 +211,25 @@ def probe_endpoint(url: str) -> str | None:
         return None
 
 
-def start_llama_server(gguf_path: Path, model_id: str, port: int = 8081, timeout: int | None = 0) -> str:
-    """Start `llama-server -m <gguf> --port <port> -c 4096` and wait for /health."""
+def start_llama_server(
+    gguf_path: Path,
+    model_id: str,
+    port: int = 8081,
+    timeout: int | None = 0,
+    ctx_size: int | None = None,
+) -> str:
+    """Start `llama-server -m <gguf> --port <port> -c <ctx_size>` and wait for /health."""
+    ctx_val = int(ctx_size if ctx_size is not None else _DEFAULT_CTX_SIZE)
     llama_bin = find_llama_server_binary()
     if not llama_bin:
         raise RuntimeError(
             f"llama-server binary not found on PATH or /usr/local/lib/ollama/llama-server; start manually:\n"
-            f"  llama-server -m {gguf_path} --port {port} -c 4096"
+            f"  llama-server -m {gguf_path} --port {port} -c {ctx_val}"
         )
     log_path = Path.home() / f"llama_server_{port}.log"
     log_file = open(log_path, "ab")
     proc = subprocess.Popen(
-        [llama_bin, "-m", str(gguf_path), "--port", str(port), "-c", "4096"],
+        [llama_bin, "-m", str(gguf_path), "--port", str(port), "-c", str(ctx_val)],
         stdin=subprocess.DEVNULL,
         stdout=log_file,
         stderr=subprocess.STDOUT,
@@ -740,7 +747,13 @@ def _pick_backend_and_endpoint(
                 continue
             chosen_id, chosen_path = local_ggufs[g_idx]
             try:
-                url = start_llama_server(chosen_path, chosen_id, int(llama_port), timeout=args.timeout)
+                url = start_llama_server(
+                    chosen_path,
+                    chosen_id,
+                    int(llama_port),
+                    timeout=args.timeout,
+                    ctx_size=getattr(args, "ctx_size", None),
+                )
             except Exception as exc:
                 print(f"{RED}error:{RESET} {exc}")
                 continue
@@ -1136,6 +1149,8 @@ _GH_READ_PREFIXES = tuple(
 )
 _PM_NAME = _POLICY_CFG.get("roles", {}).get("pm", {}).get("name", "ProjectManager")
 _PM_LABEL = _POLICY_CFG.get("roles", {}).get("pm", {}).get("prompt_label", "PM")
+_DEFAULT_CTX_SIZE = int(_POLICY_CFG.get("llama_cpp", {}).get("ctx_size", 32768))
+_DEFAULT_MAX_TOKENS = int(_POLICY_CFG.get("runtime", {}).get("max_tokens", 4096))
 
 
 class _HTMLTextExtractor(HTMLParser):
@@ -1883,6 +1898,30 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
         active_side: str | None = None
         mention_open = False
         mention_idx = 0
+        scroll_a = 0
+        scroll_b = 0
+        last_max_a = 0
+        last_max_b = 0
+        last_body_h = 10
+
+        def _adjust_scroll(delta: int, absolute: str | None = None):
+            nonlocal scroll_a, scroll_b
+            move_a = active_side in (None, "A")
+            move_b = active_side in (None, "B")
+            if move_a:
+                if absolute == "top":
+                    scroll_a = last_max_a
+                elif absolute == "bottom":
+                    scroll_a = 0
+                else:
+                    scroll_a = max(0, min(last_max_a, scroll_a + delta))
+            if move_b:
+                if absolute == "top":
+                    scroll_b = last_max_b
+                elif absolute == "bottom":
+                    scroll_b = 0
+                else:
+                    scroll_b = max(0, min(last_max_b, scroll_b + delta))
 
         def _mention_candidates() -> list[tuple[str, str]]:
             all_opts = [
@@ -1908,6 +1947,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
             return curses.color_pair(1 if is_left else 2)
 
         def _render():
+            nonlocal scroll_a, scroll_b, last_max_a, last_max_b, last_body_h
             stdscr.erase()
             rows, cols = stdscr.getmaxyx()
             if rows < 8 or cols < 28:
@@ -1940,8 +1980,25 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 ch_b = spin_frames[int(dt_b * 10) % len(spin_frames)]
                 view_b += f"{ch_b} thinking... {dt_b:.1f}s"
 
-            lines_a = _wrap_pane_lines(view_a, left_w)[-body_h:]
-            lines_b = _wrap_pane_lines(view_b, right_w)[-body_h:]
+            all_a = _wrap_pane_lines(view_a, left_w)
+            all_b = _wrap_pane_lines(view_b, right_w)
+            last_body_h = body_h
+            last_max_a = max(0, len(all_a) - body_h)
+            last_max_b = max(0, len(all_b) - body_h)
+            scroll_a = max(0, min(scroll_a, last_max_a))
+            scroll_b = max(0, min(scroll_b, last_max_b))
+            end_a = len(all_a) - scroll_a
+            end_b = len(all_b) - scroll_b
+            lines_a = all_a[max(0, end_a - body_h):end_a]
+            lines_b = all_b[max(0, end_b - body_h):end_b]
+            if scroll_a > 0:
+                sa_tag = f" ↑{scroll_a}/{last_max_a} "
+                if len(sa_tag) < left_w:
+                    stdscr.addnstr(1, left_w - len(sa_tag), sa_tag, len(sa_tag), curses.color_pair(3) | curses.A_BOLD)
+            if scroll_b > 0:
+                sb_tag = f" ↑{scroll_b}/{last_max_b} "
+                if len(sb_tag) < right_w:
+                    stdscr.addnstr(1, mid + 1 + right_w - len(sb_tag), sb_tag, len(sb_tag), curses.color_pair(3) | curses.A_BOLD)
             for r in range(body_h):
                 y = 2 + r
                 if r < len(lines_a):
@@ -1956,6 +2013,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 (f"@{agent_b['name']}", curses.color_pair(2) | curses.A_BOLD),
                 ("@all", curses.color_pair(3) | curses.A_BOLD),
                 ("Esc stop", curses.color_pair(3)),
+                ("PgUp/Dn", curses.A_DIM),
                 ("/bye", curses.A_DIM),
                 ("/clear", curses.A_DIM),
                 ("/back", curses.A_DIM),
@@ -2020,6 +2078,24 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 if ch == 27:
                     cancel_ev.set()
                     return "/stop"
+                if ch in (curses.KEY_PPAGE,):
+                    _adjust_scroll(max(1, last_body_h - 2))
+                    continue
+                if ch in (curses.KEY_NPAGE,):
+                    _adjust_scroll(-max(1, last_body_h - 2))
+                    continue
+                if ch == curses.KEY_UP:
+                    _adjust_scroll(1)
+                    continue
+                if ch == curses.KEY_DOWN:
+                    _adjust_scroll(-1)
+                    continue
+                if ch == curses.KEY_HOME:
+                    _adjust_scroll(0, absolute="top")
+                    continue
+                if ch == curses.KEY_END:
+                    _adjust_scroll(0, absolute="bottom")
+                    continue
                 if ch in (10, 13):
                     cmd = input_buf.strip()
                     input_buf = ""
@@ -2109,7 +2185,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 _render()
 
         def _run_exchange(raw_topic: str):
-            nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0, active_side
+            nonlocal buf_a, buf_b, busy, status_msg, spin_a_t0, spin_b_t0, active_side, scroll_a, scroll_b
             target_side, topic = _parse_admin_target(raw_topic, agent_a, agent_b)
             if topic.strip().lower() == "/bye":
                 if target_side == "ALL" or target_side is None:
@@ -2161,6 +2237,8 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     break
 
             if target_side == "ALL" or (team_style == "compare" and target_side == "ALL"):
+                scroll_a = 0
+                scroll_b = 0
                 status_msg = "both agents working (Esc to stop)..."
                 buf_a += f"\n{_PM_NAME} -> @{agent_a['name']}: {topic}\n{agent_a['name']}> "
                 buf_b += f"\n{_PM_NAME} -> @{agent_b['name']}: {topic}\n{agent_b['name']}> "
@@ -2221,6 +2299,10 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     status_msg = f"both active — tag @{agent_a['name']}, @{agent_b['name']}, or @all (or @<name> /bye)"
             else:
                 cur_side = target_side
+                if cur_side == "A":
+                    scroll_a = 0
+                else:
+                    scroll_b = 0
                 cur_agent = agent_a if cur_side == "A" else agent_b
                 if cur_side == "A":
                     buf_a += f"\n{_PM_NAME} -> @{cur_agent['name']}: {topic}\n"
@@ -2298,7 +2380,27 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                         _render()
                         continue
                 if ch not in (10, 13):
-                    if ch in (curses.KEY_BACKSPACE, 127, 8):
+                    if ch == curses.KEY_RESIZE:
+                        _render()
+                    elif ch == curses.KEY_PPAGE:
+                        _adjust_scroll(max(1, last_body_h - 2))
+                        _render()
+                    elif ch == curses.KEY_NPAGE:
+                        _adjust_scroll(-max(1, last_body_h - 2))
+                        _render()
+                    elif ch == curses.KEY_UP:
+                        _adjust_scroll(1)
+                        _render()
+                    elif ch == curses.KEY_DOWN:
+                        _adjust_scroll(-1)
+                        _render()
+                    elif ch == curses.KEY_HOME:
+                        _adjust_scroll(0, absolute="top")
+                        _render()
+                    elif ch == curses.KEY_END:
+                        _adjust_scroll(0, absolute="bottom")
+                        _render()
+                    elif ch in (curses.KEY_BACKSPACE, 127, 8):
                         input_buf = input_buf[:-1]
                         tok = input_buf.rsplit(" ", 1)[-1] if " " in input_buf else input_buf
                         mention_open = tok.startswith("@")
@@ -2333,6 +2435,8 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 hist_a[:] = hist_a[:1]
                 hist_b[:] = hist_b[:1]
                 active_side = None
+                scroll_a = 0
+                scroll_b = 0
                 status_msg = "cleared"
                 _render()
                 continue
@@ -2353,7 +2457,8 @@ def main():
     ap.add_argument("--url", help="Override endpoint URL")
     ap.add_argument("--model", help="Override model name")
     ap.add_argument("--workdir", default=None, help="Workspace directory for tool_call mode (default: ~/agentic_workspace/default)")
-    ap.add_argument("--max-tokens", type=int, default=4096)
+    ap.add_argument("--ctx-size", type=int, default=None, help=f"llama-server context window size -c (default: {_DEFAULT_CTX_SIZE} from policy.toml)")
+    ap.add_argument("--max-tokens", type=int, default=_DEFAULT_MAX_TOKENS, help=f"Max output tokens per turn (default: {_DEFAULT_MAX_TOKENS} from policy.toml)")
     ap.add_argument("--timeout", type=int, default=0, help="Request timeout in seconds (0 = no timeout, default)")
     ap.add_argument("-p", "--prompt", action="append", help="Run prompt(s) non-interactively")
     args = ap.parse_args()

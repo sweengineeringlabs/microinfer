@@ -7,7 +7,7 @@ Operational guide for running, benchmarking, and managing the three inference ba
 | Backend | Default Endpoint | Binary / Service | Auto-Start Behavior | Log Path |
 |---|---|---|---|---|
 | `native_rust` | `http://127.0.0.1:8080/v1/chat/completions` | `inf serve` (`PATH` or `~/.local/bin/inf`) | Selecting an offline local GGUF starts `inf serve --model <gguf> --port <next_free_port>` and waits for `/health`. Probes `127.0.0.1:8080..8085`, excluding `owned_by == "llamacpp"`. | `~/infer_serve_<model_id>.log` (detection reads `/tmp/infer.log`) |
-| `llama_cpp` | `http://127.0.0.1:8081/v1/chat/completions` | `llama-server` (`PATH`, `/usr/local/lib/ollama/llama-server`, or `~/.local/bin/llama-server`) | Selecting `llama_cpp` when `:8081` is offline prompts for a local GGUF from `~/models` and starts `llama-server -m <gguf> --port 8081 -c 4096`. | `~/llama_server_<port>.log` |
+| `llama_cpp` | `http://127.0.0.1:8081/v1/chat/completions` | `llama-server` (`PATH`, `/usr/local/lib/ollama/llama-server`, or `~/.local/bin/llama-server`) | Selecting `llama_cpp` when `:8081` is offline prompts for a local GGUF from `~/models` and starts `llama-server -m <gguf> --port 8081 -c <ctx_size>` (`ctx_size = 32768` in `scm/scripts/policy.toml`, or `--ctx-size`). | `~/llama_server_<port>.log` |
 | `ollama` | `http://127.0.0.1:11434/v1/chat/completions` | `ollama serve` (systemd service) | Lists models via `http://127.0.0.1:11434/api/tags` in a paginated, searchable dropdown. | `journalctl -u ollama` |
 
 ### Starting `inf serve` Manually
@@ -47,7 +47,7 @@ python3 scm/scripts/inference_engine.py
 - Connection errors pause with `Press Enter to return to menu...` so error text stays visible.
 
 ### Task Modes
-- **`chat / essay`:** SSE token streaming (`max_tokens=4096` default).
+- **`chat / essay`:** SSE token streaming (`max_tokens=4096` default from `policy.toml` `[runtime].max_tokens`, overridable via `--max-tokens`).
 - **`tool_call`:** agentic loop (up to `6` rounds) with workspace tools and live `[doing] <action> -> <preview>` output.
 - **`bench` (`--bench`):** sequential apples-to-apples comparison across backends with `display` / `json` / `html` / `all` reports.
 - **`team` (`--team`):** 2-agent split-screen (`dialogue` or `compare`), clean headers (`@<Role> [<policy> | <backend>]`).
@@ -61,6 +61,13 @@ python3 scm/scripts/inference_engine.py
   - `@<name> /bye` — ends that specific agent's session.
   - `@all <msg>` — broadcasts to both agents and clears the sticky single-agent session.
   - `Esc` — stops active generation; `/clear` — resets panes and history; `/back` — returns to menu; `/quit` — exits.
+- **Scrollback:** `PgUp`/`PgDn` (page), `↑`/`↓` (line, when `@` dropdown is closed), `Home`/`End` (top/bottom). Scrolls the active sticky-session pane (`@Architect` or `@SeniorEngineer`), or both panes when no sticky session is active. Pane headers show `↑<offset>/<max>` when scrolled up.
+
+### Token & Context Configuration
+- **`llama_cpp` context window (`-c`):** set `[llama_cpp] ctx_size = 32768` in `scm/scripts/policy.toml` or pass `--ctx-size <N>` (applies when `inference_engine.py` auto-starts `llama-server`).
+- **Max output tokens per turn:** set `[runtime] max_tokens = 4096` in `scm/scripts/policy.toml` or pass `--max-tokens <N>`.
+- **`ollama` context window:** `OLLAMA_CONTEXT_LENGTH=32768` in `/etc/systemd/system/ollama.service.d/override.conf`.
+- **`native_rust` context window:** uses the loaded model's max sequence length (no client cap).
 
 ## 3. Agentic Workspace, Policies & Tools
 

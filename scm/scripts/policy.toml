@@ -6,6 +6,12 @@ org = "SWE Labs"
 rust_version = "1.100.1"
 architecture = "SWE Architecture 4.0 (swarch)"
 
+[llama_cpp]
+ctx_size = 32768
+
+[runtime]
+max_tokens = 4096
+
 [policies]
 none = []
 read_only = ["read_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"]
