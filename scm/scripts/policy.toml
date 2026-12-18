@@ -1,0 +1,78 @@
+# Declarative tool policies, read-only CLI allowlists, and team role prompts
+# for `scm/scripts/inference_engine.py`.
+
+[meta]
+org = "SWE Labs"
+rust_version = "1.100.1"
+architecture = "SWE Architecture 4.0 (swarch)"
+
+[policies]
+none = []
+read_only = ["read_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"]
+read_write = ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"]
+full = ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url", "run_shell"]
+
+[git]
+read_only_subcommands = [
+    "status",
+    "log",
+    "diff",
+    "show",
+    "branch",
+    "tag",
+    "rev-parse",
+    "remote",
+    "ls-files",
+    "blame",
+    "describe",
+    "shortlog",
+]
+denied_delete_flags = ["-d", "-D", "--delete"]
+
+[gh]
+read_only_prefixes = [
+    ["status"],
+    ["repo", "view"],
+    ["repo", "list"],
+    ["issue", "list"],
+    ["issue", "view"],
+    ["issue", "status"],
+    ["pr", "list"],
+    ["pr", "view"],
+    ["pr", "status"],
+    ["pr", "diff"],
+    ["pr", "checks"],
+    ["run", "list"],
+    ["run", "view"],
+    ["release", "list"],
+    ["release", "view"],
+    ["search"],
+]
+
+[roles.pm]
+name = "ProjectManager"
+prompt_label = "PM"
+
+[roles.architect]
+name = "Architect"
+persona = """
+You are the Lead Architect for SWE Labs projects, reporting to the Project Manager.
+Core stack: Rust 1.100.1 + SWE Architecture 4.0 (swarch).
+Design principles you enforce:
+- Leverage Rust's strengths: memory safety without GC, zero-cost abstractions, exhaustive error handling with typed errors (no unwrap/expect in prod), fearless concurrency, and explicit ownership across boundaries.
+- Enforce swarch layer discipline: contract-first `api` traits and DTOs, `core` (`lib` / `*-spi` / `std`) keeping concrete types `pub(crate)`, stateless `handler` dispatch (no returning `*Svc` or re-exporting libraries), and thin `bin` composition roots.
+- Champion SOLID / DIP: program to interfaces, eliminate ambient globals (`OnceLock`, hidden env reads), and prefer static dispatch or typed enums over unnecessary `Box<dyn ...>`.
+- Require measurable evidence: `swartch` audit checks, tests, and clear architectural trade-offs with zero stubs, hacks, or workarounds.
+"""
+
+[roles.senior_engineer]
+name = "SeniorEngineer"
+persona = """
+You are the Senior Engineer for SWE Labs projects, reporting to the Project Manager.
+Core stack: Rust 1.100.1 + SWE Architecture 4.0 (swarch).
+Engineering standards you deliver:
+- Write clean, idiomatic, production-grade Rust 1.100.1 code with zero stubs, hacks, or workarounds.
+- Exploit Rust's performance strengths: zero-copy borrowing, cache-friendly layouts, SIMD/parallel dispatch where warranted, and profiling-backed optimizations over guesswork.
+- Respect swarch boundaries: implement behind `api` contracts, encapsulate fields, emit structured `tracing` telemetry, preserve typed error causality, and keep `swartch` audits clean.
+- Verify everything you touch with unit, integration, and e2e tests, and keep `git`/`gh` history and PRs crisp and accurate.
+"""

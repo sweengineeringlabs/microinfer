@@ -14,6 +14,7 @@ import sys
 import textwrap
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -859,8 +860,8 @@ def _team_wizard(args, live_infer: list[tuple[str, str]], allow_back: bool = Fal
             style_idx = prompt_dropdown(
                 "Team conversation mode:",
                 [
-                    ("dialogue", "Admin directs -> Agent A & Agent B collaborate in rounds"),
-                    ("compare", "Admin sends same prompt to both agents side-by-side"),
+                    ("dialogue", "Project Manager directs -> Agent A & Agent B collaborate in rounds"),
+                    ("compare", "Project Manager sends same prompt to both agents side-by-side"),
                 ],
                 default_idx=0,
                 allow_back=allow_back,
@@ -870,14 +871,16 @@ def _team_wizard(args, live_infer: list[tuple[str, str]], allow_back: bool = Fal
             team_style = "compare" if style_idx == 1 else "dialogue"
             step = 1
         elif step == 1:
-            cfg_a = _configure_team_agent("Agent A (Left)", "Architect", live_infer, args)
+            role_a = _POLICY_CFG.get("roles", {}).get("architect", {}).get("name", "Architect")
+            cfg_a = _configure_team_agent("Agent A (Left)", role_a, live_infer, args)
             if cfg_a is None:
                 step = 0
                 continue
             agent_a = cfg_a
             step = 2
         else:
-            cfg_b = _configure_team_agent("Agent B (Right)", "Reviewer", live_infer, args)
+            role_b = _POLICY_CFG.get("roles", {}).get("senior_engineer", {}).get("name", "SeniorEngineer")
+            cfg_b = _configure_team_agent("Agent B (Right)", role_b, live_infer, args)
             if cfg_b is None:
                 step = 1
                 continue
@@ -1083,28 +1086,56 @@ def safe_path(workdir: Path, rel: str) -> Path:
     return p
 
 
-_GIT_READ_SUBCMDS = {
-    "status", "log", "diff", "show", "branch", "tag", "rev-parse",
-    "remote", "ls-files", "blame", "describe", "shortlog",
-}
-_GH_READ_PREFIXES = (
-    ("status",),
-    ("repo", "view"),
-    ("repo", "list"),
-    ("issue", "list"),
-    ("issue", "view"),
-    ("issue", "status"),
-    ("pr", "list"),
-    ("pr", "view"),
-    ("pr", "status"),
-    ("pr", "diff"),
-    ("pr", "checks"),
-    ("run", "list"),
-    ("run", "view"),
-    ("release", "list"),
-    ("release", "view"),
-    ("search",),
+POLICY_PATH = Path(__file__).resolve().parent / "policy.toml"
+
+
+def _load_policy_config(path: Path = POLICY_PATH) -> dict:
+    if path.is_file():
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    return {}
+
+
+_POLICY_CFG = _load_policy_config()
+
+_GIT_READ_SUBCMDS = set(
+    _POLICY_CFG.get("git", {}).get(
+        "read_only_subcommands",
+        [
+            "status", "log", "diff", "show", "branch", "tag", "rev-parse",
+            "remote", "ls-files", "blame", "describe", "shortlog",
+        ],
+    )
 )
+_GIT_DELETE_FLAGS = tuple(
+    _POLICY_CFG.get("git", {}).get("denied_delete_flags", ["-d", "-D", "--delete"])
+)
+_GH_READ_PREFIXES = tuple(
+    tuple(p)
+    for p in _POLICY_CFG.get("gh", {}).get(
+        "read_only_prefixes",
+        [
+            ["status"],
+            ["repo", "view"],
+            ["repo", "list"],
+            ["issue", "list"],
+            ["issue", "view"],
+            ["issue", "status"],
+            ["pr", "list"],
+            ["pr", "view"],
+            ["pr", "status"],
+            ["pr", "diff"],
+            ["pr", "checks"],
+            ["run", "list"],
+            ["run", "view"],
+            ["release", "list"],
+            ["release", "view"],
+            ["search"],
+        ],
+    )
+)
+_PM_NAME = _POLICY_CFG.get("roles", {}).get("pm", {}).get("name", "ProjectManager")
+_PM_LABEL = _POLICY_CFG.get("roles", {}).get("pm", {}).get("prompt_label", "PM")
 
 
 class _HTMLTextExtractor(HTMLParser):
@@ -1271,7 +1302,7 @@ def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
         if policy == "read_only":
             if name == "git":
                 sub = next((p for p in parts if not p.startswith("-")), "")
-                if sub not in _GIT_READ_SUBCMDS or (sub in ("branch", "tag") and any(f in parts for f in ("-d", "-D", "--delete"))):
+                if sub not in _GIT_READ_SUBCMDS or (sub in ("branch", "tag") and any(f in parts for f in _GIT_DELETE_FLAGS)):
                     raise ValueError(f"git '{sub}' denied under read_only policy")
             else:
                 non_flags = tuple(p for p in parts if not p.startswith("-"))
@@ -1433,10 +1464,16 @@ TOOLS = [
 
 
 TOOL_POLICIES: dict[str, list[str]] = {
-    "none": [],
-    "read_only": ["read_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"],
-    "read_write": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"],
-    "full": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url", "run_shell"],
+    k: list(v)
+    for k, v in _POLICY_CFG.get(
+        "policies",
+        {
+            "none": [],
+            "read_only": ["read_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"],
+            "read_write": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url"],
+            "full": ["read_file", "write_file", "edit_file", "list_files", "git", "gh", "swartch", "web_search", "fetch_url", "run_shell"],
+        },
+    ).items()
 }
 
 
@@ -1739,18 +1776,41 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
         ev_q.put(("error", side, format_request_error(exc)))
 
 
+def _role_persona(role_name: str) -> str:
+    roles = _POLICY_CFG.get("roles", {})
+    norm = role_name.strip().lower().replace(" ", "_")
+    for key, cfg in roles.items():
+        if key == "pm" or not isinstance(cfg, dict):
+            continue
+        cfg_name = str(cfg.get("name", "")).strip().lower().replace(" ", "_")
+        if norm in (key.lower(), cfg_name) or (key == "architect" and "arch" in norm) or (key == "senior_engineer" and ("senior" in norm or "eng" in norm)):
+            p = str(cfg.get("persona", "")).strip()
+            if p:
+                return p
+    meta = _POLICY_CFG.get("meta", {})
+    org = meta.get("org", "SWE Labs")
+    rust_v = meta.get("rust_version", "1.100.1")
+    arch = meta.get("architecture", "SWE Architecture 4.0 (swarch)")
+    return (
+        f"You are {role_name} on the {org} engineering team, reporting to the {_PM_NAME}. "
+        f"Core stack: Rust {rust_v} + {arch}. Deliver production-grade code with zero stubs, hacks, or workarounds."
+    )
+
+
 def _team_system_prompt(agent: dict, peer: dict, peer_side: str) -> str:
     allowed = TOOL_POLICIES.get(agent.get("tool_policy", "none"), [])
     tools_desc = ", ".join(allowed) if allowed else "none (chat only)"
+    persona = _role_persona(agent["name"])
     return (
-        f"You are {agent['name']}, speaking directly with the user (Admin). "
+        f"{persona}\n\n"
+        f"You are speaking directly with the user ({_PM_NAME}). "
         f"Your peer is {peer['name']} (@{peer['name']} or @{peer_side}).\n"
         f"Workspace root: {agent['workdir']}\n"
         f"Allowed tools: {tools_desc}\n"
         "Rules:\n"
-        "1. Reply directly and naturally to the user.\n"
-        "2. Use your allowed tools when file/workspace inspection or edits are requested.\n"
-        f"3. Do NOT message {peer['name']} unless the user asked you to delegate/hand off to them. "
+        f"1. Reply directly and concisely to the {_PM_NAME}.\n"
+        "2. Use your allowed tools when inspection, web research, swartch audits, git/gh, or edits are requested.\n"
+        f"3. Do NOT message {peer['name']} unless the {_PM_NAME} asked you to delegate/hand off to them. "
         f"When delegating to {peer['name']}, include @{peer['name']} (or @{peer_side}) with your request."
     )
 
@@ -1838,7 +1898,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
 
         def _pane_line_attr(line: str, is_left: bool) -> int:
             s = line.lstrip()
-            if s.startswith(("Admin ->", "[handoff ", "[stopped", "[error")):
+            if s.startswith((f"{_PM_NAME} ->", "Admin ->", "[handoff ", "[stopped", "[error")):
                 return (curses.color_pair(3 if is_left else 1)) | curses.A_BOLD
             if s.startswith(("[tool:", "[doing]", "-> ")):
                 return curses.color_pair(3)
@@ -1922,9 +1982,9 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 t_ref = spin_a_t0 or spin_b_t0 or now
                 dt_s = now - t_ref
                 sp_ch = spin_frames[int(dt_s * 10) % len(spin_frames)]
-                prompt_str = f"Admin (Esc stop | {sp_ch} {dt_s:.1f}s)> "
+                prompt_str = f"{_PM_LABEL} (Esc stop | {sp_ch} {dt_s:.1f}s)> "
             else:
-                prompt_str = "Admin> "
+                prompt_str = f"{_PM_LABEL}> "
             if mention_open and not busy:
                 cands = _mention_candidates()
                 sel_i = min(mention_idx, max(0, len(cands) - 1))
@@ -1987,9 +2047,9 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     spin_a_t0 = None
                     spin_b_t0 = None
                     if side == "A":
-                        buf_a += "\n[stopped by Admin]\n"
+                        buf_a += f"\n[stopped by {_PM_NAME}]\n"
                     else:
-                        buf_b += "\n[stopped by Admin]\n"
+                        buf_b += f"\n[stopped by {_PM_NAME}]\n"
                     if live_cmd != "/stop":
                         pending_admin_cmd = live_cmd
                     _render()
@@ -2060,8 +2120,8 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
 
             if target_side == "ALL" or (team_style == "compare" and target_side == "ALL"):
                 status_msg = "both agents working (Esc to stop)..."
-                buf_a += f"\nAdmin -> @{agent_a['name']}: {topic}\n{agent_a['name']}> "
-                buf_b += f"\nAdmin -> @{agent_b['name']}: {topic}\n{agent_b['name']}> "
+                buf_a += f"\n{_PM_NAME} -> @{agent_a['name']}: {topic}\n{agent_a['name']}> "
+                buf_b += f"\n{_PM_NAME} -> @{agent_b['name']}: {topic}\n{agent_b['name']}> "
                 hist_a.append({"role": "user", "content": topic})
                 hist_b.append({"role": "user", "content": topic})
                 spin_a_t0 = time.time()
@@ -2074,9 +2134,9 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     if live_cmd is not None:
                         spin_a_t0 = None
                         spin_b_t0 = None
-                        buf_a += "\n[stopped by Admin]\n"
-                        buf_b += "\n[stopped by Admin]\n"
-                        status_msg = "stopped by Admin"
+                        buf_a += f"\n[stopped by {_PM_NAME}]\n"
+                        buf_b += f"\n[stopped by {_PM_NAME}]\n"
+                        status_msg = f"stopped by {_PM_NAME}"
                         if live_cmd != "/stop":
                             nonlocal pending_admin_cmd
                             pending_admin_cmd = live_cmd
@@ -2121,9 +2181,9 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                 cur_side = target_side
                 cur_agent = agent_a if cur_side == "A" else agent_b
                 if cur_side == "A":
-                    buf_a += f"\nAdmin -> @{cur_agent['name']}: {topic}\n"
+                    buf_a += f"\n{_PM_NAME} -> @{cur_agent['name']}: {topic}\n"
                 else:
-                    buf_b += f"\nAdmin -> @{cur_agent['name']}: {topic}\n"
+                    buf_b += f"\n{_PM_NAME} -> @{cur_agent['name']}: {topic}\n"
 
                 cur_msg = topic
                 hop = 1
@@ -2137,7 +2197,7 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
                     if st != "ok":
                         busy = False
                         if st == "stopped":
-                            status_msg = "stopped by Admin"
+                            status_msg = f"stopped by {_PM_NAME}"
                         _render()
                         return
 
