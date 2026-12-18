@@ -5,15 +5,20 @@ Unified interactive client and apples-to-apples benchmark suite targeting any Op
 ## Scripts
 
 - **`inference_engine.py`** — Single consolidated client supporting:
-  - **Interactive arrow-key dropdowns (`↑`/`↓` + `Enter`, `←`/`→` pagination, `/` live search, `Backspace` edit, `Esc` clear, `1-9` quick select, graceful `Ctrl+C` exit):**
+  - **Interactive arrow-key dropdowns (`↑`/`↓` + `Enter`, `←`/`→` pagination, `/` live search, `Backspace` edit, `Esc` back/clear, `1-9` quick select, graceful `Ctrl+C` exit; SS3 `OA`–`OD` sequences supported over SSH):**
     1. **Mode / Backend:** `native_rust`, `llama_cpp`, `ollama`, `bench`, `team`
-    2. **Team Split-Screen (`5) team` or `--team`):** pick `dialogue` (Agent A $\leftrightarrow$ Agent B) or `compare` (parallel side-by-side), then pick **any** backend + model/endpoint + role for Agent A (left pane) and Agent B (right pane) — same or different backends allowed.
-    3. **Model / Endpoint:**
-       - For `native_rust`: probes live servers on `127.0.0.1:8080..8085` (`/v1/models`), lists all local `*.gguf` models in `~/models` (or `LLMODEL_MODELS_DIR`, excluding `*-mmproj.gguf`), and includes known configured models (`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M`, `qwen4-35b-a3b-q4_k_m`, `qwen3.8-flash-next-q4_k_m`).
-       - Selecting a running server connects directly (setting **both** `url` and `model` so mismatches cannot occur).
-       - Selecting an offline local GGUF automatically launches `inf serve --model <gguf> --port <next_free_port>` and waits for `/health`.
-       - For `ollama`: paginated, searchable dropdown of `ollama list` models.
-    3. **Task Mode:** `chat / essay` (token-by-token SSE streaming, `max_tokens=4096` default) or `tool_call` (non-streaming agentic loop with `run_shell`, `read_file`, `write_file`, `edit_file`, `list_files`, up to `6` rounds).
+       - **`native_rust` (`:8080`):** probes live `inf` servers on `127.0.0.1:8080..8085` (`/v1/models`, excluding `owned_by == "llamacpp"`), lists all local `*.gguf` models in `~/models` (or `LLMODEL_MODELS_DIR`, excluding `*-mmproj.gguf`), and includes known configured models (`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M`, `qwen4-35b-a3b-q4_k_m`, `qwen3.8-flash-next-q4_k_m`). Selecting a running server connects directly (setting both `url` and `model`); selecting an offline local GGUF auto-starts `inf serve --model <gguf> --port <next_free_port>` and waits for `/health`.
+       - **`llama_cpp` (`:8081`):** probes live `llama-server` on `http://127.0.0.1:8081/v1/chat/completions` (or `--llama-cpp-url`). If not running, selecting `llama_cpp` prompts for a local GGUF from `~/models` and auto-starts `llama-server -m <gguf> --port 8081 -c 4096` (searching `PATH`, `/usr/local/lib/ollama/llama-server`, and `~/.local/bin/llama-server`).
+       - **`ollama` (`:11434`):** paginated, searchable dropdown of `ollama list` models at `http://127.0.0.1:11434/v1/chat/completions`. *(Note: on `vm540eatz`, `/etc/systemd/system/ollama.service.d/override.conf` sets `OLLAMA_KEEP_ALIVE=60s` and `OLLAMA_CONTEXT_LENGTH=32768`; running all 3 backends simultaneously on 94 GiB RAM can cause page-cache eviction during cold loads.)*
+    2. **Team Split-Screen (`5) team` or `--team`):** pick `dialogue` (Agent A $\leftrightarrow$ Agent B) or `compare` (parallel side-by-side), then pick **any** backend + model/endpoint + role + tool policy + workspace for Agent A (left pane) and Agent B (right pane) — same or different backends allowed. At the `Admin>` prompt, typing `@` opens an interactive mention dropdown (`@<agent_a>`, `@<agent_b>`, `@all`) filtered as you type (`↑`/`↓` move, `Tab`/`Enter` insert, `Esc` dismiss).
+    3. **Task Mode:** `chat / essay` (token-by-token SSE streaming, `max_tokens=4096` default) or `tool_call` (agentic loop with workspace tools, up to `6` rounds). Connection failures pause with `Press Enter to return to menu...` so errors remain visible.
+    4. **Agentic Workspace:** defaults to `~/agentic_workspace/default`. Typing a folder name (e.g. `my-proj`) resolves under `~/agentic_workspace/<name>` (explicit `~/...` or `/...` paths are also accepted) and auto-creates the directory if missing.
+    5. **Tools, Policies & Live `[doing]` Status:**
+       - `none`: chat only (no file, git/gh, or shell access)
+       - `read_only`: `read_file`, `list_files`, read-only `git` (`status`, `log`, `diff`, `show`, `branch`, `tag`, `rev-parse`, `remote`, `ls-files`, `blame`, `describe`, `shortlog` — deletes blocked), read-only `gh` (`status`, `repo view/list`, `issue list/view/status`, `pr list/view/status/diff/checks`, `run list/view`, `release list/view`, `search`)
+       - `read_write`: `read_file`, `write_file`, `edit_file`, `list_files`, `git`, `gh` (sandboxed to workspace, `shell=False` for `git`/`gh`)
+       - `full`: `read_write` + `run_shell` (sandboxed to workspace)
+       - Tool execution displays human-readable `[doing] <action>` status (e.g. `reading test.py`, `cloning <repo>`, `executing git status`, `executing gh issue list`) with a live spinner in `tool_call` mode and `-> <preview>` output in both `tool_call` and `team` modes.
   - **Benchmark Mode (`--bench` or menu option `4`):** sequential apples-to-apples comparison across backends with progress bar and `display` / `json` / `html` / `all` reports.
 
 - **`benches/three_way_backend_bench.py`** — Automated 3-way multi-turn `tool_call` (`"hi"`, `"how you doing?"`) + `GET /v1/bench` + individual-agent `@Architect hi` / `@Reviewer hi` dialogue benchmark runner.
