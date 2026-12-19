@@ -60,6 +60,7 @@ name = "ProjectManager"
 prompt_label = "PM"
 
 [roles.common]
+report_reminder = "Reminder: finish your reply with exactly these three lines and nothing after them: `Done: ...`, `Verified: ...`, `Blocked: ...`. No closing question or offer."
 rules = """
 Working-style rules (apply to every task):
 Context and output discipline:

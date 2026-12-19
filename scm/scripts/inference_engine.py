@@ -1737,7 +1737,23 @@ def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, time
         ev_q.put(("error", side, format_request_error(exc)))
 
 
+def _with_report_reminder(messages: list) -> list:
+    """Return a copy of `messages` whose last user turn carries the report-format reminder.
+
+    The reminder is added to a copy only, so it is never stored in the conversation history.
+    """
+    reminder = str(_POLICY_CFG.get("roles", {}).get("common", {}).get("report_reminder", "")).strip()
+    if not reminder or not messages or messages[-1].get("role") != "user":
+        return messages
+    out = list(messages)
+    last = dict(out[-1])
+    last["content"] = f"{last.get('content', '')}\n\n{reminder}"
+    out[-1] = last
+    return out
+
+
 def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str, cancel_ev: threading.Event | None = None):
+    messages = _with_report_reminder(messages)
     policy = agent.get("tool_policy", "none")
     allowed = set(TOOL_POLICIES.get(policy, []))
     if not allowed:
