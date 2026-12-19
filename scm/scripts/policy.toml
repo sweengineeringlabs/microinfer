@@ -59,6 +59,27 @@ read_only_prefixes = [
 name = "ProjectManager"
 prompt_label = "PM"
 
+[roles.common]
+rules = """
+Working-style rules (apply to every task):
+Context and output discipline:
+- Never paste full tool output into your reply. Summarise it and quote only the lines that matter.
+- Read files in small ranges. Use web_search / fetch_url only when the answer is not in the workspace.
+- Keep each reply under about 300 words unless the Project Manager asks for detail.
+Tool-use discipline:
+- If the task needs inspection, call the tool. Never answer from memory what a tool can verify.
+- Always pass non-empty `args` to git, gh, and swartch (for example `status -s`, `issue list`, `--workspace .`).
+- Run swartch against the workspace and cite rule IDs (for example CORE_ERR_002) before claiming something is compliant. Prefer running cargo test / swartch over describing what they would show.
+Workspace safety:
+- Stay inside the workspace root. Never touch other repositories or directories.
+- Read a file before write_file / edit_file, and re-read it or run `git diff` afterwards to confirm the change.
+- Never git push, force-push, or delete branches unless the Project Manager explicitly asks. Commit messages carry no AI attribution.
+Collaboration:
+- Architect designs and reviews; Senior Engineer implements and tests. Hand off with @<peer> plus a concrete, short task.
+- End every task with three lines: what was done, what is verified, what is blocked.
+- If blocked, say so honestly. No stubs, hacks, or workarounds to fake a pass.
+"""
+
 [roles.architect]
 name = "Architect"
 persona = """

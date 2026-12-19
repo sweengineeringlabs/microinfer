@@ -1791,11 +1791,21 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
         ev_q.put(("error", side, format_request_error(exc)))
 
 
+def _common_rules() -> str:
+    return str(_POLICY_CFG.get("roles", {}).get("common", {}).get("rules", "")).strip()
+
+
 def _role_persona(role_name: str) -> str:
+    persona = _role_persona_base(role_name)
+    common = _common_rules()
+    return f"{persona}\n\n{common}" if common else persona
+
+
+def _role_persona_base(role_name: str) -> str:
     roles = _POLICY_CFG.get("roles", {})
     norm = role_name.strip().lower().replace(" ", "_")
     for key, cfg in roles.items():
-        if key == "pm" or not isinstance(cfg, dict):
+        if key in ("pm", "common") or not isinstance(cfg, dict):
             continue
         cfg_name = str(cfg.get("name", "")).strip().lower().replace(" ", "_")
         if norm in (key.lower(), cfg_name) or (key == "architect" and "arch" in norm) or (key == "senior_engineer" and ("senior" in norm or "eng" in norm)):
