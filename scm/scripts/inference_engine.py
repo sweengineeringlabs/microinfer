@@ -1151,6 +1151,12 @@ _PM_NAME = _POLICY_CFG.get("roles", {}).get("pm", {}).get("name", "ProjectManage
 _PM_LABEL = _POLICY_CFG.get("roles", {}).get("pm", {}).get("prompt_label", "PM")
 _DEFAULT_CTX_SIZE = int(_POLICY_CFG.get("llama_cpp", {}).get("ctx_size", 32768))
 _DEFAULT_MAX_TOKENS = int(_POLICY_CFG.get("runtime", {}).get("max_tokens", 4096))
+_TEAM_MAX_ROUNDS = int(_POLICY_CFG.get("runtime", {}).get("team_max_rounds", 10))
+_SWARTCH_VOCAB = Path(
+    os.path.expanduser(
+        str(_POLICY_CFG.get("swartch", {}).get("vocabulary", "~/workspace/swarch/scm/main/config/vocabulary.toml"))
+    )
+)
 
 
 class _HTMLTextExtractor(HTMLParser):
@@ -1302,6 +1308,8 @@ def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
     if name == "swartch":
         raw_args = args.get("args", "")
         parts = shlex.split(raw_args) if isinstance(raw_args, str) else list(raw_args)
+        if "--workspace" in parts and "--vocabulary" not in parts and _SWARTCH_VOCAB.is_file():
+            parts = ["--vocabulary", str(_SWARTCH_VOCAB), *parts]
         bin_path = _find_tool_binary("swartch")
         res = subprocess.run([bin_path, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=60)
         return ((res.stdout + res.stderr).strip() or f"(exit {res.returncode})")[:8000]
@@ -1327,7 +1335,10 @@ def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
         res = subprocess.run([bin_path, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=30)
         return ((res.stdout + res.stderr).strip() or f"(exit {res.returncode})")[:8000]
     if name == "read_file":
-        return safe_path(workdir, args["path"]).read_text(errors="replace")[:8000]
+        rf = safe_path(workdir, args["path"])
+        if rf.is_dir():
+            raise ValueError(f"'{args['path']}' is a directory; use list_files to see its contents")
+        return rf.read_text(errors="replace")[:8000]
     if name == "write_file":
         p = safe_path(workdir, args["path"])
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1468,7 +1479,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "swartch",
-            "description": "Run the swartch architecture audit CLI inside the workspace (e.g. args='--workspace .').",
+            "description": "Run the swartch architecture audit CLI inside the workspace. For an audit pass args='--workspace .' (the vocabulary file is added automatically); use args='--help' for usage.",
             "parameters": {
                 "type": "object",
                 "properties": {"args": {"type": "string"}},
@@ -1528,6 +1539,7 @@ def chat_with_tools(
     tools: list[dict] | None = None,
     on_delta=None,
     cancel_ev: threading.Event | None = None,
+    no_tools: bool = False,
 ) -> dict:
     body = {
         "model": model,
@@ -1536,6 +1548,8 @@ def chat_with_tools(
         "max_tokens": max_tokens,
         "stream": True,
     }
+    if no_tools:
+        body.pop("tools", None)
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
     )
@@ -1766,7 +1780,7 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
     work_msgs = list(messages)
     actions: list[str] = []
     try:
-        for _ in range(MAX_ROUNDS):
+        for _ in range(_TEAM_MAX_ROUNDS):
             if cancel_ev is not None and cancel_ev.is_set():
                 ev_q.put(("cancelled", side, "", time.time() - t0))
                 return
@@ -1827,8 +1841,24 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                     "name": name,
                     "content": out,
                 })
-        summary = "(reached max tool rounds: " + "; ".join(actions) + ")"
-        ev_q.put(("delta", side, summary))
+        wrap_msgs = list(work_msgs) + [{
+            "role": "user",
+            "content": (
+                "You have used all available tool rounds. Do NOT call any more tools. "
+                "Answer now from what you already learned, ending with exactly these three lines: "
+                "`Done: ...`, `Verified: ...`, `Blocked: ...`."
+            ),
+        }]
+        final_msg = chat_with_tools(
+            agent["url"], agent["model"], wrap_msgs, max_tokens, timeout,
+            on_delta=None, cancel_ev=cancel_ev, no_tools=True,
+        )
+        summary = (final_msg.get("content") or "").strip()
+        if summary:
+            work_msgs.append({"role": "assistant", "content": summary})
+        else:
+            summary = "(reached max tool rounds: " + "; ".join(actions) + ")"
+        ev_q.put(("delta", side, "\n" + summary))
         ev_q.put(("done", side, summary, time.time() - t0, work_msgs[len(messages):]))
     except Exception as exc:
         ev_q.put(("error", side, format_request_error(exc)))

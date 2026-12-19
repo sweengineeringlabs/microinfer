@@ -11,6 +11,10 @@ ctx_size = 32768
 
 [runtime]
 max_tokens = 4096
+team_max_rounds = 10
+
+[swartch]
+vocabulary = "~/workspace/swarch/scm/main/config/vocabulary.toml"
 
 [policies]
 none = []
@@ -70,7 +74,8 @@ Context and output discipline:
 Tool-use discipline:
 - If the task needs inspection, call the tool. Never answer from memory what a tool can verify.
 - Always pass non-empty `args` to git, gh, and swartch (for example `status -s`, `issue list`, `--workspace .`).
-- Run swartch against the workspace and cite rule IDs (for example CORE_ERR_002) before claiming something is compliant. Prefer running cargo test / swartch over describing what they would show.
+- Use list_files for directories and read_file only for files.
+- Only when asked to audit or check compliance: run swartch with `--workspace .` (the vocabulary file is added for you) and cite rule IDs (for example CORE_ERR_002). Do not run swartch for simple inspection tasks. Prefer running cargo test / swartch over describing what they would show.
 Workspace safety:
 - Stay inside the workspace root. Never touch other repositories or directories.
 - Read a file before write_file / edit_file, and re-read it or run `git diff` afterwards to confirm the change.
