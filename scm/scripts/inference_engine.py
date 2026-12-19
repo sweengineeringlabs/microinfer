@@ -1497,6 +1497,28 @@ def tools_for_policy(policy: str) -> list[dict]:
     return [t for t in TOOLS if t.get("function", {}).get("name") in allowed]
 
 
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def strip_think(text: str) -> str:
+    """Remove model reasoning from visible/history text.
+
+    Handles complete `<think>...</think>` blocks, a lone closing `</think>` (the opening tag is
+    injected by the chat template, so everything before it is reasoning), and an unterminated
+    `<think>` (output cut off at max_tokens).
+    """
+    if not text:
+        return text
+    out = _THINK_BLOCK_RE.sub("", text)
+    low = out.lower()
+    if "</think>" in low:
+        out = out[low.rfind("</think>") + len("</think>"):]
+        low = out.lower()
+    if "<think>" in low:
+        out = out[: low.find("<think>")]
+    return out.strip()
+
+
 def chat_with_tools(
     url: str,
     model: str,
@@ -1521,8 +1543,10 @@ def chat_with_tools(
         ctype = (r.headers.get("Content-Type") or "").lower()
         if "application/json" in ctype:
             msg = json.load(r)["choices"][0]["message"]
-            if on_delta and msg.get("content"):
-                on_delta(msg["content"])
+            clean = strip_think(msg.get("content") or "")
+            msg["content"] = clean
+            if on_delta and clean:
+                on_delta(clean)
             return msg
 
         content_parts: list[str] = []
@@ -1542,8 +1566,6 @@ def chat_with_tools(
             text = delta.get("content")
             if text:
                 content_parts.append(text)
-                if on_delta:
-                    on_delta(text)
             for tc in delta.get("tool_calls") or []:
                 idx = tc.get("index", 0)
                 entry = tc_acc.setdefault(
@@ -1560,7 +1582,10 @@ def chat_with_tools(
                 if fn.get("arguments"):
                     entry["function"]["arguments"] += fn["arguments"]
 
-        msg: dict = {"role": "assistant", "content": "".join(content_parts)}
+        clean_content = strip_think("".join(content_parts))
+        if on_delta and clean_content:
+            on_delta(clean_content)
+        msg: dict = {"role": "assistant", "content": clean_content}
         if tc_acc:
             msg["tool_calls"] = [tc_acc[i] for i in sorted(tc_acc)]
         return msg
@@ -1704,8 +1729,10 @@ def _stream_to_queue(url: str, model: str, messages: list, max_tokens: int, time
                 delta = data.get("choices", [{}])[0].get("delta", {}).get("content")
                 if delta:
                     chunks.append(delta)
-                    ev_q.put(("delta", side, delta))
-        ev_q.put(("done", side, "".join(chunks), time.time() - t0))
+        final_text = strip_think("".join(chunks))
+        if final_text:
+            ev_q.put(("delta", side, final_text))
+        ev_q.put(("done", side, final_text, time.time() - t0))
     except Exception as exc:
         ev_q.put(("error", side, format_request_error(exc)))
 
