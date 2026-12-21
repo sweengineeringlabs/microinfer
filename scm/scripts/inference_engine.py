@@ -1766,6 +1766,33 @@ def _with_report_reminder(messages: list) -> list:
     return out
 
 
+def _flatten_tool_history(messages: list) -> list:
+    """Copy `messages` with tool calls/results rewritten as plain text.
+
+    Used for the final `no_tools=True` summary turn so chat templates do not
+    re-inject `<tool_call>` / `<tool_response>` XML that primes another call.
+    """
+    out: list[dict] = []
+    for m in messages:
+        role = m.get("role", "")
+        if role == "assistant" and m.get("tool_calls"):
+            parts = []
+            text = (m.get("content") or "").strip()
+            if text:
+                parts.append(text)
+            for tc in m["tool_calls"]:
+                fn = tc.get("function") or {}
+                parts.append(f"[called {fn.get('name', 'tool')}({fn.get('arguments', '')})]")
+            out.append({"role": "assistant", "content": "\n".join(parts)})
+        elif role == "tool":
+            label = m.get("name") or m.get("tool_call_id") or "tool"
+            content = (m.get("content") or "").strip()
+            out.append({"role": "user", "content": f"[result from {label}]\n{content}"})
+        else:
+            out.append(dict(m))
+    return out
+
+
 def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str, cancel_ev: threading.Event | None = None):
     messages = _with_report_reminder(messages)
     policy = agent.get("tool_policy", "none")
@@ -1845,11 +1872,11 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                     "name": name,
                     "content": out,
                 })
-        wrap_msgs = list(work_msgs) + [{
+        wrap_msgs = _flatten_tool_history(work_msgs) + [{
             "role": "user",
             "content": (
-                "You have used all available tool rounds. Do NOT call any more tools. "
-                "Answer now from what you already learned, ending with exactly these three lines: "
+                "You have used all available tool rounds. Do NOT call any more tools or emit <tool_call> tags. "
+                "Answer now from what you already learned above, ending with exactly these three lines: "
                 "`Done: ...`, `Verified: ...`, `Blocked: ...`."
             ),
         }]
@@ -1861,6 +1888,13 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
             ev_q.put(("cancelled", side, "", time.time() - t0))
             return
         summary = (final_msg.get("content") or "").strip()
+        if "<tool_call>" in summary or "</tool_call>" in summary:
+            ev_q.put((
+                "error",
+                side,
+                "model emitted a tool call after tool rounds were exhausted",
+            ))
+            return
         if not summary:
             ev_q.put((
                 "error",
