@@ -47,10 +47,10 @@ python3 scm/scripts/inference_engine.py
 - Connection errors pause with `Press Enter to return to menu...` so error text stays visible.
 
 ### Task Modes
-- **`chat / essay`:** SSE token streaming (`max_tokens=4096` default from `policy.toml` `[runtime].max_tokens`, overridable via `--max-tokens`).
-- **`tool_call`:** agentic loop (up to `6` rounds) with workspace tools and live `[doing] <action> -> <preview>` output.
+- **`chat / essay`:** live SSE token streaming (`max_tokens=4096` default from `policy.toml` `[runtime].max_tokens`, overridable via `--max-tokens`).
+- **`tool_call`:** agentic loop (up to `6` rounds) with workspace tools and live `[doing] <action> -> <preview>` output. Buffers each turn through `strip_think()` so `<think>...</think>` reasoning never leaks.
 - **`bench` (`--bench`):** sequential apples-to-apples comparison across backends with `display` / `json` / `html` / `all` reports.
-- **`team` (`--team`):** 2-agent split-screen (`dialogue` or `compare`), clean headers (`@<Role> [<policy> | <backend>]`).
+- **`team` (`--team`):** 2-agent split-screen (`dialogue` or `compare`), clean headers (`@<Role> [<policy> | <backend>]`). Buffers each turn through `strip_think()` and runs up to `[runtime] team_max_rounds` (`10`) tool rounds; if rounds are exhausted, sends one final `no_tools=True` request asking for the `Done:` / `Verified:` / `Blocked:` summary and emits an explicit error if the model returns empty content.
 
 ### Team Split-Screen Controls (`PM>`)
 - User role is **`ProjectManager`** (`PM>` prompt).
@@ -66,8 +66,9 @@ python3 scm/scripts/inference_engine.py
 ### Token & Context Configuration
 - **`llama_cpp` context window (`-c`):** set `[llama_cpp] ctx_size = 32768` in `scm/scripts/policy.toml` or pass `--ctx-size <N>` (applies when `inference_engine.py` auto-starts `llama-server`).
 - **Max output tokens per turn:** set `[runtime] max_tokens = 4096` in `scm/scripts/policy.toml` or pass `--max-tokens <N>`.
+- **Team max tool rounds:** set `[runtime] team_max_rounds = 10` in `scm/scripts/policy.toml`.
 - **`ollama` context window:** `OLLAMA_CONTEXT_LENGTH=32768` in `/etc/systemd/system/ollama.service.d/override.conf`.
-- **`native_rust` context window:** uses the loaded model's max sequence length (no client cap).
+- **`native_rust` context window:** uses the loaded model's max sequence length (no client cap). Multi-turn tool history is rendered in XML `<tool_call><function=...>` layout with `<tool_response>` blocks matching the model's chat template and tools prompt.
 
 ## 3. Agentic Workspace, Policies & Tools
 
@@ -86,6 +87,8 @@ Tool policies, read-only CLI allowlists, and role personas are loaded declarativ
 | `full` | `read_write` + `run_shell` |
 
 - `git`, `gh`, and `swartch` execute with `shell=False` and `cwd=workdir`.
+- `swartch` vocabulary path is configured under `[swartch] vocabulary = "~/workspace/swarch/scm/main/config/vocabulary.toml"` in `policy.toml` and auto-injected when `--workspace` is passed without `--vocabulary`.
+- `[roles.common] report_reminder` is appended to a copy of the last user message on each team turn so the model finishes with `Done:` / `Verified:` / `Blocked:` without bloating stored conversation history.
 - Tool binaries are resolved from `PATH`, `~/.local/bin`, and `~/.cargo/bin` (e.g. `gh` in `~/.local/bin/gh`, `swartch` in `~/.cargo/bin/swartch`).
 - **Installing `swartch`:**
   ```bash

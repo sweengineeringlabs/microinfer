@@ -1778,7 +1778,7 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
     workdir = Path(agent["workdir"])
     t0 = time.time()
     work_msgs = list(messages)
-    actions: list[str] = []
+    tool_calls_run = 0
     try:
         for _ in range(_TEAM_MAX_ROUNDS):
             if cancel_ev is not None and cancel_ev.is_set():
@@ -1808,10 +1808,14 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
             tcs = msg.get("tool_calls") or []
             if not tcs:
                 final_txt = (msg.get("content") or "").strip()
-                if actions and not final_txt:
-                    final_txt = "(completed tool calls: " + "; ".join(actions) + ")"
-                    ev_q.put(("delta", side, final_txt))
-                elif final_txt and not streamed_any:
+                if tool_calls_run and not final_txt:
+                    ev_q.put((
+                        "error",
+                        side,
+                        f"model returned empty final response after {tool_calls_run} tool call(s)",
+                    ))
+                    return
+                if final_txt and not streamed_any:
                     ev_q.put(("delta", side, final_txt))
                 ev_q.put(("done", side, final_txt, time.time() - t0, work_msgs[len(messages):]))
                 return
@@ -1834,7 +1838,7 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                         out = f"error: {exc}"
                 preview = out.splitlines()[0][:100] if out else "(ok)"
                 ev_q.put(("delta", side, f"  -> {preview}\n"))
-                actions.append(f"{name}({tc_args}) -> {preview}")
+                tool_calls_run += 1
                 work_msgs.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id", "call_0"),
@@ -1853,11 +1857,18 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
             agent["url"], agent["model"], wrap_msgs, max_tokens, timeout,
             on_delta=None, cancel_ev=cancel_ev, no_tools=True,
         )
+        if cancel_ev is not None and cancel_ev.is_set():
+            ev_q.put(("cancelled", side, "", time.time() - t0))
+            return
         summary = (final_msg.get("content") or "").strip()
-        if summary:
-            work_msgs.append({"role": "assistant", "content": summary})
-        else:
-            summary = "(reached max tool rounds: " + "; ".join(actions) + ")"
+        if not summary:
+            ev_q.put((
+                "error",
+                side,
+                f"model returned empty summary after exhausting {_TEAM_MAX_ROUNDS} tool rounds",
+            ))
+            return
+        work_msgs.append({"role": "assistant", "content": summary})
         ev_q.put(("delta", side, "\n" + summary))
         ev_q.put(("done", side, summary, time.time() - t0, work_msgs[len(messages):]))
     except Exception as exc:

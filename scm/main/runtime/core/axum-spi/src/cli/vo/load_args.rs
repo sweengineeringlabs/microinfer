@@ -163,7 +163,7 @@ struct DispatchCtx {
 
 impl LoadArgs {
 /// Send one request, measure latency from `scheduled_at`, record into `acc`.
-pub async fn fire_one(ctx: &DispatchCtx, scheduled_at: Instant, acc: &Mutex<Accumulator>) {
+async fn fire_one(ctx: &DispatchCtx, scheduled_at: Instant, acc: &Mutex<Accumulator>) {
     let mut req = ctx
         .client
         .request(ctx.method.clone(), &ctx.url)
@@ -190,7 +190,7 @@ pub async fn fire_one(ctx: &DispatchCtx, scheduled_at: Instant, acc: &Mutex<Accu
     }
 }
 
-pub async fn execute(args: LoadArgs) -> Result<Report> {
+async fn execute(args: LoadArgs) -> Result<Report> {
     let method = args
         .method
         .parse::<Method>()
@@ -291,7 +291,7 @@ pub async fn execute(args: LoadArgs) -> Result<Report> {
 /// finishes. Good for "max throughput" / stress-testing. Latency is
 /// measured from actual-send, so it does NOT compensate for coordinated
 /// omission.
-pub async fn run_closed_loop(
+async fn run_closed_loop(
     ctx: &DispatchCtx,
     acc: &Arc<Mutex<Accumulator>>,
     deadline: Option<Instant>,
@@ -337,7 +337,7 @@ pub async fn run_closed_loop(
 /// `concurrency` caps the number of requests in flight simultaneously.
 /// If it's exhausted, the scheduler blocks on the semaphore, which
 /// itself is CO-correct: the next slot gets served when one frees up.
-pub async fn run_open_loop(
+async fn run_open_loop(
     ctx: &DispatchCtx,
     acc: &Arc<Mutex<Accumulator>>,
     started: Instant,
@@ -414,7 +414,7 @@ struct JsonLatency {
 }
 
 impl LoadArgs {
-pub fn build_json(r: &Report) -> Result<String> {
+fn build_json(r: &Report) -> Result<String> {
     let jr = JsonReport {
         total_requests: r.total_requests,
         successful: r.successful,
@@ -436,7 +436,7 @@ pub fn build_json(r: &Report) -> Result<String> {
     serde_json::to_string_pretty(&jr).context("serialize JSON report")
 }
 
-pub fn print_summary(r: &Report) {
+fn print_summary(r: &Report) {
     println!();
     println!("=== RESULTS ===");
     println!("Total requests:  {}", r.total_requests);
