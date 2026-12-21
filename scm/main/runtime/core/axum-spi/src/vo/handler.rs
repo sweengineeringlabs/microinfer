@@ -808,6 +808,35 @@ impl HttpRouter {
         false
     }
 
+    /// Render one OpenAI `tool_calls` entry in the XML layout requested by
+    /// [`Self::format_tools_prompt`]: `<tool_call>\n<function=NAME>\n<parameter=K>\nV\n</parameter>\n</function>\n</tool_call>\n`.
+    fn render_tool_call_xml(tc: &serde_json::Value) -> Option<String> {
+        let func = tc.get("function").unwrap_or(tc);
+        let name = func.get("name").and_then(|v| v.as_str()).filter(|n| !n.is_empty())?;
+        let args = match func.get("arguments") {
+            Some(serde_json::Value::String(s)) if s.trim().is_empty() => serde_json::Map::new(),
+            Some(serde_json::Value::String(s)) => match serde_json::from_str::<serde_json::Value>(s) {
+                Ok(serde_json::Value::Object(map)) => map,
+                _ => {
+                    log::warn!("tool call '{name}' has non-object arguments; rendering without parameters");
+                    serde_json::Map::new()
+                }
+            },
+            Some(serde_json::Value::Object(map)) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        let mut out = format!("<tool_call>\n<function={name}>\n");
+        for (key, value) in &args {
+            let rendered = match value {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            out.push_str(&format!("<parameter={key}>\n{rendered}\n</parameter>\n"));
+        }
+        out.push_str("</function>\n</tool_call>\n");
+        Some(out)
+    }
+
     fn extract_tool_calls(output: &str) -> (Vec<serde_json::Value>, String) {
         let mut calls = Vec::new();
         let mut remaining = output.to_string();
@@ -820,6 +849,15 @@ impl HttpRouter {
             Self::push_tool_call_if_valid(&mut calls, &after_start[..end_rel], false);
             let end_abs = start + "<tool_call>".len() + end_rel + "</tool_call>".len();
             remaining.replace_range(start..end_abs, "");
+        }
+
+        // A trailing call whose closing tag was cut off by end-of-turn is still a
+        // complete call when its body parses; accept it rather than dropping it.
+        if let Some(start) = remaining.find("<tool_call>") {
+            let body = remaining[start + "<tool_call>".len()..].to_string();
+            if Self::push_tool_call_if_valid(&mut calls, &body, false) {
+                remaining.truncate(start);
+            }
         }
 
         if calls.is_empty() {
@@ -870,6 +908,7 @@ impl HttpRouter {
             None
         };
 
+        let mut prev_was_tool = false;
         for m in req.messages() {
             let role = match m.role() {
                 "system" | "user" | "assistant" => m.role().to_string(),
@@ -902,27 +941,35 @@ impl HttpRouter {
                 }
             };
             if m.role() == "assistant" {
-                if let Some(tcs) = m.tool_calls() {
-                    for tc in tcs {
-                        let func = tc.get("function").unwrap_or(tc);
-                        if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
-                            let args = func.get("arguments").cloned().unwrap_or_else(|| serde_json::json!("{}"));
-                            let args_str = args.as_str().map(str::to_string).unwrap_or_else(|| args.to_string());
-                            if !text.is_empty() {
-                                text.push('\n');
-                            }
-                            text.push_str(&format!("<tool_call>{{\"name\":\"{name}\",\"arguments\":{args_str}}}</tool_call>"));
-                        }
+                let rendered: Vec<String> = m
+                    .tool_calls()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(Self::render_tool_call_xml)
+                    .collect();
+                if !rendered.is_empty() {
+                    // Same layout the tools prompt instructs the model to emit, so the
+                    // history never primes a second, conflicting tool-call syntax.
+                    let mut turn = text.trim().to_string();
+                    if !turn.is_empty() {
+                        turn.push('\n');
                     }
+                    turn.extend(rendered);
+                    text = turn;
                 }
             } else if m.role() == "tool" {
-                let label = m
-                    .name()
-
-                    .or(m.tool_call_id())
-                    .unwrap_or("tool");
-                text = format!("[tool_result:{label}]\n{text}");
+                let block = format!("<tool_response>\n{text}\n</tool_response>\n");
+                if prev_was_tool {
+                    if let Some((_, prev_text)) = messages.last_mut() {
+                        prev_text.push_str(&block);
+                        continue;
+                    }
+                }
+                prev_was_tool = true;
+                messages.push((role, block));
+                continue;
             }
+            prev_was_tool = false;
             messages.push((role, text));
         }
 
@@ -989,7 +1036,69 @@ mod tool_tests {
         assert_eq!(msgs[0].0, "system");
         assert!(msgs[0].1.contains("<tools>") && msgs[0].1.contains("ping"));
         assert_eq!(msgs[2].0, "user");
-        assert!(msgs[2].1.contains("[tool_result:ping]"));
+        assert_eq!(msgs[2].1, "<tool_response>\nok\n</tool_response>\n");
+    }
+
+    #[test]
+    fn test_collect_messages_renders_history_in_template_tool_layout() {
+        let tc = |id: &str, name: &str, args: &str| {
+            serde_json::json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}})
+        };
+        let req = ChatCompletionRequest::from_parts(
+            "test".into(),
+            vec![
+                ChatMessage::new("user".into(), Some(ChatContent::Text("status?".into())), None, None, None),
+                ChatMessage::new(
+                    "assistant".into(),
+                    Some(ChatContent::Text("Checking. ".into())),
+                    Some(vec![
+                        tc("call_1", "git", r#"{"args":"status -s"}"#),
+                        tc("call_2", "list_files", r#"{"path":"src","depth":2}"#),
+                    ]),
+                    None,
+                    None,
+                ),
+                ChatMessage::new("tool".into(), Some(ChatContent::Text("?? a.rs".into())), None, Some("call_1".into()), Some("git".into())),
+                ChatMessage::new("tool".into(), Some(ChatContent::Text("src/main.rs".into())), None, Some("call_2".into()), Some("list_files".into())),
+                ChatMessage::new("user".into(), Some(ChatContent::Text("thanks".into())), None, None, None),
+            ],
+            64,
+            0.1,
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+        );
+        let (msgs, _) = HttpRouter::collect_messages_and_images(&req).unwrap();
+        let roles: Vec<&str> = msgs.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(roles, ["user", "assistant", "user", "user"]);
+        assert_eq!(
+            msgs[1].1,
+            "Checking.\n<tool_call>\n<function=git>\n<parameter=args>\nstatus -s\n</parameter>\n</function>\n</tool_call>\n\
+             <tool_call>\n<function=list_files>\n<parameter=depth>\n2\n</parameter>\n<parameter=path>\nsrc\n</parameter>\n</function>\n</tool_call>\n"
+        );
+        assert_eq!(
+            msgs[2].1,
+            "<tool_response>\n?? a.rs\n</tool_response>\n<tool_response>\nsrc/main.rs\n</tool_response>\n"
+        );
+        assert_eq!(msgs[3].1, "thanks");
+    }
+
+    #[test]
+    fn test_extract_tool_calls_accepts_call_missing_closing_tag() {
+        let (calls, rest) = HttpRouter::extract_tool_calls(
+            "Let me look.\n<tool_call>\n<function=list_files>\n<parameter=path>\nsrc\n</parameter>\n</function>\n",
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "list_files");
+        assert_eq!(calls[0]["function"]["arguments"], r#"{"path":"src"}"#);
+        assert_eq!(rest, "Let me look.");
+
+        let (none, kept) = HttpRouter::extract_tool_calls("Let me look.\n<tool_call>{\"na");
+        assert!(none.is_empty());
+        assert_eq!(kept, "Let me look.\n<tool_call>{\"na");
     }
 
     #[test]
