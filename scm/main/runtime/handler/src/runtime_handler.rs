@@ -78,8 +78,18 @@ impl RuntimeHandler {
         let cache = microinfer_prefix_cache_handler::PrefixCacheHandler::open_in_memory(1);
         microinfer_runtime_spi::Cli::run_with(
             || {
-                use llmodel_model_api::{ModelEngineBuilder, ModelEngineSvc};
-                llmodel_model_cpu_spi::SpiModelEngineSvc::builder().build()
+                use llmodel_model_api::{
+                    ModelEngineBuilder, ModelEngineSvc, RegisterWorkloadModelEngineRequest,
+                };
+                use synchronous_workload_pattern::{WorkloadExecutorBuilder, WorkloadExecutorSvc};
+                use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
+                let engine = llmodel_model_cpu_spi::SpiModelEngineSvc::builder().build();
+                let exec = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+                let _ = llmodel_model_handler::ModelEngineHandler::register_workload(
+                    &engine,
+                    RegisterWorkloadModelEngineRequest::new(exec),
+                );
+                engine
             },
             cache,
         )
