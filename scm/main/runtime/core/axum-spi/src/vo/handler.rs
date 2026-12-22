@@ -173,6 +173,18 @@ impl HttpRouter {
                 };
                 let (alloc_calls, alloc_bytes, dealloc_calls, dealloc_bytes) =
                     CountingAlloc::snapshot();
+                let alloc_buckets: Vec<serde_json::Value> = crate::vo::counting_alloc::ALLOC_BUCKET_LABELS
+                    .iter()
+                    .zip(CountingAlloc::snapshot_buckets().iter())
+                    .map(|(&label, &(calls, bytes))| {
+                        serde_json::json!({
+                            "bucket": label,
+                            "calls": calls,
+                            "bytes": bytes,
+                            "mb": (bytes as f64) / (1024.0 * 1024.0),
+                        })
+                    })
+                    .collect();
                 Json(serde_json::json!({
                     "enabled": true,
                     "simd_tier": simd_tier,
@@ -188,6 +200,7 @@ impl HttpRouter {
                     "alloc_mb": (alloc_bytes as f64) / (1024.0 * 1024.0),
                     "dealloc_calls": dealloc_calls,
                     "net_alloc_bytes": alloc_bytes.saturating_sub(dealloc_bytes),
+                    "alloc_buckets": alloc_buckets,
                     "total_waste_events": total_waste_events,
                     "wall_ms": wall_ms,
                     "cpu_ms": cpu_ms,
