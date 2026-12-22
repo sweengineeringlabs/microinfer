@@ -1861,7 +1861,7 @@ dependencies = [
 [[package]]
 name = "llmodel-gguf-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1869,7 +1869,7 @@ dependencies = [
 [[package]]
 name = "llmodel-gguf-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmodel-gguf-api",
  "tracing",
@@ -1878,7 +1878,7 @@ dependencies = [
 [[package]]
 name = "llmodel-gguf-mmap-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "half",
  "llmodel-gguf-api",
@@ -1889,7 +1889,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1899,16 +1899,17 @@ dependencies = [
 [[package]]
 name = "llmodel-model-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmlora-api",
+ "synchronous-workload-pattern",
  "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "llmodel-model-cpu-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "bytemuck",
  "crc32fast",
@@ -1936,7 +1937,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmodel-model-api",
  "tracing",
@@ -1945,7 +1946,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1953,7 +1954,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-bpe-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmodel-tokenizer-api",
  "regex",
@@ -1964,7 +1965,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmodel-tokenizer-api",
  "tracing",
@@ -1973,7 +1974,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-hf-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmodel-tokenizer-api",
  "tokenizers",
@@ -1983,7 +1984,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.2#c0675d92a2fb5841d089dd718c261904dff0b8e3"
 dependencies = [
  "llmodel-tokenizer-api",
  "tracing",
@@ -2233,9 +2234,12 @@ dependencies = [
  "anyhow",
  "llmodel-model-api",
  "llmodel-model-cpu-spi",
+ "llmodel-model-handler",
  "microinfer-model-api",
  "microinfer-model-spi",
  "microinfer-prefix-cache-handler",
+ "synchronous-workload-pattern",
+ "synchronous-workload-rayon-spi",
 ]
 
 [[package]]
@@ -2302,6 +2306,7 @@ dependencies = [
  "microinfer-throttle-handler",
  "swe-cli",
  "synchronous-workload-pattern",
+ "synchronous-workload-rayon-spi",
 ]
 
 [[package]]
