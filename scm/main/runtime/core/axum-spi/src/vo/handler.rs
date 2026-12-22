@@ -138,6 +138,7 @@ impl HttpRouter {
                             "min_us": (e.min_ns() as f64) / 1_000.0,
                             "max_us": (e.max_ns() as f64) / 1_000.0,
                             "total_items": e.total_items(),
+                            "avg_items": (e.total_items() as f64) / (calls as f64),
                             "avg_workers": avg_workers,
                             "waste_events": e.waste_events(),
                             "worker_compute_ms": (e.total_worker_compute_ns() as f64) / 1_000_000.0,
@@ -159,6 +160,7 @@ impl HttpRouter {
                     0.0
                 };
                 let logical_cores = report.logical_cores();
+                let simd_tier = format!("{:?}", report.simd_tier());
                 let effective_cores = if report.wall_ns() == 0 {
                     0.0
                 } else {
@@ -171,6 +173,7 @@ impl HttpRouter {
                 };
                 Json(serde_json::json!({
                     "enabled": true,
+                    "simd_tier": simd_tier,
                     "total_calls": total_calls,
                     "total_ms": total_ms,
                     "total_worker_compute_ms": (total_worker_compute_ns as f64) / 1_000_000.0,
