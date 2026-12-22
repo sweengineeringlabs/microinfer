@@ -1,71 +1,59 @@
-use microinfer_model_api::InferenceModel;
-use microinfer_runtime_api::backend::BackendSpec;
-use microinfer_runtime_api::server::InferenceServer;
-use microinfer_runtime_api::{LlmServeBuilder, LlmServeSvc, ServeError};
-use microinfer_thread_config_api::ThreadConfig;
-use microinfer_throttle_api::Throttle;
+use microinfer_runtime_api::{
+    InferenceServer, LlmServeBuilder, LlmServeSvc, ServeError, ServeInferenceServerRequest,
+    ServeInferenceServerResponse,
+};
 
-struct StubSpec(&'static str);
-impl BackendSpec for StubSpec {
-    fn backend_name(&self) -> &str {
-        self.0
+struct StubServer(&'static str);
+impl InferenceServer for StubServer {
+    fn serve(
+        &self,
+        _req: ServeInferenceServerRequest,
+    ) -> Result<ServeInferenceServerResponse, ServeError> {
+        if self.0.is_empty() {
+            return Err(ServeError::Config("empty".into()));
+        }
+        Ok(ServeInferenceServerResponse::new(self.0.into()))
     }
 }
 
-struct StubBuilder<S: BackendSpec>(S);
-impl<S: BackendSpec> LlmServeBuilder for StubBuilder<S> {
-    type BackendSpec = S;
-    type WithBackendSpec<S2: BackendSpec> = StubBuilder<S2>;
-    type WithThreadConfig<C: ThreadConfig> = StubBuilder<S>;
-    type WithThrottle<T: Throttle> = StubBuilder<S>;
-    type WithInferenceServer<I: InferenceServer> = StubBuilder<S>;
-    type WithInferenceModel<M: InferenceModel> = StubBuilder<S>;
-
-    fn with_backend_spec<S2: BackendSpec>(self, spec: S2) -> Self::WithBackendSpec<S2> {
-        StubBuilder(spec)
-    }
-
-    fn with_thread_config<C: ThreadConfig>(self, _config: C) -> Self::WithThreadConfig<C> {
-        self
-    }
-
-    fn with_throttle<T: Throttle>(self, _throttle: T) -> Self::WithThrottle<T> {
-        self
-    }
-
-    fn with_inference_server<I: InferenceServer>(self, _server: I) -> Self::WithInferenceServer<I> {
-        self
-    }
-
-    fn with_inference_model<M: InferenceModel>(self, _model: M) -> Self::WithInferenceModel<M> {
-        self
-    }
-
-    fn build(self) -> Result<impl LlmServeSvc, ServeError> {
-        Ok(StubSvc)
+struct StubBuilder<I: InferenceServer>(I);
+impl<I: InferenceServer> LlmServeBuilder for StubBuilder<I> {
+    fn build(self) -> impl InferenceServer {
+        self.0
     }
 }
 
 struct StubSvc;
 impl LlmServeSvc for StubSvc {
-    fn builder<S: BackendSpec>(spec: S) -> impl LlmServeBuilder<BackendSpec = S> {
-        StubBuilder(spec)
+    fn builder<I: InferenceServer + 'static>(server: I) -> impl LlmServeBuilder {
+        StubBuilder(server)
     }
 }
 
 #[test]
 fn test_builder_happy() {
-    assert!(StubSvc::builder(StubSpec("native_rust")).build().is_ok());
+    let built = StubSvc::builder(StubServer("svc")).build();
+    let resp = built
+        .serve(ServeInferenceServerRequest::new(None, None, None))
+        .unwrap();
+    assert_eq!(resp.model_id(), "svc");
 }
 
 #[test]
 fn test_builder_error() {
-    let _b = StubSvc::builder(StubSpec("llama_cpp")).with_backend_spec(StubSpec("native_rust"));
+    let built = StubSvc::builder(StubServer("")).build();
+    assert!(
+        built
+            .serve(ServeInferenceServerRequest::new(None, None, None))
+            .is_err()
+    );
 }
 
 #[test]
 fn test_builder_edge() {
-    assert!(StubSvc::builder(StubSpec("native_rust")).build().is_ok());
+    let built = StubSvc::builder(StubServer("x")).build();
+    let resp = built
+        .serve(ServeInferenceServerRequest::new(None, None, Some(0)))
+        .unwrap();
+    assert_eq!(resp.model_id().len(), 1);
 }
-
-

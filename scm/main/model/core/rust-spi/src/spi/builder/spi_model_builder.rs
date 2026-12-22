@@ -1,6 +1,4 @@
-use microinfer_model_api::{BuilderError, InferenceModel, ModelBuilder, ModelSvc};
-
-use super::super::svc::SpiModelSvc;
+use microinfer_model_api::{InferenceModel, ModelBuilder};
 
 /// SPI [`ModelBuilder`] implementation.
 pub struct SpiModelBuilder<M: InferenceModel>(M);
@@ -12,15 +10,7 @@ impl<M: InferenceModel> From<M> for SpiModelBuilder<M> {
 }
 
 impl<M: InferenceModel> ModelBuilder for SpiModelBuilder<M> {
-    type InferenceModel = M;
-    type WithInferenceModel<M2: InferenceModel> = SpiModelBuilder<M2>;
-
-    fn with_inference_model<M2: InferenceModel>(self, model: M2) -> Self::WithInferenceModel<M2> {
-        SpiModelBuilder(model)
-    }
-
-    fn build(self) -> Result<impl ModelSvc, BuilderError> {
-        let _ = self.0;
-        Ok(SpiModelSvc)
+    fn build(self) -> impl InferenceModel {
+        self.0
     }
 }

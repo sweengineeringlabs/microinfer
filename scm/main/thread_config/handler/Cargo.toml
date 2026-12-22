@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 microinfer-thread-config-api = { path = "../api" }
-microinfer-thread-config-spi = { path = "../core/rayon-spi" }
+tracing = "0.1"
 
 [package.metadata.arch]
 package_kind = "handler"

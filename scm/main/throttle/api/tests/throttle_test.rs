@@ -1,117 +1,127 @@
-use microinfer_throttle_api::{BuilderError, Throttle, ThrottleBuilder, ThrottleSvc};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct StubThrottle;
+use microinfer_throttle_api::{Throttle, ThrottleBuilder, ThrottleSvc};
+
+struct StubThrottle(AtomicUsize);
+impl StubThrottle {
+    fn new(n: usize) -> Self {
+        Self(AtomicUsize::new(n))
+    }
+}
 impl Throttle for StubThrottle {
-    type Permit = ();
-    fn try_acquire(&self) -> Option<Self::Permit> {
-        Some(())
+    fn try_acquire(&self) -> bool {
+        self.0
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
+            .is_ok()
+    }
+    fn release(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
     fn capacity(&self) -> usize {
         1
     }
     fn available(&self) -> usize {
-        1
+        self.0.load(Ordering::SeqCst)
     }
 }
 
 struct StubBuilder<T: Throttle>(T);
 impl<T: Throttle> ThrottleBuilder for StubBuilder<T> {
-    type Throttle = T;
-    type WithThrottle<T2: Throttle> = StubBuilder<T2>;
-    fn with_throttle<T2: Throttle>(self, throttle: T2) -> Self::WithThrottle<T2> {
-        StubBuilder(throttle)
-    }
-    fn build(self) -> Result<impl ThrottleSvc, BuilderError> {
-        let _ = self.0;
-        Ok(StubSvc)
+    fn build(self) -> impl Throttle {
+        self.0
     }
 }
 
 struct StubSvc;
 impl ThrottleSvc for StubSvc {
-    fn builder<T: Throttle>(throttle: T) -> impl ThrottleBuilder<Throttle = T> {
+    fn builder<T: Throttle + 'static>(throttle: T) -> impl ThrottleBuilder {
         StubBuilder(throttle)
     }
 }
 
 #[test]
 fn test_try_acquire_happy() {
-    let t = StubThrottle;
-    assert!(t.try_acquire().is_some());
+    let t = StubThrottle::new(1);
+    assert!(t.try_acquire());
 }
 #[test]
 fn test_try_acquire_error() {
-    struct Full;
-    impl Throttle for Full {
-        type Permit = ();
-        fn try_acquire(&self) -> Option<Self::Permit> { None }
-        fn capacity(&self) -> usize { 1 }
-        fn available(&self) -> usize { 0 }
-    }
-    assert!(Full.try_acquire().is_none());
+    let t = StubThrottle::new(0);
+    assert!(!t.try_acquire());
 }
 #[test]
 fn test_try_acquire_edge() {
-    assert!(StubThrottle.try_acquire().is_some());
+    let t = StubThrottle::new(1);
+    assert!(t.try_acquire());
+    assert!(!t.try_acquire());
+}
+#[test]
+fn test_release_happy() {
+    let t = StubThrottle::new(1);
+    assert!(t.try_acquire());
+    t.release();
+    assert_eq!(t.available(), 1);
+}
+#[test]
+fn test_release_error() {
+    let t = StubThrottle::new(0);
+    t.release();
+    assert!(t.available() >= 1);
+}
+#[test]
+fn test_release_edge() {
+    let t = StubThrottle::new(1);
+    assert!(t.try_acquire());
+    t.release();
+    assert!(t.try_acquire());
 }
 #[test]
 fn test_capacity_happy() {
-    assert_eq!(StubThrottle.capacity(), 1);
+    assert_eq!(StubThrottle::new(1).capacity(), 1);
 }
 #[test]
 fn test_capacity_error() {
-    assert_ne!(StubThrottle.capacity(), 0);
+    assert_ne!(StubThrottle::new(1).capacity(), 0);
 }
 #[test]
 fn test_capacity_edge() {
-    assert_eq!(StubThrottle.capacity(), 1);
+    assert!(StubThrottle::new(1).capacity() >= 1);
 }
 #[test]
 fn test_available_happy() {
-    assert_eq!(StubThrottle.available(), 1);
+    assert_eq!(StubThrottle::new(1).available(), 1);
 }
 #[test]
 fn test_available_error() {
-    assert_ne!(StubThrottle.available(), 0);
+    assert_eq!(StubThrottle::new(0).available(), 0);
 }
 #[test]
 fn test_available_edge() {
-    assert_eq!(StubThrottle.available(), 1);
-}
-
-#[test]
-fn test_with_throttle_happy() {
-    let _b = StubSvc::builder(StubThrottle).with_throttle(StubThrottle);
-}
-#[test]
-fn test_with_throttle_error() {
-    let _b = StubSvc::builder(StubThrottle).with_throttle(StubThrottle);
-}
-#[test]
-fn test_with_throttle_edge() {
-    let _b = StubSvc::builder(StubThrottle).with_throttle(StubThrottle);
+    let t = StubThrottle::new(1);
+    assert!(t.available() <= t.capacity());
 }
 #[test]
 fn test_build_happy() {
-    assert!(StubSvc::builder(StubThrottle).build().is_ok());
-}
-#[test]
-fn test_build_error() {
-    let _b = StubSvc::builder(StubThrottle);
+    let built = StubSvc::builder(StubThrottle::new(1)).build();
+    assert_eq!(built.capacity(), 1);
 }
 #[test]
 fn test_build_edge() {
-    assert!(StubSvc::builder(StubThrottle).build().is_ok());
+    let built = StubSvc::builder(StubThrottle::new(1)).build();
+    assert_eq!(built.available(), 1);
 }
 #[test]
 fn test_builder_happy() {
-    let _ = StubSvc::builder(StubThrottle);
+    let built = StubSvc::builder(StubThrottle::new(1)).build();
+    assert!(built.try_acquire());
 }
 #[test]
 fn test_builder_error() {
-    let _ = StubSvc::builder(StubThrottle);
+    let built = StubSvc::builder(StubThrottle::new(0)).build();
+    assert!(!built.try_acquire());
 }
 #[test]
 fn test_builder_edge() {
-    let _ = StubSvc::builder(StubThrottle);
+    let built = StubSvc::builder(StubThrottle::new(1)).build();
+    assert_eq!(built.capacity(), 1);
 }

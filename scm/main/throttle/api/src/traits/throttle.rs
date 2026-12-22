@@ -4,16 +4,15 @@
 
 /// Admission control for concurrent request handling.
 pub trait Throttle: Send + Sync {
-    /// RAII permit held for the duration of one request's compute work.
-    /// The throttle slot is released when the permit is dropped.
-    type Permit: Send + Sync;
+    /// Try to acquire a concurrency slot without waiting. Returns `false` if at capacity.
+    fn try_acquire(&self) -> bool;
 
-    /// Try to acquire a permit without waiting. Returns `None` if at capacity.
-    fn try_acquire(&self) -> Option<Self::Permit>;
+    /// Release a previously acquired concurrency slot.
+    fn release(&self);
 
-    /// Maximum concurrent permits this throttle allows.
+    /// Maximum concurrent slots this throttle allows.
     fn capacity(&self) -> usize;
 
-    /// Permits currently available (capacity minus in-flight).
+    /// Slots currently available (capacity minus in-flight).
     fn available(&self) -> usize;
 }

@@ -1,41 +1,46 @@
-use microinfer_runtime_api::server::{InferenceServer, ServeInferenceServerRequest};
-use microinfer_runtime_spi::SpiInferenceServer;
+use microinfer_runtime_api::{
+    InferenceServer, LlmServeBuilder, LlmServeSvc, ServeError, ServeInferenceServerRequest,
+    ServeInferenceServerResponse,
+};
+use microinfer_runtime_spi::SpiLlmServeSvc;
+
+struct StubServer(&'static str);
+impl InferenceServer for StubServer {
+    fn serve(
+        &self,
+        _req: ServeInferenceServerRequest,
+    ) -> Result<ServeInferenceServerResponse, ServeError> {
+        if self.0.is_empty() {
+            return Err(ServeError::Config("empty".into()));
+        }
+        Ok(ServeInferenceServerResponse::new(self.0.into()))
+    }
+}
 
 #[test]
 fn test_serve_int_happy() {
-    let _: fn(&dyn InferenceServer, ServeInferenceServerRequest) = |s, r| {
-        let _ = s.serve(r);
-    };
-    let _: fn((
-        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmodel_model_api::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
-        fn(&microinfer_runtime_spi::AppConfig) -> Result<StubThrottle, microinfer_runtime_api::ServeError>,
-        fn(),
-    )) -> SpiInferenceServer<
-        StubModel,
-        StubThrottle,
-        fn(microinfer_runtime_spi::ModelSource, Option<&str>, Option<&str>, llmodel_model_api::OptProfile, &str) -> Result<StubModel, microinfer_runtime_api::ServeError>,
-        fn(&microinfer_runtime_spi::AppConfig) -> Result<StubThrottle, microinfer_runtime_api::ServeError>,
-        fn(),
-    > = SpiInferenceServer::from;
-}
-
-struct StubModel;
-struct StubThrottle;
-impl microinfer_throttle_api::Throttle for StubThrottle {
-    type Permit = ();
-    fn try_acquire(&self) -> Option<Self::Permit> { Some(()) }
-    fn capacity(&self) -> usize { 1 }
-    fn available(&self) -> usize { 1 }
+    let built = SpiLlmServeSvc::builder(StubServer("int")).build();
+    let resp = built
+        .serve(ServeInferenceServerRequest::new(None, None, None))
+        .unwrap();
+    assert_eq!(resp.model_id(), "int");
 }
 
 #[test]
 fn test_serve_int_error() {
-    let _req = ServeInferenceServerRequest::new(Some("missing.gguf".into()), None, None);
+    let built = SpiLlmServeSvc::builder(StubServer("")).build();
+    assert!(
+        built
+            .serve(ServeInferenceServerRequest::new(None, None, None))
+            .is_err()
+    );
 }
 
 #[test]
 fn test_serve_int_edge() {
-    let _req = ServeInferenceServerRequest::new(None, Some("127.0.0.1".into()), Some(0));
+    let built = SpiLlmServeSvc::builder(StubServer("x")).build();
+    let resp = built
+        .serve(ServeInferenceServerRequest::new(None, None, Some(0)))
+        .unwrap();
+    assert_eq!(resp.model_id().len(), 1);
 }
-
-
