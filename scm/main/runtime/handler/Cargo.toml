@@ -22,8 +22,7 @@ llmlora-lib = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0
 llmlora-multilora-spi = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.3" }
 infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
+synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.19.3" }
 swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }
 anyhow = "1"
 

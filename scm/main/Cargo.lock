@@ -1861,7 +1861,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#50c516ae7f95df928737c159c9e4b6574f0d5105"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#0ed16bbf0689aab3ba63dfcb6cfaf0584f90782d"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1869,19 +1869,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "llmodel-llmodel-cpu-spi"
-version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#50c516ae7f95df928737c159c9e4b6574f0d5105"
-dependencies = [
- "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
-]
-
-[[package]]
 name = "llmodel-llmodel-lib"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#50c516ae7f95df928737c159c9e4b6574f0d5105"
+source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#0ed16bbf0689aab3ba63dfcb6cfaf0584f90782d"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1890,19 +1880,17 @@ dependencies = [
  "half",
  "hf-hub",
  "image",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmlora-api",
  "llmodel-llmodel-api",
  "llmtensor-tensor-api",
  "llmweights",
  "log",
  "memmap2",
- "rayon",
  "regex",
  "safetensors 0.3.3",
  "serde",
  "serde_json",
+ "synchronous-workload-pattern",
  "thiserror 2.0.18",
  "tokenizers",
 ]
@@ -2119,10 +2107,6 @@ name = "microinfer-generation-lib"
 version = "0.1.0"
 dependencies = [
  "ctor",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmodel-llmodel-api",
  "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
@@ -2137,10 +2121,6 @@ name = "microinfer-generation-spi"
 version = "0.1.0"
 dependencies = [
  "ctor",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmodel-llmodel-api",
  "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
@@ -2179,18 +2159,15 @@ name = "microinfer-model-spi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmodel-llmodel-api",
- "llmodel-llmodel-cpu-spi",
  "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "microinfer-generation-api",
  "microinfer-generation-lib",
  "microinfer-model-api",
  "microinfer-prefix-cache-api",
+ "synchronous-workload-pattern",
+ "synchronous-workload-rayon-spi",
 ]
 
 [[package]]
@@ -2232,8 +2209,6 @@ dependencies = [
  "anyhow",
  "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmlora-lib",
  "llmlora-multilora-spi",
  "llmodel-llmodel-api",
@@ -2248,6 +2223,7 @@ dependencies = [
  "microinfer-thread-config-handler",
  "microinfer-throttle-handler",
  "swe-cli",
+ "synchronous-workload-pattern",
 ]
 
 [[package]]
@@ -2274,12 +2250,7 @@ dependencies = [
  "futures",
  "futures-util",
  "hdrhistogram",
- "infer-hardware-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-api 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
- "infer-workload-engine-std 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmodel-llmodel-api",
- "llmodel-llmodel-cpu-spi",
  "llmodel-llmodel-lib",
  "llmtensor-tensor-api",
  "llmweights",
@@ -2299,6 +2270,8 @@ dependencies = [
  "serde_json",
  "swe-cli",
  "swe-ml-embedding",
+ "synchronous-workload-pattern",
+ "synchronous-workload-rayon-spi",
  "thiserror 2.0.18",
  "tokio",
  "toml",
@@ -3559,6 +3532,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
 dependencies = [
  "futures-core",
+]
+
+[[package]]
+name = "synchronous-workload-lib"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.19.3#bd0d9b1416f404328e13818e477d8e9b65323581"
+dependencies = [
+ "synchronous-workload-pattern",
+]
+
+[[package]]
+name = "synchronous-workload-pattern"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.19.3#bd0d9b1416f404328e13818e477d8e9b65323581"
+dependencies = [
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "synchronous-workload-rayon-spi"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.19.3#bd0d9b1416f404328e13818e477d8e9b65323581"
+dependencies = [
+ "log",
+ "rayon",
+ "synchronous-workload-lib",
+ "synchronous-workload-pattern",
 ]
 
 [[package]]
