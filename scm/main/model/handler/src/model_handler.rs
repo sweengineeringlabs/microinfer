@@ -3,9 +3,12 @@ use std::path::PathBuf;
 use anyhow::{Result, anyhow};
 use llmodel_model_api::{
     LoadModelModelEngineRequest, ModelEngine, ModelEngineBuilder, ModelEngineSvc, ModelSource,
-    OptProfile,
+    OptProfile, RegisterWorkloadModelEngineRequest,
 };
 use llmodel_model_cpu_spi::SpiModelEngineSvc;
+use llmodel_model_handler::ModelEngineHandler;
+use synchronous_workload_pattern::{WorkloadExecutorBuilder, WorkloadExecutorSvc};
+use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
 use microinfer_model_api::InferenceModel;
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, SpiInferenceModel};
 use microinfer_prefix_cache_handler::PrefixCacheHandler;
@@ -45,6 +48,12 @@ impl ModelHandler {
             }
         };
         let engine = SpiModelEngineSvc::builder().build();
+        let exec = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+        ModelEngineHandler::register_workload(
+            &engine,
+            RegisterWorkloadModelEngineRequest::new(exec),
+        )
+        .map_err(|e| anyhow!("{e}"))?;
         let loaded = engine
             .load_model(LoadModelModelEngineRequest::new(model_source, profile))
             .map_err(|e| anyhow!("{e}"))?;
