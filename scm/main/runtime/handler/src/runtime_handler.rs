@@ -1,7 +1,67 @@
+use std::sync::Arc;
+
 use anyhow::{Context, bail};
 use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
 use infer_hardware_spi::SpiHardwareSvc;
-use synchronous_workload_pattern::BenchPolicy;
+use synchronous_workload_pattern::policy::{
+    PolicyError, PolicyResolver, ResolvePolicyResolverRequest, ResolvePolicyResolverResponse,
+};
+use synchronous_workload_pattern::{
+    BenchPolicy, BenchReport, ExecuteChunksWorkloadExecutorRequest,
+    ExecuteChunksWorkloadExecutorResponse, ExecutionPolicy, ForEachWorkloadExecutorRequest,
+    ForEachWorkloadExecutorResponse, RunWorkloadExecutorRequest, RunWorkloadExecutorResponse,
+    WastePolicy, WorkChunk, WorkloadExecutor, WorkloadExecutorBuilder, WorkloadExecutorError,
+    WorkloadExecutorSvc,
+};
+use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
+
+struct StaticPolicyResolver(ExecutionPolicy);
+
+impl PolicyResolver for StaticPolicyResolver {
+    fn resolve(
+        &self,
+        _req: ResolvePolicyResolverRequest,
+    ) -> Result<ResolvePolicyResolverResponse, PolicyError> {
+        Ok(ResolvePolicyResolverResponse::new(self.0))
+    }
+}
+
+struct SharedArcExecutor<E>(Arc<E>);
+
+impl<E: WorkloadExecutor> WorkloadExecutor for SharedArcExecutor<E> {
+    fn run<R, F: FnOnce() -> R>(
+        &self,
+        req: RunWorkloadExecutorRequest,
+        f: F,
+    ) -> Result<RunWorkloadExecutorResponse<R>, WorkloadExecutorError> {
+        self.0.run(req, f)
+    }
+
+    fn for_each<T: Send, F: Fn(&mut T) + Sync>(
+        &self,
+        req: ForEachWorkloadExecutorRequest,
+        items: &mut [T],
+        f: F,
+    ) -> Result<ForEachWorkloadExecutorResponse, WorkloadExecutorError> {
+        self.0.for_each(req, items, f)
+    }
+
+    fn execute_chunks<F: Fn(WorkChunk) + Sync>(
+        &self,
+        req: ExecuteChunksWorkloadExecutorRequest,
+        f: F,
+    ) -> Result<ExecuteChunksWorkloadExecutorResponse, WorkloadExecutorError> {
+        self.0.execute_chunks(req, f)
+    }
+
+    fn bench_report(&self) -> Option<BenchReport> {
+        self.0.bench_report()
+    }
+
+    fn reset_bench(&self) {
+        self.0.reset_bench()
+    }
+}
 
 /// Stateless startup handler that probes hardware, registers the workload engine,
 /// and launches [`microinfer_runtime_spi::InferCli`].
@@ -97,9 +157,24 @@ impl RuntimeHandler {
 
     /// Run default `InferCli` with environment configuration passed from the `bin` boundary.
     pub fn run_with_env(bench_env: Option<String>, lora_specs: Option<String>) -> anyhow::Result<()> {
-        Self::init_runtime(bench_env, lora_specs)?;
-        microinfer_runtime_spi::InferCli::run_with(
-            |source, id, path, profile, merged_toml| {
+        let bench_policy = Self::init_runtime(bench_env, lora_specs)?;
+        let exec_policy = ExecutionPolicy::try_new(4, 3, 1, 4, WastePolicy::Ignore, bench_policy)
+            .map_err(|e| anyhow::anyhow!("invalid execution policy: {e}"))?;
+        let shared_exec = Arc::new(
+            SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc)
+                .with_policy_resolver(StaticPolicyResolver(exec_policy))
+                .build(),
+        );
+        let load_exec = SharedArcExecutor(Arc::clone(&shared_exec));
+        let report_exec = Arc::clone(&shared_exec);
+        let reset_exec = Arc::clone(&shared_exec);
+        let report_hook: microinfer_runtime_spi::BenchReportHook =
+            Arc::new(move || report_exec.bench_report());
+        let reset_hook: microinfer_runtime_spi::BenchResetHook =
+            Arc::new(move || reset_exec.reset_bench());
+
+        microinfer_runtime_spi::InferCli::run_with_bench(
+            move |source, id, path, profile, merged_toml| {
                 let kind = match source {
                     microinfer_runtime_spi::ModelSource::Safetensors => {
                         microinfer_model_handler::ModelSourceKind::Safetensors
@@ -108,13 +183,14 @@ impl RuntimeHandler {
                         microinfer_model_handler::ModelSourceKind::Gguf
                     }
                 };
-                microinfer_model_handler::ModelHandler::load_native_with_cache(
+                microinfer_model_handler::ModelHandler::load_native_with_cache_and_workload(
                     kind,
                     id,
                     path,
                     profile,
                     merged_toml,
                     1,
+                    load_exec,
                 )
             },
             |cfg| match cfg.throttle().provider() {
@@ -132,6 +208,8 @@ impl RuntimeHandler {
                     .unwrap_or(1);
                 let _ = microinfer_thread_config_handler::ThreadConfigHandler::apply(threads);
             },
+            Some(report_hook),
+            Some(reset_hook),
         )
     }
 
@@ -150,13 +228,16 @@ impl RuntimeHandler {
         <C as swe_cli::Cli>::run()
     }
 
-    fn init_runtime(bench_env: Option<String>, lora_specs: Option<String>) -> anyhow::Result<()> {
+    fn init_runtime(
+        bench_env: Option<String>,
+        lora_specs: Option<String>,
+    ) -> anyhow::Result<BenchPolicy> {
         let profile = SpiHardwareSvc::builder(SpiHardwareSvc)
             .build()
             .probe_profile()
             .context("failed to probe host hardware profile via SpiHardwareSvc")?;
 
-        let _bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
+        let bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
 
         if let Some(specs) = lora_specs {
             let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&profile);
@@ -177,7 +258,7 @@ impl RuntimeHandler {
             .map_err(|e| anyhow::anyhow!("failed to register LoRA provider: {e}"))?;
         }
 
-        Ok(())
+        Ok(bench_policy)
     }
 }
 
