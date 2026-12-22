@@ -1,12 +1,40 @@
-use microinfer_throttle_api::Throttle;
-use microinfer_throttle_spi::SpiThrottle;
+use microinfer_throttle_api::{Throttle, ThrottleBuilder, ThrottleSvc};
 
-/// Entry point for constructing a [`Throttle`].
+/// Stateless dispatch handler for [`ThrottleSvc`].
 pub struct ThrottleHandler;
 
 impl ThrottleHandler {
-    /// Create a [`Throttle`] with the given concurrency capacity.
-    pub fn with_capacity(capacity: usize) -> impl Throttle {
-        SpiThrottle::from(capacity)
+    /// Try to acquire a slot from a [`Throttle`] implementation.
+    #[tracing::instrument(skip_all, fields(domain = "throttle", op = "try_acquire"))]
+    pub fn try_acquire<T: Throttle>(throttle: &T) -> bool {
+        let acquired = throttle.try_acquire();
+        tracing::debug!(
+            domain = "throttle",
+            op = "try_acquire",
+            acquired,
+            available = throttle.available()
+        );
+        acquired
+    }
+
+    /// Release a slot back to a [`Throttle`] implementation.
+    #[tracing::instrument(skip_all, fields(domain = "throttle", op = "release"))]
+    pub fn release<T: Throttle>(throttle: &T) {
+        throttle.release();
+        tracing::debug!(
+            domain = "throttle",
+            op = "release",
+            available = throttle.available()
+        );
+    }
+
+    /// Query capacity and available permits through a [`ThrottleSvc`] implementation.
+    #[tracing::instrument(skip_all, fields(domain = "throttle", op = "capacity"))]
+    pub fn capacity<S: ThrottleSvc, T: Throttle + 'static>(throttle: T) -> (usize, usize) {
+        let built = <S as ThrottleSvc>::builder(throttle).build();
+        let cap = built.capacity();
+        let avail = built.available();
+        tracing::debug!(domain = "throttle", op = "capacity", capacity = cap, available = avail);
+        (cap, avail)
     }
 }

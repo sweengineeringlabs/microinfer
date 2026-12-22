@@ -12,7 +12,22 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
+microinfer-runtime-api = { path = "../../api" }
 microinfer-runtime-handler = { path = "../../handler" }
+microinfer-runtime-spi = { path = "../../core/axum-spi" }
+microinfer-model-api = { path = "../../../model/api" }
+microinfer-model-handler = { path = "../../../model/handler" }
+microinfer-model-spi = { path = "../../../model/core/rust-spi" }
+microinfer-generation-api = { path = "../../../generation/api" }
+microinfer-generation-spi = { path = "../../../generation/core/local-spi" }
+microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
+microinfer-prefix-cache-spi = { path = "../../../prefix_cache/core/lru-spi" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
+llmodel-model-cpu-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
+llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
+synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.21.0" }
+synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.21.0" }
+tracing = "0.1"
 
 [build-dependencies]
 cbindgen = "0.28"

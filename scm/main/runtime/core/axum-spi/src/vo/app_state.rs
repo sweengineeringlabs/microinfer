@@ -1,29 +1,23 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use microinfer_model_api::InferenceModel;
 use microinfer_throttle_api::Throttle;
-use synchronous_workload_pattern::BenchReport;
+use synchronous_workload_pattern::{BenchReport, WorkloadExecutor};
 
-pub type BenchReportHook = Arc<dyn Fn() -> Option<BenchReport> + Send + Sync>;
-pub type BenchResetHook = Arc<dyn Fn() + Send + Sync>;
-
-/// Shared application state behind `Arc` for axum handlers.
-pub struct AppState<M: InferenceModel, T: Throttle> {
+/// Shared application state for axum HTTP handlers.
+pub struct AppState<M: InferenceModel, T: Throttle, W: WorkloadExecutor> {
     model: M,
     throttle: T,
-    /// Per-request wall-clock cap. `None` means no deadline (preserves
-    /// the prior unbounded behavior for callers that opt out via config).
+    /// Per-request wall-clock cap. `None` means no deadline.
     request_timeout: Option<Duration>,
     /// Optional n-gram size for greedy prompt-lookup speculative decoding.
     spec_ngram: Option<usize>,
     /// Maximum batch size for continuous batched decoding.
     max_batch_size: usize,
-    bench_report: Option<BenchReportHook>,
-    bench_reset: Option<BenchResetHook>,
+    bench_executor: Option<W>,
 }
 
-impl<M: InferenceModel, T: Throttle> AppState<M, T> {
+impl<M: InferenceModel, T: Throttle, W: WorkloadExecutor> AppState<M, T, W> {
     /// Construct shared application state.
     pub fn new(
         model: M,
@@ -31,6 +25,7 @@ impl<M: InferenceModel, T: Throttle> AppState<M, T> {
         request_timeout: Option<Duration>,
         spec_ngram: Option<usize>,
         max_batch_size: usize,
+        bench_executor: Option<W>,
     ) -> Self {
         Self {
             model,
@@ -38,20 +33,8 @@ impl<M: InferenceModel, T: Throttle> AppState<M, T> {
             request_timeout,
             spec_ngram,
             max_batch_size,
-            bench_report: None,
-            bench_reset: None,
+            bench_executor,
         }
-    }
-
-    /// Attach live `workload-engine` benchmark report & reset hooks.
-    pub fn with_bench(
-        mut self,
-        report: Option<BenchReportHook>,
-        reset: Option<BenchResetHook>,
-    ) -> Self {
-        self.bench_report = report;
-        self.bench_reset = reset;
-        self
     }
 
     /// Borrow the loaded model.
@@ -81,13 +64,13 @@ impl<M: InferenceModel, T: Throttle> AppState<M, T> {
 
     /// Read the live `workload-engine` [`BenchReport`], if telemetry collection is active.
     pub fn bench_report(&self) -> Option<BenchReport> {
-        self.bench_report.as_ref().and_then(|f| f())
+        self.bench_executor.as_ref().and_then(WorkloadExecutor::bench_report)
     }
 
     /// Reset all `workload-engine` benchmark counters, if configured.
     pub fn reset_bench(&self) {
-        if let Some(ref f) = self.bench_reset {
-            f();
+        if let Some(ref w) = self.bench_executor {
+            w.reset_bench();
         }
     }
 }

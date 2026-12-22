@@ -1,13 +1,110 @@
-use microinfer_generation_spi::PrefixCacheSlot;
-use microinfer_prefix_cache_handler::PrefixCacheHandler;
+use microinfer_generation_api::{
+    CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
+    CompleteTextCompleterRequest, CompleteTextCompleterResponse,
+    CompleteTurnMultimodalStreamTextCompleterRequest,
+    CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
+    CompleteTurnStreamTextCompleterResponse, GenerationError, GeneratorBuilder, GeneratorSvc,
+    TextCompleter,
+};
 
-/// Entry point for opening a [`PrefixCacheSlot`].
+/// Stateless dispatch handler for [`GeneratorSvc`].
 pub struct GeneratorHandler;
 
 impl GeneratorHandler {
-    /// Open a bounded in-memory [`PrefixCacheSlot`] with the given slot capacity.
-    pub fn open_prefix_cache(capacity: usize) -> PrefixCacheSlot {
-        let cache = PrefixCacheHandler::open_in_memory(capacity);
-        PrefixCacheSlot::from_cache(cache)
+    /// Generate a non-streaming completion through any [`GeneratorSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "generation", op = "complete"))]
+    pub fn complete<S: GeneratorSvc, C: TextCompleter + 'static>(
+        completer: C,
+        req: CompleteTextCompleterRequest<'_>,
+    ) -> Result<CompleteTextCompleterResponse, GenerationError> {
+        let built = <S as GeneratorSvc>::builder(completer).build();
+        let outcome = built.complete(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(
+                domain = "generation",
+                op = "complete",
+                bytes = resp.text().len(),
+                status = "ok"
+            ),
+            Err(err) => {
+                tracing::error!(domain = "generation", op = "complete", error = %err, status = "err")
+            }
+        }
+        outcome
+    }
+
+    /// Generate a streaming completion through any [`GeneratorSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "generation", op = "complete_stream"))]
+    pub fn complete_stream<S: GeneratorSvc, C: TextCompleter + 'static>(
+        completer: C,
+        req: CompleteStreamTextCompleterRequest<'_>,
+    ) -> Result<CompleteStreamTextCompleterResponse, GenerationError> {
+        let built = <S as GeneratorSvc>::builder(completer).build();
+        let outcome = built.complete_stream(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(
+                domain = "generation",
+                op = "complete_stream",
+                bytes = resp.text().len(),
+                status = "ok"
+            ),
+            Err(err) => tracing::error!(
+                domain = "generation",
+                op = "complete_stream",
+                error = %err,
+                status = "err"
+            ),
+        }
+        outcome
+    }
+
+    /// Generate a streaming chat turn through any [`GeneratorSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "generation", op = "complete_turn_stream"))]
+    pub fn complete_turn_stream<S: GeneratorSvc, C: TextCompleter + 'static>(
+        completer: C,
+        req: CompleteTurnStreamTextCompleterRequest<'_>,
+    ) -> Result<CompleteTurnStreamTextCompleterResponse, GenerationError> {
+        let built = <S as GeneratorSvc>::builder(completer).build();
+        let outcome = built.complete_turn_stream(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(
+                domain = "generation",
+                op = "complete_turn_stream",
+                bytes = resp.text().len(),
+                status = "ok"
+            ),
+            Err(err) => tracing::error!(
+                domain = "generation",
+                op = "complete_turn_stream",
+                error = %err,
+                status = "err"
+            ),
+        }
+        outcome
+    }
+
+    /// Generate a multimodal streaming chat turn through any [`GeneratorSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "generation", op = "complete_turn_multimodal_stream"))]
+    pub fn complete_turn_multimodal_stream<S: GeneratorSvc, C: TextCompleter + 'static>(
+        completer: C,
+        req: CompleteTurnMultimodalStreamTextCompleterRequest<'_>,
+    ) -> Result<CompleteTurnMultimodalStreamTextCompleterResponse, GenerationError> {
+        let built = <S as GeneratorSvc>::builder(completer).build();
+        let outcome = built.complete_turn_multimodal_stream(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(
+                domain = "generation",
+                op = "complete_turn_multimodal_stream",
+                bytes = resp.text().len(),
+                status = "ok"
+            ),
+            Err(err) => tracing::error!(
+                domain = "generation",
+                op = "complete_turn_multimodal_stream",
+                error = %err,
+                status = "err"
+            ),
+        }
+        outcome
     }
 }

@@ -10,10 +10,13 @@ use microinfer_model_api::{
 };
 use microinfer_model_spi::SpiModelSvc;
 
-struct IntStubModel;
+struct IntStubModel(&'static str);
 impl InferenceModel for IntStubModel {
     fn model_id(&self, _req: ModelIdInferenceModelRequest) -> Result<ModelIdInferenceModelResponse, ModelError> {
-        Ok(ModelIdInferenceModelResponse::new("int".into()))
+        if self.0.is_empty() {
+            return Err(ModelError::Execution("empty".into()));
+        }
+        Ok(ModelIdInferenceModelResponse::new(self.0.into()))
     }
     fn encode(&self, _req: EncodeInferenceModelRequest<'_>) -> Result<EncodeInferenceModelResponse, ModelError> {
         Ok(EncodeInferenceModelResponse::new(vec![]))
@@ -39,20 +42,19 @@ impl InferenceModel for IntStubModel {
 }
 
 #[test]
-fn test_with_inference_model_int_happy() { let _b = SpiModelSvc::builder(IntStubModel).with_inference_model(IntStubModel); }
+fn test_builder_int_happy() {
+    let built = SpiModelSvc::builder(IntStubModel("svc-int")).build();
+    assert_eq!(built.model_id(ModelIdInferenceModelRequest::new()).unwrap().id(), "svc-int");
+}
+
 #[test]
-fn test_with_inference_model_int_error() { let _b = SpiModelSvc::builder(IntStubModel).with_inference_model(IntStubModel); }
+fn test_builder_int_error() {
+    let built = SpiModelSvc::builder(IntStubModel("")).build();
+    assert!(built.model_id(ModelIdInferenceModelRequest::new()).is_err());
+}
+
 #[test]
-fn test_with_inference_model_int_edge() { let _b = SpiModelSvc::builder(IntStubModel).with_inference_model(IntStubModel); }
-#[test]
-fn test_build_int_happy() { assert!(SpiModelSvc::builder(IntStubModel).build().is_ok()); }
-#[test]
-fn test_build_int_error() { let _ = SpiModelSvc::builder(IntStubModel); }
-#[test]
-fn test_build_int_edge() { assert!(SpiModelSvc::builder(IntStubModel).build().is_ok()); }
-#[test]
-fn test_builder_int_happy() { let _ = SpiModelSvc::builder(IntStubModel); }
-#[test]
-fn test_builder_int_error() { let _ = SpiModelSvc::builder(IntStubModel); }
-#[test]
-fn test_builder_int_edge() { let _ = SpiModelSvc::builder(IntStubModel); }
+fn test_builder_int_edge() {
+    let built = SpiModelSvc::builder(IntStubModel("r")).build();
+    assert_eq!(built.model_id(ModelIdInferenceModelRequest::new()).unwrap().id().len(), 1);
+}

@@ -23,36 +23,47 @@ use microinfer_model_api::{
     InferenceModel, ModelCompletionConfig, ModelIdInferenceModelRequest, PoolingMode,
 };
 use microinfer_throttle_api::Throttle;
+use synchronous_workload_pattern::WorkloadExecutor;
 use super::*;
 use super::app_state::AppState;
+
+struct ThrottleGuard<M: InferenceModel, T: Throttle, W: WorkloadExecutor>(Arc<AppState<M, T, W>>);
+
+impl<M: InferenceModel, T: Throttle, W: WorkloadExecutor> Drop for ThrottleGuard<M, T, W> {
+    fn drop(&mut self) {
+        self.0.throttle().release();
+    }
+}
 
 /// HTTP router and OpenAI-compatible endpoint handlers.
 pub struct HttpRouter;
 
 impl HttpRouter {
     /// Build the axum HTTP router for the inference daemon.
-    pub fn router<M, T>(state: Arc<AppState<M, T>>) -> Router
+    pub fn router<M, T, W>(state: Arc<AppState<M, T, W>>) -> Router
     where
         M: InferenceModel + 'static,
         T: Throttle + 'static,
+        W: WorkloadExecutor + 'static,
     {
         Router::new()
-            .route("/health", get(Self::handle_health::<M, T>))
-            .route("/v1/models", get(Self::handle_list_models::<M, T>))
-            .route("/v1/bench", get(Self::handle_bench::<M, T>))
-            .route("/v1/bench/reset", post(Self::handle_bench_reset::<M, T>))
-            .route("/v1/chat/completions", post(Self::handle_chat_completions::<M, T>))
-            .route("/v1/completions", post(Self::handle_completions::<M, T>))
-            .route("/v1/embeddings", post(Self::handle_embeddings::<M, T>))
+            .route("/health", get(Self::handle_health::<M, T, W>))
+            .route("/v1/models", get(Self::handle_list_models::<M, T, W>))
+            .route("/v1/bench", get(Self::handle_bench::<M, T, W>))
+            .route("/v1/bench/reset", post(Self::handle_bench_reset::<M, T, W>))
+            .route("/v1/chat/completions", post(Self::handle_chat_completions::<M, T, W>))
+            .route("/v1/completions", post(Self::handle_completions::<M, T, W>))
+            .route("/v1/embeddings", post(Self::handle_embeddings::<M, T, W>))
             .with_state(state)
     }
 
     // ── Route handlers ────────────────────────────────────────────────────────────
 
-    async fn handle_health<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+    async fn handle_health<M, T, W>(State(state): State<Arc<AppState<M, T, W>>>) -> Json<serde_json::Value>
     where
         M: InferenceModel,
         T: Throttle,
+        W: WorkloadExecutor,
     {
         let model_id = state
             .model()
@@ -65,10 +76,11 @@ impl HttpRouter {
         }))
     }
 
-    async fn handle_list_models<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+    async fn handle_list_models<M, T, W>(State(state): State<Arc<AppState<M, T, W>>>) -> Json<serde_json::Value>
     where
         M: InferenceModel,
         T: Throttle,
+        W: WorkloadExecutor,
     {
         let model_id = state
             .model()
@@ -85,10 +97,11 @@ impl HttpRouter {
         }))
     }
 
-    async fn handle_bench<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+    async fn handle_bench<M, T, W>(State(state): State<Arc<AppState<M, T, W>>>) -> Json<serde_json::Value>
     where
         M: InferenceModel,
         T: Throttle,
+        W: WorkloadExecutor,
     {
         match state.bench_report() {
             Some(report) => {
@@ -158,24 +171,26 @@ impl HttpRouter {
         }
     }
 
-    async fn handle_bench_reset<M, T>(
-        State(state): State<Arc<AppState<M, T>>>,
+    async fn handle_bench_reset<M, T, W>(
+        State(state): State<Arc<AppState<M, T, W>>>,
     ) -> Json<serde_json::Value>
     where
         M: InferenceModel,
         T: Throttle,
+        W: WorkloadExecutor,
     {
         state.reset_bench();
         Json(serde_json::json!({ "reset": true }))
     }
 
-    async fn handle_chat_completions<M, T>(
-        State(state): State<Arc<AppState<M, T>>>,
+    async fn handle_chat_completions<M, T, W>(
+        State(state): State<Arc<AppState<M, T, W>>>,
         Json(req): Json<ChatCompletionRequest>,
     ) -> DaemonResult<Response>
     where
         M: InferenceModel + 'static,
         T: Throttle + 'static,
+        W: WorkloadExecutor + 'static,
     {
         let model_id = state
             .model()
@@ -195,10 +210,10 @@ impl HttpRouter {
             return Self::handle_chat_stream(state, req).await;
         }
 
-        let permit = state
-            .throttle()
-            .try_acquire()
-            .ok_or_else(|| DaemonError::AtCapacity(state.throttle().capacity()))?;
+        if !state.throttle().try_acquire() {
+            return Err(DaemonError::AtCapacity(state.throttle().capacity()));
+        }
+        let permit = ThrottleGuard(Arc::clone(&state));
 
         let (owned_messages, images) = Self::collect_messages_and_images(&req)?;
         let prompt_tokens: usize = owned_messages
@@ -283,18 +298,19 @@ impl HttpRouter {
         Ok(Json(body).into_response())
     }
 
-    async fn handle_chat_stream<M, T>(
-        state: Arc<AppState<M, T>>,
+    async fn handle_chat_stream<M, T, W>(
+        state: Arc<AppState<M, T, W>>,
         req: ChatCompletionRequest,
     ) -> DaemonResult<Response>
     where
         M: InferenceModel + 'static,
         T: Throttle + 'static,
+        W: WorkloadExecutor + 'static,
     {
-        let permit = state
-            .throttle()
-            .try_acquire()
-            .ok_or_else(|| DaemonError::AtCapacity(state.throttle().capacity()))?;
+        if !state.throttle().try_acquire() {
+            return Err(DaemonError::AtCapacity(state.throttle().capacity()));
+        }
+        let permit = ThrottleGuard(Arc::clone(&state));
 
         let (owned_messages, images) = Self::collect_messages_and_images(&req)?;
         let prompt_tokens: usize = owned_messages
@@ -487,13 +503,14 @@ impl HttpRouter {
             .into_response())
     }
 
-    async fn handle_completions<M, T>(
-        State(state): State<Arc<AppState<M, T>>>,
+    async fn handle_completions<M, T, W>(
+        State(state): State<Arc<AppState<M, T, W>>>,
         Json(req): Json<CompletionRequest>,
     ) -> DaemonResult<Json<serde_json::Value>>
     where
         M: InferenceModel + 'static,
         T: Throttle + 'static,
+        W: WorkloadExecutor + 'static,
     {
         let model_id = state
             .model()
@@ -509,10 +526,10 @@ impl HttpRouter {
         }
         Self::validate_temperature(req.temperature())?;
 
-        let permit = state
-            .throttle()
-            .try_acquire()
-            .ok_or_else(|| DaemonError::AtCapacity(state.throttle().capacity()))?;
+        if !state.throttle().try_acquire() {
+            return Err(DaemonError::AtCapacity(state.throttle().capacity()));
+        }
+        let permit = ThrottleGuard(Arc::clone(&state));
 
         let prompt_tokens = Self::count_tokens(&state, &req.prompt());
         let config = ModelCompletionConfig::try_new(
@@ -561,13 +578,14 @@ impl HttpRouter {
         })))
     }
 
-    async fn handle_embeddings<M, T>(
-        State(state): State<Arc<AppState<M, T>>>,
+    async fn handle_embeddings<M, T, W>(
+        State(state): State<Arc<AppState<M, T, W>>>,
         Json(req): Json<EmbeddingsRequest>,
     ) -> DaemonResult<Json<serde_json::Value>>
     where
         M: InferenceModel + 'static,
         T: Throttle + 'static,
+        W: WorkloadExecutor + 'static,
     {
         let model_id = state
             .model()
@@ -596,10 +614,10 @@ impl HttpRouter {
             all_token_ids.push(ids);
         }
 
-        let permit = state
-            .throttle()
-            .try_acquire()
-            .ok_or_else(|| DaemonError::AtCapacity(state.throttle().capacity()))?;
+        if !state.throttle().try_acquire() {
+            return Err(DaemonError::AtCapacity(state.throttle().capacity()));
+        }
+        let permit = ThrottleGuard(Arc::clone(&state));
 
         let data: Vec<(usize, Vec<f32>)> = tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -698,7 +716,7 @@ impl HttpRouter {
         timeout.map(|d| Instant::now() + d)
     }
 
-    fn count_tokens<M: InferenceModel, T: Throttle>(state: &AppState<M, T>, text: &str) -> usize {
+    fn count_tokens<M: InferenceModel, T: Throttle, W: WorkloadExecutor>(state: &AppState<M, T, W>, text: &str) -> usize {
         state
             .model()
             .encode(EncodeInferenceModelRequest::new(text))

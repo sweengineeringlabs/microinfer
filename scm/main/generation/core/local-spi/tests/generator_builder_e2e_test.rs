@@ -1,10 +1,10 @@
 use microinfer_generation_api::{
-    BuilderError, CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
+    CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
     CompleteTextCompleterRequest, CompleteTextCompleterResponse,
     CompleteTurnMultimodalStreamTextCompleterRequest,
     CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
-    CompleteTurnStreamTextCompleterResponse, GenerationError, GeneratorBuilder, GeneratorSvc,
-    TextCompleter,
+    CompleteTurnStreamTextCompleterResponse, CompletionParams, GenerationError, GeneratorBuilder,
+    GeneratorSvc, TextCompleter,
 };
 use microinfer_generation_spi::SpiGeneratorSvc;
 
@@ -39,33 +39,21 @@ impl TextCompleter for StubCompleter {
 }
 
 #[test]
-fn test_with_text_completer_e2e_happy() {
-    let _b = SpiGeneratorSvc::builder(StubCompleter).with_text_completer(StubCompleter);
-}
-
-#[test]
-fn test_with_text_completer_e2e_error() {
-    let err = BuilderError::Generation("bad".into());
-    assert!(!err.to_string().is_empty());
-}
-
-#[test]
-fn test_with_text_completer_e2e_edge() {
-    let _b = SpiGeneratorSvc::builder(StubCompleter);
-}
-
-#[test]
 fn test_build_e2e_happy() {
-    assert!(SpiGeneratorSvc::builder(StubCompleter).build().is_ok());
-}
-
-#[test]
-fn test_build_e2e_error() {
-    let err = BuilderError::Generation("build failed".into());
-    assert!(!err.to_string().is_empty());
+    let built = SpiGeneratorSvc::builder(StubCompleter).build();
+    let params = CompletionParams::try_new(0.0, 4).unwrap();
+    let resp = built
+        .complete(CompleteTextCompleterRequest::new("ok", &params))
+        .unwrap();
+    assert_eq!(resp.text(), "ok");
 }
 
 #[test]
 fn test_build_e2e_edge() {
-    let _svc = SpiGeneratorSvc::builder(StubCompleter).build().unwrap();
+    let built = SpiGeneratorSvc::builder(StubCompleter).build();
+    let params = CompletionParams::try_new(0.0, 0).unwrap();
+    let resp = built
+        .complete(CompleteTextCompleterRequest::new("", &params))
+        .unwrap();
+    assert_eq!(resp.text(), "");
 }

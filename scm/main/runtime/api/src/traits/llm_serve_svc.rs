@@ -1,8 +1,8 @@
-use crate::backend::BackendSpec;
 use crate::builder::LlmServeBuilder;
+use crate::traits::InferenceServer;
 
-/// Domain service contract for `llmserve`.
+/// Domain service contract for `runtime`.
 pub trait LlmServeSvc: Send + Sync {
-    /// Create a builder seeded with a [`BackendSpec`] capability.
-    fn builder<S: BackendSpec>(spec: S) -> impl LlmServeBuilder<BackendSpec = S>;
+    /// Create a builder seeded with an [`InferenceServer`] capability.
+    fn builder<I: InferenceServer + 'static>(server: I) -> impl LlmServeBuilder;
 }
