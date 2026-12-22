@@ -1,50 +1,45 @@
-use microinfer_runtime_api::ServeError;
-use microinfer_runtime_api::server::{
-    InferenceServer, ServeInferenceServerRequest, ServeInferenceServerResponse,
+use microinfer_runtime_api::{
+    InferenceServer, ServeError, ServeInferenceServerRequest, ServeInferenceServerResponse,
 };
 
-struct MockServer;
-impl InferenceServer for MockServer {
+struct StubServer(&'static str);
+impl InferenceServer for StubServer {
     fn serve(
         &self,
-        req: ServeInferenceServerRequest,
+        _req: ServeInferenceServerRequest,
     ) -> Result<ServeInferenceServerResponse, ServeError> {
-        if req.model_override() == Some("") {
-            return Err(ServeError::InvalidSpec("empty model".into()));
+        if self.0.is_empty() {
+            return Err(ServeError::Config("empty".into()));
         }
-        Ok(ServeInferenceServerResponse::new(
-            req.model_override().unwrap_or("default").to_string(),
-        ))
+        Ok(ServeInferenceServerResponse::new(self.0.into()))
     }
 }
 
 #[test]
 fn test_serve_happy() {
-    let res = MockServer
+    let resp = StubServer("ok")
         .serve(ServeInferenceServerRequest::new(None, None, None))
         .unwrap();
-    assert_eq!(res.model_id(), "default");
+    assert_eq!(resp.model_id(), "ok");
 }
 
 #[test]
 fn test_serve_error() {
     assert!(
-        MockServer
-            .serve(ServeInferenceServerRequest::new(Some("".into()), None, None))
+        StubServer("")
+            .serve(ServeInferenceServerRequest::new(None, None, None))
             .is_err()
     );
 }
 
 #[test]
 fn test_serve_edge() {
-    let res = MockServer
+    let resp = StubServer("a")
         .serve(ServeInferenceServerRequest::new(
             Some("m".into()),
             Some("127.0.0.1".into()),
             Some(8080),
         ))
         .unwrap();
-    assert_eq!(res.model_id(), "m");
+    assert_eq!(resp.model_id().len(), 1);
 }
-
-

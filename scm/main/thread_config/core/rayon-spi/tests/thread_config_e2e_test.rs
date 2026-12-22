@@ -32,23 +32,11 @@ fn test_describe_e2e_error() { assert_ne!(SpiThreadConfig::default().describe(),
 #[test]
 fn test_describe_e2e_edge() { assert!(!SpiThreadConfig::from(1).describe().is_empty()); }
 #[test]
-fn test_with_thread_config_e2e_happy() {
-    let _b = SpiThreadConfigSvc::builder(SpiThreadConfig::from(2)).with_thread_config(SpiThreadConfig::from(4));
-}
+fn test_build_e2e_happy() { { let svc = SpiThreadConfigSvc::builder(SpiThreadConfig::default()).build(); assert!(std::mem::size_of_val(&svc) > 0); } }
 #[test]
-fn test_with_thread_config_e2e_error() {
-    let _b = SpiThreadConfigSvc::builder(SpiThreadConfig::from(0)).with_thread_config(SpiThreadConfig::from(1));
-}
+fn test_build_e2e_error() { { let svc = SpiThreadConfigSvc::builder(SpiThreadConfig::from(0)).build(); assert!(std::mem::size_of_val(&svc) > 0); } }
 #[test]
-fn test_with_thread_config_e2e_edge() {
-    let _b = SpiThreadConfigSvc::builder(SpiThreadConfig::from(1)).with_thread_config(SpiThreadConfig::from(1));
-}
-#[test]
-fn test_build_e2e_happy() { assert!(SpiThreadConfigSvc::builder(SpiThreadConfig::default()).build().is_ok()); }
-#[test]
-fn test_build_e2e_error() { assert!(SpiThreadConfigSvc::builder(SpiThreadConfig::from(0)).build().is_ok()); }
-#[test]
-fn test_build_e2e_edge() { assert!(SpiThreadConfigSvc::builder(SpiThreadConfig::from(1)).build().is_ok()); }
+fn test_build_e2e_edge() { { let svc = SpiThreadConfigSvc::builder(SpiThreadConfig::from(1)).build(); assert!(std::mem::size_of_val(&svc) > 0); } }
 #[test]
 fn test_builder_e2e_happy() { let _ = SpiThreadConfigSvc::builder(SpiThreadConfig::default()); }
 #[test]

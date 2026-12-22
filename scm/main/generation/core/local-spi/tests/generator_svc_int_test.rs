@@ -1,10 +1,10 @@
 use microinfer_generation_api::{
-    BuilderError, CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
+    CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
     CompleteTextCompleterRequest, CompleteTextCompleterResponse,
     CompleteTurnMultimodalStreamTextCompleterRequest,
     CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
-    CompleteTurnStreamTextCompleterResponse, GenerationError, GeneratorBuilder, GeneratorSvc,
-    TextCompleter,
+    CompleteTurnStreamTextCompleterResponse, CompletionParams, GenerationError, GeneratorBuilder,
+    GeneratorSvc, TextCompleter,
 };
 use microinfer_generation_spi::SpiGeneratorSvc;
 
@@ -40,16 +40,20 @@ impl TextCompleter for StubCompleter {
 
 #[test]
 fn test_builder_int_happy() {
-    assert!(SpiGeneratorSvc::builder(StubCompleter).build().is_ok());
-}
-
-#[test]
-fn test_builder_int_error() {
-    let err = BuilderError::Generation("invalid".into());
-    assert!(!err.to_string().is_empty());
+    let built = SpiGeneratorSvc::builder(StubCompleter).build();
+    let params = CompletionParams::try_new(0.0, 4).unwrap();
+    let resp = built
+        .complete(CompleteTextCompleterRequest::new("hello", &params))
+        .unwrap();
+    assert_eq!(resp.text(), "hello");
 }
 
 #[test]
 fn test_builder_int_edge() {
-    let _b = SpiGeneratorSvc::builder(StubCompleter);
+    let built = SpiGeneratorSvc::builder(StubCompleter).build();
+    let params = CompletionParams::try_new(0.0, 0).unwrap();
+    let resp = built
+        .complete(CompleteTextCompleterRequest::new("", &params))
+        .unwrap();
+    assert!(resp.text().is_empty());
 }

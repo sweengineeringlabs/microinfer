@@ -10,10 +10,13 @@ use microinfer_model_api::{
 };
 use microinfer_model_spi::SpiModelSvc;
 
-struct E2eStubModel;
+struct E2eStubModel(&'static str);
 impl InferenceModel for E2eStubModel {
     fn model_id(&self, _req: ModelIdInferenceModelRequest) -> Result<ModelIdInferenceModelResponse, ModelError> {
-        Ok(ModelIdInferenceModelResponse::new("e2e".into()))
+        if self.0.is_empty() {
+            return Err(ModelError::Execution("empty".into()));
+        }
+        Ok(ModelIdInferenceModelResponse::new(self.0.into()))
     }
     fn encode(&self, _req: EncodeInferenceModelRequest<'_>) -> Result<EncodeInferenceModelResponse, ModelError> {
         Ok(EncodeInferenceModelResponse::new(vec![]))
@@ -39,20 +42,19 @@ impl InferenceModel for E2eStubModel {
 }
 
 #[test]
-fn test_with_inference_model_e2e_happy() { let _b = SpiModelSvc::builder(E2eStubModel).with_inference_model(E2eStubModel); }
+fn test_build_e2e_happy() {
+    let built = SpiModelSvc::builder(E2eStubModel("e2e")).build();
+    assert_eq!(built.model_id(ModelIdInferenceModelRequest::new()).unwrap().id(), "e2e");
+}
+
 #[test]
-fn test_with_inference_model_e2e_error() { let _b = SpiModelSvc::builder(E2eStubModel).with_inference_model(E2eStubModel); }
+fn test_build_e2e_error() {
+    let built = SpiModelSvc::builder(E2eStubModel("")).build();
+    assert!(built.model_id(ModelIdInferenceModelRequest::new()).is_err());
+}
+
 #[test]
-fn test_with_inference_model_e2e_edge() { let _b = SpiModelSvc::builder(E2eStubModel).with_inference_model(E2eStubModel); }
-#[test]
-fn test_build_e2e_happy() { assert!(SpiModelSvc::builder(E2eStubModel).build().is_ok()); }
-#[test]
-fn test_build_e2e_error() { let _ = SpiModelSvc::builder(E2eStubModel); }
-#[test]
-fn test_build_e2e_edge() { assert!(SpiModelSvc::builder(E2eStubModel).build().is_ok()); }
-#[test]
-fn test_builder_e2e_happy() { let _ = SpiModelSvc::builder(E2eStubModel); }
-#[test]
-fn test_builder_e2e_error() { let _ = SpiModelSvc::builder(E2eStubModel); }
-#[test]
-fn test_builder_e2e_edge() { let _ = SpiModelSvc::builder(E2eStubModel); }
+fn test_build_e2e_edge() {
+    let built = SpiModelSvc::builder(E2eStubModel("z")).build();
+    assert_eq!(built.model_id(ModelIdInferenceModelRequest::new()).unwrap().id().len(), 1);
+}

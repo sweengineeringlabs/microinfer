@@ -9,64 +9,37 @@ description = "Inference HTTP daemon — OpenAI-compatible chat + embedding endp
 [lib]
 path = "src/lib.rs"
 
-# Content-correctness regression tests live in runtime/handler/tests/.
-
 [features]
 default = []
-# Enables the llama.cpp-backed model backend. Pulls in the
-# `llmserver-llamacpp` crate with its own `llama-cpp` feature active,
-# which in turn requires a C++ toolchain (cmake + MSVC/g++/clang) once the
-# `llama-cpp-2` integration lands. Default builds stay pure-Rust.
 backend-llama-cpp = []
 
 [dependencies]
-microinfer-generation-api = { path = "../../../generation/api" }
-microinfer-generation-lib = { path = "../../../generation/core/lib" }
 microinfer-model-api = { path = "../../../model/api" }
-microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 microinfer-runtime-api = { path = "../../api" }
-microinfer-thread-config-api = { path = "../../../thread_config/api" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
-synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.21.0" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-gguf-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-gguf-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-gguf-mmap-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-tokenizer-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-tokenizer-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-tokenizer-hf-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-tokenizer-bpe-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-llmodel-tokenizer-std = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
-num_cpus = "1.16"
+synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.23.3" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.23.2" }
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
 log = "0.4"
-env_logger = "0.11"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
-rayon = "1.8"
 base64 = "0.22"
 swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", rev = "962f0d7" }
 futures-util = "0.3"
-swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }
 configbuilder = "0.9.0"
 reqwest = { version = "0.12", features = ["json"] }
 tracing = "0.1"
 toml = "0.8"
-futures = "0.3"
-dirs = "6"
-rand = "0.8"
-hdrhistogram = "7"
 
 [dev-dependencies]
 reqwest = { version = "0.12", features = ["json"] }
 ctor = "0.2"
-synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.21.0" }
+synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.23.3" }
 
 [package.metadata.arch]
 package_kind = "spi"

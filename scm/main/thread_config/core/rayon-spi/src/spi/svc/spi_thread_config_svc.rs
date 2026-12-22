@@ -6,7 +6,7 @@ use super::super::builder::SpiThreadConfigBuilder;
 pub struct SpiThreadConfigSvc;
 
 impl ThreadConfigSvc for SpiThreadConfigSvc {
-    fn builder<C: ThreadConfig>(config: C) -> impl ThreadConfigBuilder<ThreadConfig = C> {
+    fn builder<C: ThreadConfig + 'static>(config: C) -> impl ThreadConfigBuilder {
         SpiThreadConfigBuilder::from(config)
     }
 }

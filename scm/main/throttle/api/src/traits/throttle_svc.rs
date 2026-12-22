@@ -2,7 +2,7 @@ use crate::builder::ThrottleBuilder;
 use crate::traits::Throttle;
 
 /// Root service facade for `throttle`.
-pub trait ThrottleSvc {
+pub trait ThrottleSvc: Send + Sync {
     /// Construct a builder starting from a [`Throttle`] implementation.
-    fn builder<T: Throttle>(throttle: T) -> impl ThrottleBuilder<Throttle = T>;
+    fn builder<T: Throttle + 'static>(throttle: T) -> impl ThrottleBuilder;
 }

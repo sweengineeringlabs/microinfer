@@ -6,7 +6,7 @@ use super::super::builder::SpiModelBuilder;
 pub struct SpiModelSvc;
 
 impl ModelSvc for SpiModelSvc {
-    fn builder<M: InferenceModel>(model: M) -> impl ModelBuilder<InferenceModel = M> {
+    fn builder<M: InferenceModel + 'static>(model: M) -> impl ModelBuilder {
         SpiModelBuilder::from(model)
     }
 }

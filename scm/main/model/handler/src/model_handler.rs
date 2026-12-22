@@ -1,107 +1,135 @@
-use std::path::PathBuf;
-
-use anyhow::{Result, anyhow};
-use llmodel_model_api::{
-    LoadModelModelEngineRequest, ModelEngine, ModelEngineBuilder, ModelEngineSvc, ModelSource,
-    OptProfile, RegisterWorkloadModelEngineRequest,
+use microinfer_model_api::{
+    CompleteInferenceModelRequest, CompleteInferenceModelResponse,
+    CompleteStreamInferenceModelRequest, CompleteStreamInferenceModelResponse,
+    CompleteTurnMultimodalStreamInferenceModelRequest,
+    CompleteTurnMultimodalStreamInferenceModelResponse, CompleteTurnStreamInferenceModelRequest,
+    CompleteTurnStreamInferenceModelResponse, DecodeInferenceModelRequest,
+    DecodeInferenceModelResponse, EmbedInferenceModelRequest, EmbedInferenceModelResponse,
+    EncodeInferenceModelRequest, EncodeInferenceModelResponse, InferenceModel, ModelBuilder,
+    ModelError, ModelIdInferenceModelRequest, ModelIdInferenceModelResponse, ModelSvc,
 };
-use llmodel_model_cpu_spi::SpiModelEngineSvc;
-use llmodel_model_handler::ModelEngineHandler;
-use synchronous_workload_pattern::{WorkloadExecutor, WorkloadExecutorBuilder, WorkloadExecutorSvc};
-use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
-use microinfer_model_api::InferenceModel;
-use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, SpiInferenceModel};
-use microinfer_prefix_cache_handler::PrefixCacheHandler;
 
-/// Entry point for loading [`InferenceModel`] instances.
+/// Stateless dispatch handler for [`ModelSvc`].
 pub struct ModelHandler;
 
 impl ModelHandler {
-    /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF with a
-    /// bounded prefix cache and a caller-supplied [`WorkloadExecutor`].
-    pub fn load_native_with_cache_and_workload<W: WorkloadExecutor + 'static>(
-        source: ModelSourceKind,
-        id: Option<&str>,
-        path: Option<&str>,
-        profile: OptProfile,
-        merged_toml: &str,
-        prefix_cache_capacity: usize,
-        workload: W,
-    ) -> Result<impl InferenceModel + use<W>> {
-        let spec = ModelSourceSpec::new(source, id, path);
-        let model_source = match spec.source() {
-            ModelSourceKind::Safetensors => {
-                let target = spec.path().or(spec.id()).ok_or_else(|| {
-                    anyhow!("[model].source = \"safetensors\" requires [model].path or [model].id")
-                })?;
-                ModelSource::Safetensors {
-                    target: target.to_string(),
-                    quantization_toml: merged_toml.to_string(),
-                }
-            }
-            ModelSourceKind::Gguf => {
-                let path_str = spec.path().ok_or_else(|| {
-                    anyhow!("[model].source = \"gguf\" requires [model].path")
-                })?;
-                ModelSource::Gguf {
-                    path: PathBuf::from(path_str),
-                }
-            }
-        };
-        let engine = SpiModelEngineSvc::builder().build();
-        ModelEngineHandler::register_workload(
-            &engine,
-            RegisterWorkloadModelEngineRequest::new(workload),
-        )
-        .map_err(|e| anyhow!("{e}"))?;
-        let loaded = engine
-            .load_model(LoadModelModelEngineRequest::new(model_source, profile))
-            .map_err(|e| anyhow!("{e}"))?;
-        let summary = loaded.summary();
-        let parts = (
-            engine,
-            summary.model_id().to_string(),
-            summary.vocab_size(),
-            summary.max_seq_len(),
-            summary.chat_template().map(str::to_string),
-            summary.eos_token_id(),
-            summary.bos_token_id(),
-            profile,
-        );
-        let cache = PrefixCacheHandler::open_in_memory(prefix_cache_capacity);
-        Ok(SpiInferenceModel::from((parts, cache)))
+    /// Return the loaded model identifier through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "model_id"))]
+    pub fn model_id<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: ModelIdInferenceModelRequest,
+    ) -> Result<ModelIdInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.model_id(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "model_id", id = resp.id(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "model_id", error = %err, status = "err"),
+        }
+        outcome
     }
 
-    /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF with a
-    /// bounded prefix cache of `prefix_cache_capacity` slots.
-    pub fn load_native_with_cache(
-        source: ModelSourceKind,
-        id: Option<&str>,
-        path: Option<&str>,
-        profile: OptProfile,
-        merged_toml: &str,
-        prefix_cache_capacity: usize,
-    ) -> Result<impl InferenceModel + use<>> {
-        let exec = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
-        Self::load_native_with_cache_and_workload(
-            source,
-            id,
-            path,
-            profile,
-            merged_toml,
-            prefix_cache_capacity,
-            exec,
-        )
+    /// Encode text through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "encode"))]
+    pub fn encode<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: EncodeInferenceModelRequest<'_>,
+    ) -> Result<EncodeInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.encode(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "encode", tokens = resp.tokens().len(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "encode", error = %err, status = "err"),
+        }
+        outcome
     }
 
-    /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF.
-    pub fn load_native(
-        source: ModelSourceKind,
-        id: Option<&str>,
-        path: Option<&str>,
-        profile: OptProfile,
-        merged_toml: &str,
-    ) -> Result<impl InferenceModel + use<>> {
-        Self::load_native_with_cache(source, id, path, profile, merged_toml, 1)
+    /// Decode tokens through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "decode"))]
+    pub fn decode<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: DecodeInferenceModelRequest<'_>,
+    ) -> Result<DecodeInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.decode(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "decode", bytes = resp.text().len(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "decode", error = %err, status = "err"),
+        }
+        outcome
+    }
+
+    /// Compute embeddings through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "embed"))]
+    pub fn embed<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: EmbedInferenceModelRequest<'_>,
+    ) -> Result<EmbedInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.embed(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "embed", dims = resp.embedding().len(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "embed", error = %err, status = "err"),
+        }
+        outcome
+    }
+
+    /// Run a non-streaming completion through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "complete"))]
+    pub fn complete<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: CompleteInferenceModelRequest<'_>,
+    ) -> Result<CompleteInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.complete(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "complete", bytes = resp.text().len(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "complete", error = %err, status = "err"),
+        }
+        outcome
+    }
+
+    /// Run a streaming completion through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "complete_stream"))]
+    pub fn complete_stream<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: CompleteStreamInferenceModelRequest<'_>,
+    ) -> Result<CompleteStreamInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.complete_stream(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "complete_stream", bytes = resp.text().len(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "complete_stream", error = %err, status = "err"),
+        }
+        outcome
+    }
+
+    /// Run a streaming chat turn through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "complete_turn_stream"))]
+    pub fn complete_turn_stream<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: CompleteTurnStreamInferenceModelRequest<'_>,
+    ) -> Result<CompleteTurnStreamInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.complete_turn_stream(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "complete_turn_stream", bytes = resp.text().len(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "complete_turn_stream", error = %err, status = "err"),
+        }
+        outcome
+    }
+
+    /// Run a multimodal streaming chat turn through any [`ModelSvc`] implementation.
+    #[tracing::instrument(skip_all, err, fields(domain = "model", op = "complete_turn_multimodal_stream"))]
+    pub fn complete_turn_multimodal_stream<S: ModelSvc, M: InferenceModel + 'static>(
+        model: M,
+        req: CompleteTurnMultimodalStreamInferenceModelRequest<'_>,
+    ) -> Result<CompleteTurnMultimodalStreamInferenceModelResponse, ModelError> {
+        let built = <S as ModelSvc>::builder(model).build();
+        let outcome = built.complete_turn_multimodal_stream(req);
+        match &outcome {
+            Ok(resp) => tracing::debug!(domain = "model", op = "complete_turn_multimodal_stream", bytes = resp.text().len(), status = "ok"),
+            Err(err) => tracing::error!(domain = "model", op = "complete_turn_multimodal_stream", error = %err, status = "err"),
+        }
+        outcome
     }
 }

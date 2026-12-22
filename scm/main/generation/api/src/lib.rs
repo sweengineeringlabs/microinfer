@@ -18,7 +18,7 @@ pub use dto::{
 };
 pub use error::{GenerationError, GenerationResult};
 pub use traits::{GeneratorSvc, TextCompleter};
-pub use vo::{CompletionParams, ToolCallConstraint};
+pub use vo::{CompletionParams, PrefixCacheEntry, ToolCallConstraint};
 
 /// ```compile_fail
 /// use microinfer_generation_api::builder::GeneratorBuilder;
