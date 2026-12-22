@@ -28,9 +28,15 @@ microinfer-runtime-api = { path = "../../api" }
 microinfer-thread-config-api = { path = "../../../thread_config/api" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
 synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.19.3" }
-llmodel-llmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmodel-llmodel-lib = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmweights = { git = "https://github.com/sweengineeringlabs/llmweights", tag = "v0.17.0" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-gguf-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-gguf-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-gguf-mmap-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-tokenizer-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-tokenizer-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-tokenizer-hf-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-tokenizer-bpe-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
+llmodel-tokenizer-std = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
 num_cpus = "1.16"
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
@@ -45,7 +51,6 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 rayon = "1.8"
 base64 = "0.22"
-llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
 swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", rev = "962f0d7" }
 futures-util = "0.3"
 swe-cli = { git = "https://github.com/sweengineeringlabs/swecli", rev = "3204090" }

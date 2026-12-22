@@ -12,9 +12,6 @@ microinfer-generation-api = { path = "../api" }
 microinfer-generation-spi = { path = "../core/local-spi" }
 microinfer-prefix-cache-api = { path = "../../prefix_cache/api" }
 microinfer-prefix-cache-handler = { path = "../../prefix_cache/handler" }
-llmodel-llmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmodel-llmodel-lib = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
 
 [package.metadata.arch]
 package_kind = "handler"
