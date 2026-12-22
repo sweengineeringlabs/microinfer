@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "generation/api",
-    "generation/core/lib",
     "generation/core/local-spi",
     "generation/handler",
     "model/api",

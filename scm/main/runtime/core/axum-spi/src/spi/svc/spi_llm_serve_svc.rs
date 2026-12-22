@@ -1,5 +1,4 @@
-use microinfer_runtime_api::backend::BackendSpec;
-use microinfer_runtime_api::{LlmServeBuilder, LlmServeSvc};
+use microinfer_runtime_api::{InferenceServer, LlmServeBuilder, LlmServeSvc};
 
 use super::super::builder::SpiLlmServeBuilder;
 
@@ -7,9 +6,7 @@ use super::super::builder::SpiLlmServeBuilder;
 pub struct SpiLlmServeSvc;
 
 impl LlmServeSvc for SpiLlmServeSvc {
-    fn builder<S: BackendSpec>(spec: S) -> impl LlmServeBuilder<BackendSpec = S> {
-        SpiLlmServeBuilder::from(spec)
+    fn builder<I: InferenceServer + 'static>(server: I) -> impl LlmServeBuilder {
+        SpiLlmServeBuilder::from(server)
     }
 }
-
-

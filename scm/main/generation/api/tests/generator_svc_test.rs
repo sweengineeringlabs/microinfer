@@ -1,65 +1,40 @@
 use microinfer_generation_api::{
-    BuilderError, CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
+    CompleteStreamTextCompleterRequest, CompleteStreamTextCompleterResponse,
     CompleteTextCompleterRequest, CompleteTextCompleterResponse,
     CompleteTurnMultimodalStreamTextCompleterRequest,
     CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
-    CompleteTurnStreamTextCompleterResponse, GenerationError, GeneratorBuilder, GeneratorSvc,
-    TextCompleter,
+    CompleteTurnStreamTextCompleterResponse, CompletionParams, GenerationError, GeneratorBuilder,
+    GeneratorSvc, TextCompleter,
 };
-
-fn _assert_builder_contract<S: GeneratorSvc, C: TextCompleter>(
-    completer: C,
-) -> impl GeneratorBuilder<TextCompleter = C> {
-    S::builder(completer)
-}
-
-#[test]
-fn test_builder_happy() {
-    let _: fn() -> Result<(), BuilderError> = || Ok(());
-}
-
-#[test]
-fn test_builder_error() {
-    let err = BuilderError::Generation("missing text_completer".into());
-    assert!(!err.to_string().is_empty());
-}
-
-#[test]
-fn test_builder_edge() {
-    let _ = _assert_builder_contract::<NoopSvc, NoopCompleter>(NoopCompleter);
-}
 
 struct NoopSvc;
 impl GeneratorSvc for NoopSvc {
-    fn builder<C: TextCompleter>(text_completer: C) -> impl GeneratorBuilder<TextCompleter = C> {
+    fn builder<C: TextCompleter + 'static>(text_completer: C) -> impl GeneratorBuilder {
         NoopBuilder(text_completer)
     }
 }
 
 struct NoopBuilder<C: TextCompleter>(C);
 impl<C: TextCompleter> GeneratorBuilder for NoopBuilder<C> {
-    type TextCompleter = C;
-    type WithTextCompleter<D: TextCompleter> = NoopBuilder<D>;
-
-    fn with_text_completer<D: TextCompleter>(
-        self,
-        text_completer: D,
-    ) -> Self::WithTextCompleter<D> {
-        NoopBuilder(text_completer)
-    }
-
-    fn build(self) -> Result<impl GeneratorSvc, BuilderError> {
-        Ok(NoopSvc)
+    fn build(self) -> impl TextCompleter {
+        self.0
     }
 }
 
-struct NoopCompleter;
+struct NoopCompleter(usize);
 impl TextCompleter for NoopCompleter {
     fn complete(
         &self,
-        _req: CompleteTextCompleterRequest<'_>,
+        req: CompleteTextCompleterRequest<'_>,
     ) -> Result<CompleteTextCompleterResponse, GenerationError> {
-        Ok(CompleteTextCompleterResponse::new(String::new()))
+        if req.prompt().is_empty() && self.0 == 0 {
+            return Err(GenerationError::Generation("empty prompt".into()));
+        }
+        Ok(CompleteTextCompleterResponse::new(format!(
+            "{}:{}",
+            self.0,
+            req.prompt()
+        )))
     }
 
     fn complete_stream(
@@ -84,4 +59,41 @@ impl TextCompleter for NoopCompleter {
             String::new(),
         ))
     }
+}
+
+#[test]
+fn test_builder_happy() {
+    let built = NoopSvc::builder(NoopCompleter(1)).build();
+    let params = CompletionParams::try_new(0.0, 4).unwrap();
+    assert_eq!(
+        built
+            .complete(CompleteTextCompleterRequest::new("ok", &params))
+            .unwrap()
+            .text(),
+        "1:ok"
+    );
+}
+
+#[test]
+fn test_builder_error() {
+    let built = NoopSvc::builder(NoopCompleter(0)).build();
+    let params = CompletionParams::try_new(0.0, 4).unwrap();
+    assert!(
+        built
+            .complete(CompleteTextCompleterRequest::new("", &params))
+            .is_err()
+    );
+}
+
+#[test]
+fn test_builder_edge() {
+    let built = NoopSvc::builder(NoopCompleter(9)).build();
+    let params = CompletionParams::try_new(0.0, 0).unwrap();
+    assert_eq!(
+        built
+            .complete(CompleteTextCompleterRequest::new("", &params))
+            .unwrap()
+            .text(),
+        "9:"
+    );
 }

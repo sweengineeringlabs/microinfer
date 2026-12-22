@@ -6,7 +6,7 @@ use super::super::builder::SpiGeneratorBuilder;
 pub struct SpiGeneratorSvc;
 
 impl GeneratorSvc for SpiGeneratorSvc {
-    fn builder<C: TextCompleter>(text_completer: C) -> impl GeneratorBuilder<TextCompleter = C> {
+    fn builder<C: TextCompleter + 'static>(text_completer: C) -> impl GeneratorBuilder {
         SpiGeneratorBuilder::from(text_completer)
     }
 }

@@ -6,9 +6,9 @@ use super::super::builder::SpiPrefixCacheBuilder;
 pub struct SpiPrefixCacheSvc;
 
 impl PrefixCacheSvc for SpiPrefixCacheSvc {
-    fn builder<V: Send + Sync + 'static, C: PrefixCache<V>>(
+    fn builder<V: Send + Sync + 'static, C: PrefixCache<V> + 'static>(
         cache: C,
-    ) -> impl PrefixCacheBuilder<V, PrefixCache = C> {
+    ) -> impl PrefixCacheBuilder<V> {
         SpiPrefixCacheBuilder::from(cache)
     }
 }

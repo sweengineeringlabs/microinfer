@@ -1,4 +1,4 @@
-use microinfer_thread_config_api::{BuilderError, ThreadConfig, ThreadConfigBuilder, ThreadConfigSvc};
+use microinfer_thread_config_api::{ThreadConfig, ThreadConfigBuilder, ThreadConfigSvc};
 
 struct StubCfg(usize);
 impl ThreadConfig for StubCfg {
@@ -13,20 +13,14 @@ impl ThreadConfig for StubCfg {
 
 struct StubBuilder<C: ThreadConfig>(C);
 impl<C: ThreadConfig> ThreadConfigBuilder for StubBuilder<C> {
-    type ThreadConfig = C;
-    type WithThreadConfig<C2: ThreadConfig> = StubBuilder<C2>;
-    fn with_thread_config<C2: ThreadConfig>(self, config: C2) -> Self::WithThreadConfig<C2> {
-        StubBuilder(config)
-    }
-    fn build(self) -> Result<impl ThreadConfigSvc, BuilderError> {
-        let _ = self.0;
-        Ok(StubSvc)
+    fn build(self) -> impl ThreadConfig {
+        self.0
     }
 }
 
 struct StubSvc;
 impl ThreadConfigSvc for StubSvc {
-    fn builder<C: ThreadConfig>(config: C) -> impl ThreadConfigBuilder<ThreadConfig = C> {
+    fn builder<C: ThreadConfig + 'static>(config: C) -> impl ThreadConfigBuilder {
         StubBuilder(config)
     }
 }
@@ -62,23 +56,15 @@ fn test_describe_error() { assert!(!StubCfg(4).describe().is_empty()); }
 #[test]
 fn test_describe_edge() { assert!(!StubCfg(1).describe().is_empty()); }
 #[test]
-fn test_with_thread_config_happy() {
-    let _b = StubSvc::builder(StubCfg(2)).with_thread_config(StubCfg(4));
+fn test_build_happy() {
+    let built = StubSvc::builder(StubCfg(4)).build();
+    assert_eq!(built.num_threads(), 4);
 }
 #[test]
-fn test_with_thread_config_error() {
-    let _b = StubSvc::builder(StubCfg(0)).with_thread_config(StubCfg(1));
+fn test_build_edge() {
+    let built = StubSvc::builder(StubCfg(1)).build();
+    assert_eq!(built.num_threads(), 1);
 }
-#[test]
-fn test_with_thread_config_edge() {
-    let _b = StubSvc::builder(StubCfg(1)).with_thread_config(StubCfg(1));
-}
-#[test]
-fn test_build_happy() { assert!(StubSvc::builder(StubCfg(4)).build().is_ok()); }
-#[test]
-fn test_build_error() { let _ = StubSvc::builder(StubCfg(0)); }
-#[test]
-fn test_build_edge() { assert!(StubSvc::builder(StubCfg(1)).build().is_ok()); }
 #[test]
 fn test_builder_happy() { let _ = StubSvc::builder(StubCfg(4)); }
 #[test]

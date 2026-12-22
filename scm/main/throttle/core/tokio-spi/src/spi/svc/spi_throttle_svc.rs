@@ -6,7 +6,7 @@ use super::super::builder::SpiThrottleBuilder;
 pub struct SpiThrottleSvc;
 
 impl ThrottleSvc for SpiThrottleSvc {
-    fn builder<T: Throttle>(throttle: T) -> impl ThrottleBuilder<Throttle = T> {
+    fn builder<T: Throttle + 'static>(throttle: T) -> impl ThrottleBuilder {
         SpiThrottleBuilder::from(throttle)
     }
 }

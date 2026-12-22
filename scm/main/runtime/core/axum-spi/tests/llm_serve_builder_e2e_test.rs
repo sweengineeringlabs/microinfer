@@ -1,106 +1,53 @@
-use microinfer_thread_config_api::ThreadConfig;
-use microinfer_throttle_api::Throttle;
-use microinfer_runtime_api::backend::BackendSpec;
-use microinfer_runtime_api::{LlmServeBuilder, LlmServeSvc};
+use microinfer_runtime_api::{
+    InferenceServer, LlmServeBuilder, LlmServeSvc, ServeError, ServeInferenceServerRequest,
+    ServeInferenceServerResponse,
+};
 use microinfer_runtime_spi::SpiLlmServeSvc;
 
-struct StubSpec(&'static str);
-impl BackendSpec for StubSpec {
-    fn backend_name(&self) -> &str {
-        self.0
-    }
-}
-
-struct StubThreadConfig;
-impl ThreadConfig for StubThreadConfig {
-    fn num_threads(&self) -> usize { 1 }
-    fn matmul_parallel_threshold(&self) -> usize { 1024 }
-    fn softmax_parallel_threshold(&self) -> usize { 1024 }
-    fn apply(&self) -> Result<(), String> { Ok(()) }
-    fn describe(&self) -> &str { "stub" }
-}
-
-struct StubThrottle;
-impl Throttle for StubThrottle {
-    type Permit = ();
-    fn try_acquire(&self) -> Option<Self::Permit> { Some(()) }
-    fn capacity(&self) -> usize { 1 }
-    fn available(&self) -> usize { 1 }
-}
-
-struct StubServer;
-impl microinfer_runtime_api::server::InferenceServer for StubServer {
+struct StubServer(&'static str);
+impl InferenceServer for StubServer {
     fn serve(
         &self,
-        _req: microinfer_runtime_api::server::ServeInferenceServerRequest,
-    ) -> Result<microinfer_runtime_api::server::ServeInferenceServerResponse, microinfer_runtime_api::ServeError> {
-        Ok(microinfer_runtime_api::server::ServeInferenceServerResponse::new("stub".to_string()))
+        _req: ServeInferenceServerRequest,
+    ) -> Result<ServeInferenceServerResponse, ServeError> {
+        if self.0.is_empty() {
+            return Err(ServeError::Config("empty".into()));
+        }
+        Ok(ServeInferenceServerResponse::new(self.0.into()))
     }
-}
-
-#[test]
-fn test_with_backend_spec_e2e_happy() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_backend_spec(StubSpec("llama_cpp"));
-}
-#[test]
-fn test_with_backend_spec_e2e_error() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("")).build().is_ok());
-}
-#[test]
-fn test_with_backend_spec_e2e_edge() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_backend_spec(StubSpec("native_rust"));
-}
-
-#[test]
-fn test_with_thread_config_e2e_happy() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_thread_config(StubThreadConfig);
-}
-#[test]
-fn test_with_thread_config_e2e_error() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("")).with_thread_config(StubThreadConfig).build().is_ok());
-}
-#[test]
-fn test_with_thread_config_e2e_edge() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("llama_cpp")).with_thread_config(StubThreadConfig);
-}
-
-#[test]
-fn test_with_throttle_e2e_happy() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_throttle(StubThrottle);
-}
-#[test]
-fn test_with_throttle_e2e_error() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("")).with_throttle(StubThrottle).build().is_ok());
-}
-#[test]
-fn test_with_throttle_e2e_edge() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("llama_cpp")).with_throttle(StubThrottle);
-}
-
-#[test]
-fn test_with_inference_server_e2e_happy() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("native_rust")).with_inference_server(StubServer);
-}
-#[test]
-fn test_with_inference_server_e2e_error() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("")).with_inference_server(StubServer).build().is_ok());
-}
-#[test]
-fn test_with_inference_server_e2e_edge() {
-    let _b = SpiLlmServeSvc::builder(StubSpec("llama_cpp")).with_inference_server(StubServer);
 }
 
 #[test]
 fn test_build_e2e_happy() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("native_rust")).build().is_ok());
+    let built = SpiLlmServeSvc::builder(StubServer("b-e2e")).build();
+    assert_eq!(
+        built
+            .serve(ServeInferenceServerRequest::new(None, None, None))
+            .unwrap()
+            .model_id(),
+        "b-e2e"
+    );
 }
+
 #[test]
 fn test_build_e2e_error() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("")).build().is_ok());
+    let built = SpiLlmServeSvc::builder(StubServer("")).build();
+    assert!(
+        built
+            .serve(ServeInferenceServerRequest::new(None, None, None))
+            .is_err()
+    );
 }
+
 #[test]
 fn test_build_e2e_edge() {
-    assert!(SpiLlmServeSvc::builder(StubSpec("llama_cpp")).build().is_ok());
+    let built = SpiLlmServeSvc::builder(StubServer("k")).build();
+    assert_eq!(
+        built
+            .serve(ServeInferenceServerRequest::new(None, None, None))
+            .unwrap()
+            .model_id()
+            .len(),
+        1
+    );
 }
-
-

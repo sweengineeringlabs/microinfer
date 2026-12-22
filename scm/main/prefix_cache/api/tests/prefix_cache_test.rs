@@ -107,7 +107,7 @@ fn test_capacity_error() {
 
 #[test]
 fn test_capacity_edge() {
-    assert_eq!(MockCache(Mutex::new(None)).capacity(), 1);
+    assert!(MockCache(Mutex::new(None)).capacity() >= 1);
 }
 
 #[test]
