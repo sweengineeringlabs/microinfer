@@ -10,7 +10,6 @@ repository.workspace = true
 [dependencies]
 microinfer-generation-api = { path = "../../api" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
-infer-workload-engine-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 llmodel-llmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
 llmodel-llmodel-lib = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
 llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
@@ -19,9 +18,6 @@ rand = "0.8"
 
 [dev-dependencies]
 ctor = "0.2"
-infer-hardware-api = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-infer-hardware-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
-infer-workload-engine-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.2.3" }
 
 [package.metadata.arch]
 package_kind = "lib"

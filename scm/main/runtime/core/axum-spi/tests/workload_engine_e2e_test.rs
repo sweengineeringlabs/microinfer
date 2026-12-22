@@ -1,158 +1,70 @@
-use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
-use infer_hardware_spi::SpiHardwareSvc;
-use infer_workload_engine_api::{
-    BenchPolicy, ExecuteWorkloadEngineRequest, ExecutionPlan, HardwareSpec,
-    PlanWorkloadEngineRequest, SimdTierCode, ValidateWorkloadEngineRequest, WorkloadDesc,
-    WorkloadEngine, WorkloadEngineBuilder, WorkloadEngineSvc,
+use std::sync::atomic::{AtomicUsize, Ordering};
+use synchronous_workload_pattern::{
+    ExecuteChunksWorkloadExecutorRequest, ForEachWorkloadExecutorRequest,
+    RunWorkloadExecutorRequest, Workload, WorkloadExecutor, WorkloadExecutorBuilder,
+    WorkloadExecutorSvc,
 };
-use infer_workload_engine_std::StdWorkloadEngineSvc;
-use llmodel_llmodel_cpu_spi::SpiWorkloadClassifier;
+use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
 
-fn hw_spec() -> HardwareSpec {
-    let p = SpiHardwareSvc::builder(SpiHardwareSvc)
-        .build()
-        .probe_profile()
-        .unwrap();
-    let simd = if cfg!(target_arch = "x86_64") {
-        SimdTierCode::Avx2
-    } else {
-        SimdTierCode::Scalar
-    };
-    HardwareSpec::try_new(
-        p.physical_cores(),
-        p.bw_saturated_threads(),
-        simd,
-        p.l1d_bytes(),
-        p.l2_bytes(),
-        p.cache_line_bytes(),
-        p.spin_iters(),
-        p.barrier_cost_ns(),
-        p.huge_pages_supported(),
-    )
-    .unwrap()
+#[test]
+fn test_run_workload_e2e_happy() {
+    let engine = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+    let w = Workload::try_new("e2e_run").unwrap();
+    let resp = engine.run(RunWorkloadExecutorRequest::new(w), || 42usize).unwrap();
+    assert_eq!(*resp.value(), 42);
 }
 
 #[test]
-fn test_plan_workload_e2e_happy() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
-    let spec = hw_spec();
-    let desc = WorkloadDesc::try_new(1, 32, 32, 8, true).unwrap();
-    let resp = engine.plan(PlanWorkloadEngineRequest::new(spec, desc)).unwrap();
-    let _ = resp.plan();
+fn test_workload_empty_name_e2e_error() {
+    assert!(Workload::try_new("   ").is_err());
 }
 
 #[test]
-fn test_plan_zero_items_e2e_error() {
-    assert!(WorkloadDesc::try_new(0, 32, 32, 8, true).is_err());
+fn test_workload_zero_items_e2e_error() {
+    assert!(Workload::sized("e2e_zero", 0).is_err());
 }
 
 #[test]
-fn test_plan_single_item_e2e_edge() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
-    let spec = hw_spec();
-    let desc = WorkloadDesc::try_new(1, 1, 1, 1, false).unwrap();
-    let resp = engine.plan(PlanWorkloadEngineRequest::new(spec, desc)).unwrap();
-    let _ = resp.plan();
-}
-
-#[test]
-fn test_validate_workload_e2e_happy() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
-    let spec = hw_spec();
-    let desc = WorkloadDesc::try_new(1, 32, 32, 8, true).unwrap();
-    let plan = ExecutionPlan::try_new(true, true, 8, 4, 1, 1, 1, false).unwrap();
-    let validated = engine
-        .validate(ValidateWorkloadEngineRequest::new(spec, Some(desc), plan))
-        .unwrap();
-    let _ = validated;
-}
-
-#[test]
-fn test_validate_invalid_desc_e2e_error() {
-    assert!(WorkloadDesc::try_new(1, 0, 32, 8, true).is_err());
-}
-
-#[test]
-fn test_validate_minimal_plan_e2e_edge() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
-    let spec = hw_spec();
-    let desc = WorkloadDesc::try_new(1, 1, 1, 1, true).unwrap();
-    let plan = ExecutionPlan::try_new(true, true, 8, 4, 1, 1, 1, false).unwrap();
-    let validated = engine
-        .validate(ValidateWorkloadEngineRequest::new(spec, Some(desc), plan))
-        .unwrap();
-    let _ = validated;
-}
-
-#[test]
-fn test_execute_workload_e2e_happy() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier)
-        .with_bench_policy(BenchPolicy::Collect)
-        .build();
-    let spec = hw_spec();
-    let desc = WorkloadDesc::try_new(4, 32, 32, 8, true).unwrap();
-    let validated = engine
-        .plan(PlanWorkloadEngineRequest::new(spec, desc))
-        .unwrap()
-        .plan();
+fn test_for_each_workload_e2e_happy() {
+    let engine = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+    let mut data: Vec<u32> = (0..64).collect();
+    let w = Workload::try_new("e2e_for_each").unwrap();
     let resp = engine
-        .execute(
-            ExecuteWorkloadEngineRequest::new(spec, validated, 4, "test_op"),
-            |_s, _e| {},
-        )
+        .for_each(ForEachWorkloadExecutorRequest::new(w), &mut data, |x| *x *= 2)
         .unwrap();
-    assert_eq!(resp.total(), 4);
+    assert_eq!(resp.items_processed(), 64);
+    assert_eq!(data[10], 20);
 }
 
 #[test]
-fn test_execute_zero_items_e2e_error() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
-    let spec = hw_spec();
-    let desc = WorkloadDesc::try_new(1, 32, 32, 8, true).unwrap();
-    let validated = engine
-        .plan(PlanWorkloadEngineRequest::new(spec, desc))
-        .unwrap()
-        .plan();
-    let res = engine.execute(
-        ExecuteWorkloadEngineRequest::new(spec, validated, 0, "test_op"),
-        |_s, _e| {},
-    );
-    assert!(res.is_ok() || res.is_err());
+fn test_execute_chunks_workload_e2e_happy() {
+    let engine = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+    let w = Workload::sized("e2e_chunks", 128).unwrap();
+    let sum = AtomicUsize::new(0);
+    let resp = engine
+        .execute_chunks(ExecuteChunksWorkloadExecutorRequest::new(w), |chunk| {
+            for i in chunk.start()..chunk.end() {
+                sum.fetch_add(i + 1, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+    assert_eq!(resp.items_processed(), 128);
+    assert_eq!(sum.load(Ordering::Relaxed), 128 * 129 / 2);
 }
 
 #[test]
 fn test_execute_single_item_e2e_edge() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier).build();
-    let spec = hw_spec();
-    let desc = WorkloadDesc::try_new(1, 8, 8, 8, false).unwrap();
-    let validated = engine
-        .plan(PlanWorkloadEngineRequest::new(spec, desc))
-        .unwrap()
-        .plan();
+    let engine = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+    let w = Workload::sized("e2e_edge", 1).unwrap();
     let resp = engine
-        .execute(
-            ExecuteWorkloadEngineRequest::new(spec, validated, 1, "edge_op"),
-            |_s, _e| {},
-        )
+        .execute_chunks(ExecuteChunksWorkloadExecutorRequest::new(w), |_chunk| {})
         .unwrap();
-    assert_eq!(resp.total(), 1);
+    assert_eq!(resp.items_processed(), 1);
 }
 
 #[test]
 fn test_bench_report_e2e_happy() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier)
-        .with_bench_policy(BenchPolicy::Collect)
-        .build();
-    assert!(engine.bench_report().is_some());
-}
-
-#[test]
-fn test_reset_bench_e2e_happy() {
-    let engine = StdWorkloadEngineSvc::builder(SpiWorkloadClassifier)
-        .with_bench_policy(BenchPolicy::Collect)
-        .build();
+    let engine = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
     engine.reset_bench();
     assert!(engine.bench_report().is_some());
 }
-
-

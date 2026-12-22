@@ -315,9 +315,9 @@ mod tests {
 }
 
 impl InferCli {
-    /// Register the process-wide [`WorkloadEngine`] implementation (retained for compatibility).
+    /// Register the process-wide [`WorkloadExecutor`] implementation (retained for compatibility).
     pub fn register_workload_engine<
-        T: infer_workload_engine_api::WorkloadEngine + Send + Sync + 'static,
+        T: synchronous_workload_pattern::WorkloadExecutor + 'static,
     >(
         _engine: T,
     ) {
