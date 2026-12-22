@@ -171,6 +171,8 @@ impl HttpRouter {
                 } else {
                     (effective_cores / (logical_cores as f64)) * 100.0
                 };
+                let (alloc_calls, alloc_bytes, dealloc_calls, dealloc_bytes) =
+                    CountingAlloc::snapshot();
                 Json(serde_json::json!({
                     "enabled": true,
                     "simd_tier": simd_tier,
@@ -181,6 +183,11 @@ impl HttpRouter {
                     "total_straggler_skew_ms": (total_straggler_skew_ns as f64) / 1_000_000.0,
                     "unrouted_wall_ms": unrouted_wall_ms,
                     "unrouted_wall_pct": unrouted_wall_pct,
+                    "alloc_calls": alloc_calls,
+                    "alloc_bytes": alloc_bytes,
+                    "alloc_mb": (alloc_bytes as f64) / (1024.0 * 1024.0),
+                    "dealloc_calls": dealloc_calls,
+                    "net_alloc_bytes": alloc_bytes.saturating_sub(dealloc_bytes),
                     "total_waste_events": total_waste_events,
                     "wall_ms": wall_ms,
                     "cpu_ms": cpu_ms,
@@ -219,6 +226,7 @@ impl HttpRouter {
         W: WorkloadExecutor,
     {
         state.reset_bench();
+        CountingAlloc::reset();
         Json(serde_json::json!({ "reset": true }))
     }
 
