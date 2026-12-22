@@ -1,30 +1,11 @@
-use clap::Args;
-
-/// CLI overrides for `inf serve`.
-#[derive(Args, Debug, Default, Clone)]
+/// Runtime serve overrides applied onto [`super::AppConfig`].
+#[derive(Debug, Default, Clone)]
 pub struct ServeArgs {
-    /// Override model GGUF path (`.gguf`) or HuggingFace repo ID from config.
-    #[arg(long, value_name = "PATH_OR_ID")]
     model: Option<String>,
-
-    /// Override inference backend (`native_rust` or `llama_cpp`).
-    #[arg(long, value_name = "BACKEND")]
     backend: Option<String>,
-
-    /// Override server bind host (e.g. `127.0.0.1` or `0.0.0.0`).
-    #[arg(long)]
     host: Option<String>,
-
-    /// Override server listen port (e.g. `8080` or `8081`).
-    #[arg(long)]
     port: Option<u16>,
-
-    /// Override maximum concurrent inference requests.
-    #[arg(long)]
     max_concurrent: Option<usize>,
-
-    /// Workload-engine benchmarking mode (`disabled`, `collect`, `log:<N>`).
-    #[arg(long, value_name = "MODE")]
     bench_workload: Option<String>,
 }
 
@@ -72,5 +53,3 @@ impl ServeArgs {
         self.bench_workload.as_deref()
     }
 }
-
-

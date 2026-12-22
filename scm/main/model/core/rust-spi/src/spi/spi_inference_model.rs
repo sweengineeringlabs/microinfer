@@ -1,9 +1,14 @@
+use std::sync::Arc;
+
 use llmodel_model_api::{
     DecodeModelEngineRequest, EmbedModelEngineRequest, EmbedPooling, EncodeModelEngineRequest,
-    ModelEngine, OptProfile,
+    ModelEngine,
 };
-use microinfer_generation_api::{CompletionParams, ToolCallConstraint};
-use microinfer_generation_lib::{Generator, PrefixCacheEntry};
+use microinfer_generation_api::{
+    CompleteStreamTextCompleterRequest, CompleteTextCompleterRequest,
+    CompleteTurnMultimodalStreamTextCompleterRequest, CompleteTurnStreamTextCompleterRequest,
+    CompletionParams, TextCompleter, ToolCallConstraint,
+};
 use microinfer_model_api::{
     CompleteInferenceModelRequest, CompleteInferenceModelResponse,
     CompleteStreamInferenceModelRequest, CompleteStreamInferenceModelResponse,
@@ -15,71 +20,28 @@ use microinfer_model_api::{
     ModelCompletionConfig, ModelError, ModelIdInferenceModelRequest,
     ModelIdInferenceModelResponse, PoolingMode,
 };
-use microinfer_prefix_cache_api::PrefixCache;
 
-type LoadedParts<E> = (
-    E,
-    String,
-    usize,
-    usize,
-    Option<String>,
-    Option<u32>,
-    Option<u32>,
-    OptProfile,
-);
-
-/// Native Rust inference model implementation of [`InferenceModel`] backed by [`ModelEngine`].
-pub struct SpiInferenceModel<E: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> {
-    engine: E,
+/// Native Rust inference model implementation of [`InferenceModel`] backed by
+/// a [`ModelEngine`] and a [`TextCompleter`].
+pub struct SpiInferenceModel<E: ModelEngine + Sync, T: TextCompleter> {
+    engine: Arc<E>,
     model_id: String,
-    vocab_size: usize,
-    max_seq_len: usize,
-    chat_template: Option<String>,
-    eos_token_id: Option<u32>,
-    bos_token_id: Option<u32>,
-    profile: OptProfile,
-    prefix_cache: C,
+    completer: T,
 }
 
-impl<E: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> From<(LoadedParts<E>, C)>
-    for SpiInferenceModel<E, C>
+impl<E: ModelEngine + Sync, T: TextCompleter> From<(Arc<E>, String, T)>
+    for SpiInferenceModel<E, T>
 {
-    fn from(
-        (
-            (engine, model_id, vocab_size, max_seq_len, chat_template, eos_token_id, bos_token_id, profile),
-            cache,
-        ): (LoadedParts<E>, C),
-    ) -> Self {
+    fn from((engine, model_id, completer): (Arc<E>, String, T)) -> Self {
         Self {
             engine,
             model_id,
-            vocab_size,
-            max_seq_len,
-            chat_template,
-            eos_token_id,
-            bos_token_id,
-            profile,
-            prefix_cache: cache,
+            completer,
         }
     }
 }
 
-impl<E: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> SpiInferenceModel<E, C> {
-    fn generator(&self) -> Generator<'_, E, C> {
-        let _ = self.profile;
-        Generator::from_config(
-            &self.engine,
-            self.vocab_size,
-            self.max_seq_len,
-            0.0,
-            self.eos_token_id,
-            self.bos_token_id,
-            self.chat_template.clone(),
-            Some(self.max_seq_len),
-            Some(self.prefix_cache.clone()),
-        )
-    }
-
+impl<E: ModelEngine + Sync, T: TextCompleter> SpiInferenceModel<E, T> {
     fn to_params(cfg: &ModelCompletionConfig) -> CompletionParams {
         let constraint = if cfg.tool_xml() {
             ToolCallConstraint::try_new(true, cfg.tool_required()).ok()
@@ -99,8 +61,8 @@ impl<E: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> SpiInferen
     }
 }
 
-impl<E: ModelEngine + Sync + 'static, C: PrefixCache<PrefixCacheEntry> + Clone + 'static>
-    InferenceModel for SpiInferenceModel<E, C>
+impl<E: ModelEngine + Sync + 'static, T: TextCompleter + 'static> InferenceModel
+    for SpiInferenceModel<E, T>
 {
     fn model_id(
         &self,
@@ -157,11 +119,11 @@ impl<E: ModelEngine + Sync + 'static, C: PrefixCache<PrefixCacheEntry> + Clone +
         req: CompleteInferenceModelRequest<'_>,
     ) -> Result<CompleteInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
-        let g = self.generator().configured(&params);
-        let text = g
-            .generate(req.prompt(), params.max_tokens())
+        let resp = self
+            .completer
+            .complete(CompleteTextCompleterRequest::new(req.prompt(), &params))
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteInferenceModelResponse::new(text))
+        Ok(CompleteInferenceModelResponse::new(resp.text().to_owned()))
     }
 
     fn complete_stream(
@@ -169,12 +131,17 @@ impl<E: ModelEngine + Sync + 'static, C: PrefixCache<PrefixCacheEntry> + Clone +
         req: CompleteStreamInferenceModelRequest<'_>,
     ) -> Result<CompleteStreamInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
-        let g = self.generator().configured(&params);
-        let tx = req.token_tx();
-        let text = g
-            .generate_stream(req.prompt(), params.max_tokens(), |tok| tx.send(tok).is_ok())
+        let resp = self
+            .completer
+            .complete_stream(CompleteStreamTextCompleterRequest::new(
+                req.prompt(),
+                &params,
+                req.token_tx().clone(),
+            ))
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteStreamInferenceModelResponse::new(text))
+        Ok(CompleteStreamInferenceModelResponse::new(
+            resp.text().to_owned(),
+        ))
     }
 
     fn complete_turn_stream(
@@ -182,14 +149,17 @@ impl<E: ModelEngine + Sync + 'static, C: PrefixCache<PrefixCacheEntry> + Clone +
         req: CompleteTurnStreamInferenceModelRequest<'_>,
     ) -> Result<CompleteTurnStreamInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
-        let g = self.generator().configured(&params);
-        let tx = req.token_tx();
-        let text = g
-            .generate_turn_stream(req.messages(), params.max_tokens(), |tok| {
-                tx.send(tok).is_ok()
-            })
+        let resp = self
+            .completer
+            .complete_turn_stream(CompleteTurnStreamTextCompleterRequest::new(
+                req.messages(),
+                &params,
+                req.token_tx().clone(),
+            ))
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteTurnStreamInferenceModelResponse::new(text))
+        Ok(CompleteTurnStreamInferenceModelResponse::new(
+            resp.text().to_owned(),
+        ))
     }
 
     fn complete_turn_multimodal_stream(
@@ -197,17 +167,18 @@ impl<E: ModelEngine + Sync + 'static, C: PrefixCache<PrefixCacheEntry> + Clone +
         req: CompleteTurnMultimodalStreamInferenceModelRequest<'_>,
     ) -> Result<CompleteTurnMultimodalStreamInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
-        let g = self.generator().configured(&params);
-        let tx = req.token_tx();
         let imgs: Vec<Vec<u8>> = req.images().iter().map(|s| s.to_vec()).collect();
-        let text = g
-            .generate_turn_multimodal_stream(
+        let resp = self
+            .completer
+            .complete_turn_multimodal_stream(CompleteTurnMultimodalStreamTextCompleterRequest::new(
                 req.messages(),
                 &imgs,
-                params.max_tokens(),
-                |tok| tx.send(tok).is_ok(),
-            )
+                &params,
+                req.token_tx().clone(),
+            ))
             .map_err(|e| ModelError::Execution(e.to_string()))?;
-        Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(text))
+        Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(
+            resp.text().to_owned(),
+        ))
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "microinfer-generation-handler"
-description = "Handler composition root for microinfer text generation."
+description = "Stateless dispatch handler for microinfer text generation."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,7 @@ repository.workspace = true
 
 [dependencies]
 microinfer-generation-api = { path = "../api" }
-microinfer-generation-spi = { path = "../core/local-spi" }
-microinfer-prefix-cache-api = { path = "../../prefix_cache/api" }
-microinfer-prefix-cache-handler = { path = "../../prefix_cache/handler" }
+tracing = "0.1"
 
 [package.metadata.arch]
 package_kind = "handler"

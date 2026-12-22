@@ -8,10 +8,6 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-microinfer-model-api = { path = "../../model/api" }
-microinfer-thread-config-api = { path = "../../thread_config/api" }
-microinfer-throttle-api = { path = "../../throttle/api" }
-thiserror = "2.0"
 
 [package.metadata.arch]
 package_kind = "api"

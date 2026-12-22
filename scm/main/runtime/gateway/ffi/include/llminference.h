@@ -15,20 +15,70 @@
 #include <stdlib.h>
 
 /**
+ * Error codes returned by every FFI function. Zero is success.
+ */
+typedef enum LlmError {
+  OK = 0,
+  /**
+   * A pointer argument was null or a string wasn't valid UTF-8.
+   */
+  INVALID_INPUT = 1,
+  /**
+   * Config load, model download, or weight load failed.
+   */
+  LOAD_FAILED = 2,
+  /**
+   * Tokenization or generation returned an error.
+   */
+  RUNTIME = 3,
+  /**
+   * A Rust panic was caught at the FFI boundary.
+   */
+  PANIC = 4,
+  /**
+   * Internal error (should not happen in normal operation).
+   */
+  INTERNAL = 5,
+  /**
+   * The handle was destroyed (via `llminference_destroy`). Any call that
+   * observes this should treat the handle as gone and not retry.
+   */
+  DESTROYED = 6,
+} LlmError;
+
+/**
+ * Opaque session handle returned by `llminference_init` and released by `llminference_destroy`.
+ */
+typedef struct LlmHandle LlmHandle;
+
+/**
+ * Callback invoked for each generated token. Receives:
+ *
+ * - `piece`: NUL-terminated UTF-8 string, the decoded token text.
+ *   Valid ONLY for the duration of this callback — copy it if you need
+ *   to keep it.
+ * - `user_data`: the opaque pointer passed to `llminference_complete_stream`.
+ *
+ * Return `true` to keep generating, `false` to stop early. Panics in
+ * the callback are caught and converted to "stop generation."
+ */
+typedef bool (*LlmTokenCallback)(const char *piece, void *user_data);
+
+/**
  * Load the model specified by `application.toml`.
  */
- int llminference_init(LlmHandle **out_handle);
+ int llminference_init(struct LlmHandle **out_handle);
 
 /**
  * Destroy a handle, releasing the inner model.
  */
- void llminference_destroy(LlmHandle *handle);
+ void llminference_destroy(struct LlmHandle *handle);
 
 /**
  * Run a single completion: prompt in, generated text out.
  */
 
-int llminference_complete(const LlmHandle *handle,
+int llminference_complete(const struct LlmHandle *handle,
                           const char *prompt,
                           uint32_t max_tokens,
                           float temperature,
@@ -38,7 +88,7 @@ int llminference_complete(const LlmHandle *handle,
  * Run a single completion with the model's chat template applied.
  */
 
-int llminference_complete_chat(const LlmHandle *handle,
+int llminference_complete_chat(const struct LlmHandle *handle,
                                const char *prompt,
                                uint32_t max_tokens,
                                float temperature,
@@ -48,7 +98,7 @@ int llminference_complete_chat(const LlmHandle *handle,
  * Streaming completion: calls `callback` for each generated token.
  */
 
-int llminference_complete_stream(const LlmHandle *handle,
+int llminference_complete_stream(const struct LlmHandle *handle,
                                  const char *prompt,
                                  uint32_t max_tokens,
                                  float temperature,
@@ -59,7 +109,7 @@ int llminference_complete_stream(const LlmHandle *handle,
  * Compute a mean-pooled embedding for the given input text.
  */
 
-int llminference_embed(const LlmHandle *handle,
+int llminference_embed(const struct LlmHandle *handle,
                        const char *text,
                        float **out_vec,
                        uintptr_t *out_dim);
@@ -68,7 +118,7 @@ int llminference_embed(const LlmHandle *handle,
  * Tokenize `text` and write the token ids to `*out_ids`.
  */
 
-int llminference_tokenize(const LlmHandle *handle,
+int llminference_tokenize(const struct LlmHandle *handle,
                           const char *text,
                           uint32_t **out_ids,
                           uintptr_t *out_len);
@@ -76,7 +126,10 @@ int llminference_tokenize(const LlmHandle *handle,
 /**
  * Return just the token count for `text`.
  */
- int llminference_token_count(const LlmHandle *handle, const char *text, uintptr_t *out_count);
+
+int llminference_token_count(const struct LlmHandle *handle,
+                             const char *text,
+                             uintptr_t *out_count);
 
 /**
  * Free a string returned by `llminference_complete` or `llminference_complete_chat`.

@@ -1,5 +1,5 @@
 use microinfer_model_api::{
-    BuilderError, CompleteInferenceModelRequest, CompleteInferenceModelResponse,
+    CompleteInferenceModelRequest, CompleteInferenceModelResponse,
     CompleteStreamInferenceModelRequest, CompleteStreamInferenceModelResponse,
     CompleteTurnMultimodalStreamInferenceModelRequest,
     CompleteTurnMultimodalStreamInferenceModelResponse, CompleteTurnStreamInferenceModelRequest,
@@ -9,10 +9,13 @@ use microinfer_model_api::{
     ModelError, ModelIdInferenceModelRequest, ModelIdInferenceModelResponse, ModelSvc,
 };
 
-struct StubModel;
+struct StubModel(&'static str);
 impl InferenceModel for StubModel {
     fn model_id(&self, _req: ModelIdInferenceModelRequest) -> Result<ModelIdInferenceModelResponse, ModelError> {
-        Ok(ModelIdInferenceModelResponse::new("stub".into()))
+        if self.0.is_empty() {
+            return Err(ModelError::Execution("empty id".into()));
+        }
+        Ok(ModelIdInferenceModelResponse::new(self.0.into()))
     }
     fn encode(&self, _req: EncodeInferenceModelRequest<'_>) -> Result<EncodeInferenceModelResponse, ModelError> {
         Ok(EncodeInferenceModelResponse::new(vec![]))
@@ -39,39 +42,32 @@ impl InferenceModel for StubModel {
 
 struct StubBuilder<M: InferenceModel>(M);
 impl<M: InferenceModel> ModelBuilder for StubBuilder<M> {
-    type InferenceModel = M;
-    type WithInferenceModel<M2: InferenceModel> = StubBuilder<M2>;
-    fn with_inference_model<M2: InferenceModel>(self, model: M2) -> Self::WithInferenceModel<M2> {
-        StubBuilder(model)
-    }
-    fn build(self) -> Result<impl ModelSvc, BuilderError> {
-        let _ = self.0;
-        Ok(StubSvc)
+    fn build(self) -> impl InferenceModel {
+        self.0
     }
 }
 
 struct StubSvc;
 impl ModelSvc for StubSvc {
-    fn builder<M: InferenceModel>(model: M) -> impl ModelBuilder<InferenceModel = M> {
+    fn builder<M: InferenceModel + 'static>(model: M) -> impl ModelBuilder {
         StubBuilder(model)
     }
 }
 
 #[test]
-fn test_with_inference_model_happy() { let _b = StubSvc::builder(StubModel).with_inference_model(StubModel); }
+fn test_builder_happy() {
+    let built = StubSvc::builder(StubModel("svc-m")).build();
+    assert_eq!(built.model_id(ModelIdInferenceModelRequest::new()).unwrap().id(), "svc-m");
+}
+
 #[test]
-fn test_with_inference_model_error() { let _b = StubSvc::builder(StubModel).with_inference_model(StubModel); }
+fn test_builder_error() {
+    let built = StubSvc::builder(StubModel("")).build();
+    assert!(built.model_id(ModelIdInferenceModelRequest::new()).is_err());
+}
+
 #[test]
-fn test_with_inference_model_edge() { let _b = StubSvc::builder(StubModel).with_inference_model(StubModel); }
-#[test]
-fn test_build_happy() { assert!(StubSvc::builder(StubModel).build().is_ok()); }
-#[test]
-fn test_build_error() { let _ = StubSvc::builder(StubModel); }
-#[test]
-fn test_build_edge() { assert!(StubSvc::builder(StubModel).build().is_ok()); }
-#[test]
-fn test_builder_happy() { let _ = StubSvc::builder(StubModel); }
-#[test]
-fn test_builder_error() { let _ = StubSvc::builder(StubModel); }
-#[test]
-fn test_builder_edge() { let _ = StubSvc::builder(StubModel); }
+fn test_builder_edge() {
+    let built = StubSvc::builder(StubModel("x")).build();
+    assert_eq!(built.model_id(ModelIdInferenceModelRequest::new()).unwrap().id().len(), 1);
+}

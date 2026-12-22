@@ -1,7 +1,7 @@
 //! Semaphore-backed `Throttle` implementation.
 
 use std::sync::Arc;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 
 use microinfer_throttle_api::Throttle;
 
@@ -22,10 +22,20 @@ impl From<usize> for SpiThrottle {
 }
 
 impl Throttle for SpiThrottle {
-    type Permit = OwnedSemaphorePermit;
+    fn try_acquire(&self) -> bool {
+        match self.semaphore.try_acquire() {
+            Ok(permit) => {
+                permit.forget();
+                true
+            }
+            Err(_) => false,
+        }
+    }
 
-    fn try_acquire(&self) -> Option<Self::Permit> {
-        Arc::clone(&self.semaphore).try_acquire_owned().ok()
+    fn release(&self) {
+        if self.semaphore.available_permits() < self.capacity {
+            self.semaphore.add_permits(1);
+        }
     }
 
     fn capacity(&self) -> usize {
