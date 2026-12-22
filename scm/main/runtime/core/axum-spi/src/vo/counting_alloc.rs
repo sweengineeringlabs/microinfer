@@ -8,6 +8,51 @@ static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 static DEALLOC_CALLS: AtomicU64 = AtomicU64::new(0);
 static DEALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// Size-bucket upper bounds (inclusive) for live allocation profiling:
+/// `[<=64B, 65B..1KB, 1KB..16KB, 16KB..256KB, 256KB..4MB, >4MB]`.
+pub const ALLOC_BUCKET_LABELS: [&str; 6] = [
+    "<=64B",
+    "65B..1KB",
+    "1KB..16KB",
+    "16KB..256KB",
+    "256KB..4MB",
+    ">4MB",
+];
+
+static BUCKET_CALLS: [AtomicU64; 6] = [
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+];
+static BUCKET_BYTES: [AtomicU64; 6] = [
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+];
+
+#[inline]
+fn bucket_index(size: usize) -> usize {
+    if size <= 64 {
+        0
+    } else if size <= 1024 {
+        1
+    } else if size <= 16 * 1024 {
+        2
+    } else if size <= 256 * 1024 {
+        3
+    } else if size <= 4 * 1024 * 1024 {
+        4
+    } else {
+        5
+    }
+}
+
 /// Counting wrapper around [`System`] for live heap-allocation telemetry in `GET /v1/bench`.
 pub struct CountingAlloc;
 
@@ -22,12 +67,28 @@ impl CountingAlloc {
         )
     }
 
+    /// Snapshot per-size-bucket `(calls, bytes)` matching [`ALLOC_BUCKET_LABELS`].
+    pub fn snapshot_buckets() -> [(u64, u64); 6] {
+        [
+            (BUCKET_CALLS[0].load(Ordering::Relaxed), BUCKET_BYTES[0].load(Ordering::Relaxed)),
+            (BUCKET_CALLS[1].load(Ordering::Relaxed), BUCKET_BYTES[1].load(Ordering::Relaxed)),
+            (BUCKET_CALLS[2].load(Ordering::Relaxed), BUCKET_BYTES[2].load(Ordering::Relaxed)),
+            (BUCKET_CALLS[3].load(Ordering::Relaxed), BUCKET_BYTES[3].load(Ordering::Relaxed)),
+            (BUCKET_CALLS[4].load(Ordering::Relaxed), BUCKET_BYTES[4].load(Ordering::Relaxed)),
+            (BUCKET_CALLS[5].load(Ordering::Relaxed), BUCKET_BYTES[5].load(Ordering::Relaxed)),
+        ]
+    }
+
     /// Reset all window allocation counters to zero.
     pub fn reset() {
         ALLOC_CALLS.store(0, Ordering::Relaxed);
         ALLOC_BYTES.store(0, Ordering::Relaxed);
         DEALLOC_CALLS.store(0, Ordering::Relaxed);
         DEALLOC_BYTES.store(0, Ordering::Relaxed);
+        for i in 0..6 {
+            BUCKET_CALLS[i].store(0, Ordering::Relaxed);
+            BUCKET_BYTES[i].store(0, Ordering::Relaxed);
+        }
     }
 }
 
@@ -36,8 +97,12 @@ unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
+            let sz = layout.size();
+            let b = bucket_index(sz);
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+            ALLOC_BYTES.fetch_add(sz as u64, Ordering::Relaxed);
+            BUCKET_CALLS[b].fetch_add(1, Ordering::Relaxed);
+            BUCKET_BYTES[b].fetch_add(sz as u64, Ordering::Relaxed);
         }
         ptr
     }
@@ -51,8 +116,12 @@ unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if !ptr.is_null() {
+            let sz = layout.size();
+            let b = bucket_index(sz);
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+            ALLOC_BYTES.fetch_add(sz as u64, Ordering::Relaxed);
+            BUCKET_CALLS[b].fetch_add(1, Ordering::Relaxed);
+            BUCKET_BYTES[b].fetch_add(sz as u64, Ordering::Relaxed);
         }
         ptr
     }
@@ -60,8 +129,11 @@ unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let out = unsafe { System.realloc(ptr, layout, new_size) };
         if !out.is_null() {
+            let b = bucket_index(new_size);
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
+            BUCKET_CALLS[b].fetch_add(1, Ordering::Relaxed);
+            BUCKET_BYTES[b].fetch_add(new_size as u64, Ordering::Relaxed);
             DEALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
             DEALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
         }
