@@ -85,24 +85,64 @@ impl HttpRouter {
         }))
     }
 
-    async fn handle_bench<M, T>(State(_state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
+    async fn handle_bench<M, T>(State(state): State<Arc<AppState<M, T>>>) -> Json<serde_json::Value>
     where
         M: InferenceModel,
         T: Throttle,
     {
-        Json(serde_json::json!({
-            "enabled": false,
-            "entries": []
-        }))
+        match state.bench_report() {
+            Some(report) => {
+                let mut entries: Vec<_> = report.entries().to_vec();
+                entries.sort_by(|a, b| b.total_ns().cmp(&a.total_ns()));
+                let total_calls: u64 = entries.iter().map(|e| e.calls()).sum();
+                let total_ns: u64 = entries.iter().map(|e| e.total_ns()).sum();
+                let total_waste_events: u64 = entries.iter().map(|e| e.waste_events()).sum();
+                let serialized: Vec<serde_json::Value> = entries
+                    .iter()
+                    .map(|e| {
+                        let calls = e.calls().max(1);
+                        serde_json::json!({
+                            "op_name": e.op_name(),
+                            "parallel": e.parallel(),
+                            "bandwidth_bound": e.bandwidth_bound(),
+                            "planned_threads": e.planned_threads(),
+                            "calls": e.calls(),
+                            "total_ms": (e.total_ns() as f64) / 1_000_000.0,
+                            "avg_us": (e.total_ns() as f64) / (calls as f64 * 1_000.0),
+                            "min_us": (e.min_ns() as f64) / 1_000.0,
+                            "max_us": (e.max_ns() as f64) / 1_000.0,
+                            "total_items": e.total_items(),
+                            "avg_workers": (e.total_workers_used() as f64) / (calls as f64),
+                            "waste_events": e.waste_events(),
+                        })
+                    })
+                    .collect();
+                Json(serde_json::json!({
+                    "enabled": true,
+                    "total_calls": total_calls,
+                    "total_ms": (total_ns as f64) / 1_000_000.0,
+                    "total_waste_events": total_waste_events,
+                    "entries": serialized
+                }))
+            }
+            None => Json(serde_json::json!({
+                "enabled": false,
+                "total_calls": 0,
+                "total_ms": 0.0,
+                "total_waste_events": 0,
+                "entries": []
+            })),
+        }
     }
 
     async fn handle_bench_reset<M, T>(
-        State(_state): State<Arc<AppState<M, T>>>,
+        State(state): State<Arc<AppState<M, T>>>,
     ) -> Json<serde_json::Value>
     where
         M: InferenceModel,
         T: Throttle,
     {
+        state.reset_bench();
         Json(serde_json::json!({ "reset": true }))
     }
 

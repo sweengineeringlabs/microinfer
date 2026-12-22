@@ -28,15 +28,15 @@ microinfer-runtime-api = { path = "../../api" }
 microinfer-thread-config-api = { path = "../../../thread_config/api" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
 synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.19.3" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-gguf-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-gguf-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-gguf-mmap-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-tokenizer-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-tokenizer-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-tokenizer-hf-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-tokenizer-bpe-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
-llmodel-tokenizer-std = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.2" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-gguf-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-gguf-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-gguf-mmap-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-tokenizer-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-tokenizer-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-tokenizer-hf-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-tokenizer-bpe-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
+llmodel-tokenizer-std = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.3" }
 num_cpus = "1.16"
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
