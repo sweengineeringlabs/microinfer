@@ -2,7 +2,13 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use llmodel_llmodel_lib::tokenizer::{BpeTokenizer, ByteTokenizer, GgufTokenizer, HFTokenizer};
+use llmodel_gguf_api::{GgufValue, ParseHeaderGgufArchiveRequest, ParseHeaderGgufArchiveResponse};
+use llmodel_gguf_handler::GgufArchiveHandler;
+use llmodel_gguf_mmap_spi::SpiGgufArchiveSvc;
+use llmodel_tokenizer_api::TokenizerSource;
+use llmodel_tokenizer_bpe_spi::SpiTokenizerSvc as BpeTokenizerSvc;
+use llmodel_tokenizer_hf_spi::SpiTokenizerSvc as HfTokenizerSvc;
+use llmodel_tokenizer_std::StdTokenizerSvc;
 
 use super::tokenizer_args::TokenizerArgs;
 use super::tokenizer_command::TokenizerCommand;
@@ -29,19 +35,81 @@ pub struct Backend {
 }
 
 impl Backend {
+    fn gguf_to_source(gguf: &ParseHeaderGgufArchiveResponse) -> Result<TokenizerSource> {
+        let tokens = match gguf.metadata().get("tokenizer.ggml.tokens") {
+            Some(GgufValue::Array(arr)) => arr
+                .iter()
+                .enumerate()
+                .map(|(i, v)| match v {
+                    GgufValue::String(s) => s.clone(),
+                    _ => format!("<unk_{i}>"),
+                })
+                .collect(),
+            _ => bail!("GGUF missing tokenizer.ggml.tokens array"),
+        };
+        let scores = match gguf.metadata().get("tokenizer.ggml.scores") {
+            Some(GgufValue::Array(arr)) => arr
+                .iter()
+                .map(|v| match v {
+                    GgufValue::F32(f) => *f,
+                    _ => f32::NEG_INFINITY,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let token_types = match gguf.metadata().get("tokenizer.ggml.token_type") {
+            Some(GgufValue::Array(arr)) => arr
+                .iter()
+                .map(|v| match v {
+                    GgufValue::I32(x) => *x,
+                    GgufValue::U32(x) => *x as i32,
+                    _ => 0,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let merges = match gguf.metadata().get("tokenizer.ggml.merges") {
+            Some(GgufValue::Array(arr)) => arr
+                .iter()
+                .filter_map(|v| match v {
+                    GgufValue::String(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let add_space_prefix = match gguf.metadata().get("tokenizer.ggml.add_space_prefix") {
+            Some(GgufValue::Bool(b)) => *b,
+            _ => true,
+        };
+        let is_gpt2_meta = match gguf.metadata().get("tokenizer.ggml.model") {
+            Some(GgufValue::String(s)) => s == "gpt2",
+            _ => false,
+        };
+        Ok(TokenizerSource::GgufMetadata {
+            tokens,
+            scores,
+            token_types,
+            merges,
+            add_space_prefix,
+            is_gpt2_meta,
+        })
+    }
+
     pub fn run(&self, command: &TokenizerCommand) -> Result<()> {
         if let Some(path) = &self.gguf {
             eprintln!("Loading GGUF tokenizer from {}", path.display());
-            let gguf_file = llmodel_llmodel_lib::gguf::GGUFFile::parse_header(path)
-                .with_context(|| format!("Failed to parse GGUF file: {}", path.display()))?;
-            let tok = GgufTokenizer::from_gguf(&gguf_file)
-                .with_context(|| "Failed to build GGUF tokenizer")?;
-            TokenizerArgs::execute(command, &tok)
+            let gguf = GgufArchiveHandler::parse_header::<SpiGgufArchiveSvc>(
+                ParseHeaderGgufArchiveRequest::new(path),
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))
+            .with_context(|| format!("Failed to parse GGUF file: {}", path.display()))?;
+            let src = Self::gguf_to_source(&gguf)?;
+            TokenizerArgs::execute::<StdTokenizerSvc>(command, src)
         } else if let Some(path) = &self.hf {
             eprintln!("Loading HuggingFace tokenizer from {}", path.display());
-            let tok = HFTokenizer::from_file(path)
-                .with_context(|| format!("Failed to load HF tokenizer: {}", path.display()))?;
-            TokenizerArgs::execute(command, &tok)
+            let src = TokenizerSource::HuggingFaceFile { path: path.clone() };
+            TokenizerArgs::execute::<HfTokenizerSvc>(command, src)
         } else if let Some(paths) = &self.bpe {
             let vocab = &paths[0];
             let merges = &paths[1];
@@ -50,16 +118,16 @@ impl Backend {
                 vocab.display(),
                 merges.display()
             );
-            let tok = BpeTokenizer::from_files(vocab, merges)
-                .with_context(|| "Failed to load BPE tokenizer")?;
-            TokenizerArgs::execute(command, &tok)
+            let src = TokenizerSource::BpeFiles {
+                vocab_path: vocab.clone(),
+                merges_path: merges.clone(),
+            };
+            TokenizerArgs::execute::<BpeTokenizerSvc>(command, src)
         } else if self.byte {
             eprintln!("Using byte-level tokenizer");
-            TokenizerArgs::execute(command, &ByteTokenizer)
+            TokenizerArgs::execute::<StdTokenizerSvc>(command, TokenizerSource::Byte)
         } else {
             bail!("No tokenizer backend specified");
         }
     }
 }
-
-

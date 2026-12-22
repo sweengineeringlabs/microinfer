@@ -12,12 +12,7 @@ microinfer-generation-api = { path = "../../../generation/api" }
 microinfer-generation-lib = { path = "../../../generation/core/lib" }
 microinfer-model-api = { path = "../../api" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
-llmodel-llmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmodel-llmodel-lib = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.19.3" }
-synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.19.3" }
-llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
-anyhow = "1"
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
 
 [package.metadata.arch]
 package_kind = "spi"

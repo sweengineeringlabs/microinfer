@@ -1,10 +1,7 @@
-use llmodel_llmodel_lib::layers::PoolingStrategy;
-use llmodel_llmodel_lib::kernel::{WorkloadBinding, WorkloadDispatcher};
-use synchronous_workload_pattern::{WorkloadExecutorBuilder, WorkloadExecutorSvc};
-use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
-use llmodel_llmodel_lib::loader::LoadedTokenizer;
-use llmodel_llmodel_lib::model::{LanguageModel, LlmModel, OptProfile};
-use llmodel_llmodel_lib::tokenizer::{Tokenizer, TokenizerResult};
+use llmodel_model_api::{
+    DecodeModelEngineRequest, EmbedModelEngineRequest, EmbedPooling, EncodeModelEngineRequest,
+    ModelEngine, OptProfile,
+};
 use microinfer_generation_api::{CompletionParams, ToolCallConstraint};
 use microinfer_generation_lib::{Generator, PrefixCacheEntry};
 use microinfer_model_api::{
@@ -19,66 +16,66 @@ use microinfer_model_api::{
     ModelIdInferenceModelResponse, PoolingMode,
 };
 use microinfer_prefix_cache_api::PrefixCache;
-use llmtensor_tensor_api::tensor_ops::{
-    FromVecTensorOpsRequest, TensorOps, ToVecTensorOpsRequest,
-};
 
-type LoadedParts<Ten> = (
-    LlmModel<Ten>,
-    LoadedTokenizer,
+type LoadedParts<E> = (
+    E,
     String,
+    usize,
+    usize,
     Option<String>,
     Option<u32>,
     Option<u32>,
     OptProfile,
 );
 
-/// Native Rust inference model implementation of [`InferenceModel`].
-pub struct SpiInferenceModel<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> {
-    model: LlmModel<Ten>,
-    tokenizer: Box<dyn Tokenizer + Send + Sync>,
+/// Native Rust inference model implementation of [`InferenceModel`] backed by [`ModelEngine`].
+pub struct SpiInferenceModel<E: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> {
+    engine: E,
     model_id: String,
+    vocab_size: usize,
+    max_seq_len: usize,
     chat_template: Option<String>,
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
     profile: OptProfile,
     prefix_cache: C,
-    workload_binding: WorkloadBinding,
 }
 
-impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> From<(LoadedParts<Ten>, C)> for SpiInferenceModel<Ten, C> {
-    fn from(((model, tokenizer, model_id, chat_template, eos_token_id, bos_token_id, profile), cache): (LoadedParts<Ten>, C)) -> Self {
-        let engine = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
-        let workload_binding = WorkloadDispatcher::bind_engine(engine);
+impl<E: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> From<(LoadedParts<E>, C)>
+    for SpiInferenceModel<E, C>
+{
+    fn from(
+        (
+            (engine, model_id, vocab_size, max_seq_len, chat_template, eos_token_id, bos_token_id, profile),
+            cache,
+        ): (LoadedParts<E>, C),
+    ) -> Self {
         Self {
-            model,
-            tokenizer: Box::new(tokenizer),
+            engine,
             model_id,
+            vocab_size,
+            max_seq_len,
             chat_template,
             eos_token_id,
             bos_token_id,
             profile,
             prefix_cache: cache,
-            workload_binding,
         }
     }
 }
 
-impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> SpiInferenceModel<Ten, C> {
-    fn with_workload_engine<R>(&self, f: impl FnOnce() -> R) -> R {
-        WorkloadDispatcher::with_binding(&self.workload_binding, f)
-    }
-    fn generator(&self) -> Generator<'_, Ten, LlmModel<Ten>, Self, C> {
+impl<E: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> SpiInferenceModel<E, C> {
+    fn generator(&self) -> Generator<'_, E, C> {
         let _ = self.profile;
         Generator::from_config(
-            &self.model,
-            self,
-            self.model.output_weight().clone(),
+            &self.engine,
+            self.vocab_size,
+            self.max_seq_len,
             0.0,
             self.eos_token_id,
             self.bos_token_id,
             self.chat_template.clone(),
-            Some(self.model.max_sequence_length()),
+            Some(self.max_seq_len),
             Some(self.prefix_cache.clone()),
         )
     }
@@ -102,25 +99,9 @@ impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> SpiInference
     }
 }
 
-impl<Ten: TensorOps, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> Tokenizer for SpiInferenceModel<Ten, C> {
-    fn encode(&self, text: &str) -> TokenizerResult<Vec<u32>> {
-        self.tokenizer.encode(text)
-    }
-
-    fn decode(&self, tokens: &[u32]) -> TokenizerResult<String> {
-        self.tokenizer.decode(tokens)
-    }
-
-    fn vocab_size(&self) -> usize {
-        self.tokenizer.vocab_size()
-    }
-
-    fn token_to_id(&self, token: &str) -> Option<u32> {
-        self.tokenizer.token_to_id(token)
-    }
-}
-
-impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + 'static> InferenceModel for SpiInferenceModel<Ten, C> {
+impl<E: ModelEngine + Sync + 'static, C: PrefixCache<PrefixCacheEntry> + Clone + 'static>
+    InferenceModel for SpiInferenceModel<E, C>
+{
     fn model_id(
         &self,
         _req: ModelIdInferenceModelRequest,
@@ -133,9 +114,11 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
         req: EncodeInferenceModelRequest<'_>,
     ) -> Result<EncodeInferenceModelResponse, ModelError> {
         let tokens = self
-            .tokenizer
-            .encode(req.text())
-            .map_err(|e| ModelError::Tokenizer(e.to_string()))?;
+            .engine
+            .encode(EncodeModelEngineRequest::new(req.text()))
+            .map_err(|e| ModelError::Tokenizer(e.to_string()))?
+            .token_ids()
+            .to_vec();
         Ok(EncodeInferenceModelResponse::new(tokens))
     }
 
@@ -144,9 +127,11 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
         req: DecodeInferenceModelRequest<'_>,
     ) -> Result<DecodeInferenceModelResponse, ModelError> {
         let text = self
-            .tokenizer
-            .decode(req.tokens())
-            .map_err(|e| ModelError::Tokenizer(e.to_string()))?;
+            .engine
+            .decode(DecodeModelEngineRequest::new(req.tokens()))
+            .map_err(|e| ModelError::Tokenizer(e.to_string()))?
+            .text()
+            .to_owned();
         Ok(DecodeInferenceModelResponse::new(text))
     }
 
@@ -154,32 +139,17 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
         &self,
         req: EmbedInferenceModelRequest<'_>,
     ) -> Result<EmbedInferenceModelResponse, ModelError> {
-        let strategy = match req.pooling() {
-            PoolingMode::Mean => PoolingStrategy::Mean,
-            PoolingMode::Cls => PoolingStrategy::Cls,
+        let pooling = match req.pooling() {
+            PoolingMode::Mean => EmbedPooling::Mean,
+            PoolingMode::Cls => EmbedPooling::Cls,
         };
-        let token_ids = req.token_ids();
-        let seq_len = token_ids.len();
-        let input_data: Vec<f32> = token_ids.iter().map(|&t| t as f32).collect();
-        let input_tensor = self
-            .model
-            .output_weight()
-            .from_vec(FromVecTensorOpsRequest::new(input_data, vec![1, seq_len]))
+        let out_vec = self
+            .engine
+            .embed(EmbedModelEngineRequest::new(req.token_ids(), pooling, false))
             .map_err(|e| ModelError::Execution(e.to_string()))?
-            .tensor()
-            .clone();
-        self.with_workload_engine(|| {
-            let out = self
-                .model
-                .embed(&input_tensor, strategy)
-                .map_err(|e| ModelError::Execution(e.to_string()))?;
-            let out_vec = out
-                .to_vec(ToVecTensorOpsRequest::new())
-                .map_err(|e| ModelError::Execution(e.to_string()))?
-                .values()
-                .to_vec();
-            Ok(EmbedInferenceModelResponse::new(out_vec))
-        })
+            .embedding()
+            .to_vec();
+        Ok(EmbedInferenceModelResponse::new(out_vec))
     }
 
     fn complete(
@@ -188,12 +158,10 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
     ) -> Result<CompleteInferenceModelResponse, ModelError> {
         let params = Self::to_params(req.config());
         let g = self.generator().configured(&params);
-        self.with_workload_engine(|| {
-            let text = g
-                .generate(req.prompt(), params.max_tokens())
-                .map_err(|e| ModelError::Execution(e.to_string()))?;
-            Ok(CompleteInferenceModelResponse::new(text))
-        })
+        let text = g
+            .generate(req.prompt(), params.max_tokens())
+            .map_err(|e| ModelError::Execution(e.to_string()))?;
+        Ok(CompleteInferenceModelResponse::new(text))
     }
 
     fn complete_stream(
@@ -203,12 +171,10 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
         let params = Self::to_params(req.config());
         let g = self.generator().configured(&params);
         let tx = req.token_tx();
-        self.with_workload_engine(|| {
-            let text = g
-                .generate_stream(req.prompt(), params.max_tokens(), |tok| tx.send(tok).is_ok())
-                .map_err(|e| ModelError::Execution(e.to_string()))?;
-            Ok(CompleteStreamInferenceModelResponse::new(text))
-        })
+        let text = g
+            .generate_stream(req.prompt(), params.max_tokens(), |tok| tx.send(tok).is_ok())
+            .map_err(|e| ModelError::Execution(e.to_string()))?;
+        Ok(CompleteStreamInferenceModelResponse::new(text))
     }
 
     fn complete_turn_stream(
@@ -218,14 +184,12 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
         let params = Self::to_params(req.config());
         let g = self.generator().configured(&params);
         let tx = req.token_tx();
-        self.with_workload_engine(|| {
-            let text = g
-                .generate_turn_stream(req.messages(), params.max_tokens(), |tok| {
-                    tx.send(tok).is_ok()
-                })
-                .map_err(|e| ModelError::Execution(e.to_string()))?;
-            Ok(CompleteTurnStreamInferenceModelResponse::new(text))
-        })
+        let text = g
+            .generate_turn_stream(req.messages(), params.max_tokens(), |tok| {
+                tx.send(tok).is_ok()
+            })
+            .map_err(|e| ModelError::Execution(e.to_string()))?;
+        Ok(CompleteTurnStreamInferenceModelResponse::new(text))
     }
 
     fn complete_turn_multimodal_stream(
@@ -236,17 +200,14 @@ impl<Ten: TensorOps + 'static, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone + '
         let g = self.generator().configured(&params);
         let tx = req.token_tx();
         let imgs: Vec<Vec<u8>> = req.images().iter().map(|s| s.to_vec()).collect();
-        self.with_workload_engine(|| {
-            let text = g
-                .generate_turn_multimodal_stream(
-                    req.messages(),
-                    &imgs,
-                    params.max_tokens(),
-                    |tok| tx.send(tok).is_ok(),
-                )
-                .map_err(|e| ModelError::Execution(e.to_string()))?;
-            Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(text))
-        })
+        let text = g
+            .generate_turn_multimodal_stream(
+                req.messages(),
+                &imgs,
+                params.max_tokens(),
+                |tok| tx.send(tok).is_ok(),
+            )
+            .map_err(|e| ModelError::Execution(e.to_string()))?;
+        Ok(CompleteTurnMultimodalStreamInferenceModelResponse::new(text))
     }
 }
-
