@@ -7,7 +7,7 @@ use llmodel_model_api::{
 };
 use llmodel_model_cpu_spi::SpiModelEngineSvc;
 use llmodel_model_handler::ModelEngineHandler;
-use synchronous_workload_pattern::{WorkloadExecutorBuilder, WorkloadExecutorSvc};
+use synchronous_workload_pattern::{WorkloadExecutor, WorkloadExecutorBuilder, WorkloadExecutorSvc};
 use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
 use microinfer_model_api::InferenceModel;
 use microinfer_model_spi::{ModelSourceKind, ModelSourceSpec, SpiInferenceModel};
@@ -18,15 +18,16 @@ pub struct ModelHandler;
 
 impl ModelHandler {
     /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF with a
-    /// bounded prefix cache of `prefix_cache_capacity` slots.
-    pub fn load_native_with_cache(
+    /// bounded prefix cache and a caller-supplied [`WorkloadExecutor`].
+    pub fn load_native_with_cache_and_workload<W: WorkloadExecutor + 'static>(
         source: ModelSourceKind,
         id: Option<&str>,
         path: Option<&str>,
         profile: OptProfile,
         merged_toml: &str,
         prefix_cache_capacity: usize,
-    ) -> Result<impl InferenceModel + use<>> {
+        workload: W,
+    ) -> Result<impl InferenceModel + use<W>> {
         let spec = ModelSourceSpec::new(source, id, path);
         let model_source = match spec.source() {
             ModelSourceKind::Safetensors => {
@@ -48,10 +49,9 @@ impl ModelHandler {
             }
         };
         let engine = SpiModelEngineSvc::builder().build();
-        let exec = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
         ModelEngineHandler::register_workload(
             &engine,
-            RegisterWorkloadModelEngineRequest::new(exec),
+            RegisterWorkloadModelEngineRequest::new(workload),
         )
         .map_err(|e| anyhow!("{e}"))?;
         let loaded = engine
@@ -70,6 +70,28 @@ impl ModelHandler {
         );
         let cache = PrefixCacheHandler::open_in_memory(prefix_cache_capacity);
         Ok(SpiInferenceModel::from((parts, cache)))
+    }
+
+    /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF with a
+    /// bounded prefix cache of `prefix_cache_capacity` slots.
+    pub fn load_native_with_cache(
+        source: ModelSourceKind,
+        id: Option<&str>,
+        path: Option<&str>,
+        profile: OptProfile,
+        merged_toml: &str,
+        prefix_cache_capacity: usize,
+    ) -> Result<impl InferenceModel + use<>> {
+        let exec = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+        Self::load_native_with_cache_and_workload(
+            source,
+            id,
+            path,
+            profile,
+            merged_toml,
+            prefix_cache_capacity,
+            exec,
+        )
     }
 
     /// Load a native Rust [`InferenceModel`] from SafeTensors or GGUF.
