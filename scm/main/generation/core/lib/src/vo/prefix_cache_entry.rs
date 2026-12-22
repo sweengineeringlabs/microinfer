@@ -1,23 +1,25 @@
-use llmodel_llmodel_lib::layers::{KVCache, RecurrentSnapshot};
-use llmtensor_tensor_api::tensor_ops::TensorOps;
+use llmodel_model_api::PrefixHandle;
 
-/// Cached KV + recurrent state from a previous turn for prefix reuse.
-pub struct PrefixCacheEntry<T: TensorOps> {
-    cache: KVCache<T>,
-    prompt_snapshot: Option<RecurrentSnapshot>,
+/// Cached KV + recurrent state snapshot handle from a previous turn for prefix reuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefixCacheEntry {
+    prefix: PrefixHandle,
+    token_len: usize,
 }
 
-impl<T: TensorOps> PrefixCacheEntry<T> {
-    /// Create a cached prefix entry from KV cache and optional recurrent snapshot.
-    pub fn new(cache: KVCache<T>, prompt_snapshot: Option<RecurrentSnapshot>) -> Self {
-        Self {
-            cache,
-            prompt_snapshot,
-        }
+impl PrefixCacheEntry {
+    /// Create a cached prefix entry from a model engine [`PrefixHandle`] and its token length.
+    pub fn new(prefix: PrefixHandle, token_len: usize) -> Self {
+        Self { prefix, token_len }
     }
 
-    /// Consume the entry into `(cache, prompt_snapshot)`.
-    pub fn into_parts(self) -> (KVCache<T>, Option<RecurrentSnapshot>) {
-        (self.cache, self.prompt_snapshot)
+    /// Return the opaque [`PrefixHandle`].
+    pub fn prefix(&self) -> PrefixHandle {
+        self.prefix
+    }
+
+    /// Return the number of tokens covered by this prefix snapshot.
+    pub fn token_len(&self) -> usize {
+        self.token_len
     }
 }

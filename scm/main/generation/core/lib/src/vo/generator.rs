@@ -1,25 +1,28 @@
 use std::time::Instant;
 
-use llmodel_llmodel_lib::layers::{KVCache, RecurrentSnapshot};
-use llmodel_llmodel_lib::model::{LanguageModel, NgramDrafter, TokenDrafter};
-use llmodel_llmodel_lib::tokenizer::Tokenizer;
-use llmtensor_tensor_api::tensor_ops::{
-    FromVecTensorOpsRequest, TensorOps, ToVecTensorOpsRequest,
+use llmodel_model_api::{
+    CloseSessionModelEngineRequest, CreateSessionModelEngineRequest, DecodeModelEngineRequest,
+    DraftNgramModelEngineRequest, EncodeModelEngineRequest, ForwardLogitsModelEngineRequest,
+    ForwardMultimodalModelEngineRequest, LookupTokenModelEngineRequest, ModelEngine,
+    RestorePrefixModelEngineRequest, SessionHandle, SnapshotPrefixModelEngineRequest,
+    TruncateSessionModelEngineRequest,
 };
 
 use microinfer_generation_api::{CompletionParams, GenerationError, GenerationResult, ToolCallConstraint};
 use microinfer_prefix_cache_api::{
     PrefixCache, StorePrefixCacheRequest, TakeLongestPrefixPrefixCacheRequest,
 };
+
 use super::{PrefixCacheEntry, SamplingBuffer, TemplateSegment};
-/// High-level generator combining a model, tokenizer, and sampling parameters.
+
+/// High-level generator combining a [`ModelEngine`] and sampling parameters.
 ///
-/// Supports greedy/sampling generation, streaming output, beam search, and
-/// chat template application.
-pub struct Generator<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> {
-    model: &'a M,
-    tokenizer: &'a T,
-    seed: Ten,
+/// Supports greedy/sampling generation, streaming output, multi-turn prefix caching,
+/// speculative N-gram decoding, multimodal vision+text prefill, and chat templates.
+pub struct Generator<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> {
+    engine: &'a M,
+    vocab_size: usize,
+    max_seq_len: usize,
     temperature: f32,
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
@@ -29,28 +32,23 @@ pub struct Generator<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, 
     chat_template: Option<String>,
     deadline: Option<Instant>,
     context_len_override: Option<usize>,
-    /// Use pre-allocated SamplingBuffer for top-p (default true).
-    /// When false, allocates fresh Vec each token (baseline path).
     use_buffered_sampling: bool,
-    /// Optional `(ngram_size, draft_k)` for greedy prompt-lookup speculative decoding.
     speculative_ngram: Option<(usize, usize)>,
-    /// Optional shared KV/SSM prefix cache across requests.
     prefix_cache: Option<C>,
-    /// Optional logit-level tool-call tag/closure guard.
     tool_constraint: Option<ToolCallConstraint>,
 }
 
-impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> Generator<'a, Ten, M, T, C> {
+impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clone> Generator<'a, M, C> {
     pub fn new(
-        model: &'a M,
-        tokenizer: &'a T,
-        seed: Ten,
+        engine: &'a M,
+        vocab_size: usize,
+        max_seq_len: usize,
         temperature: f32,
     ) -> Self {
         Self {
-            model,
-            tokenizer,
-            seed,
+            engine,
+            vocab_size,
+            max_seq_len,
             temperature,
             eos_token_id: None,
             bos_token_id: None,
@@ -70,9 +68,9 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
     /// Construct a generator with explicit initial configuration.
     #[allow(clippy::too_many_arguments)]
     pub fn from_config(
-        model: &'a M,
-        tokenizer: &'a T,
-        seed: Ten,
+        engine: &'a M,
+        vocab_size: usize,
+        max_seq_len: usize,
         temperature: f32,
         eos_token_id: Option<u32>,
         bos_token_id: Option<u32>,
@@ -81,9 +79,9 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         prefix_cache: Option<C>,
     ) -> Self {
         Self {
-            model,
-            tokenizer,
-            seed,
+            engine,
+            vocab_size,
+            max_seq_len,
             temperature,
             eos_token_id,
             bos_token_id,
@@ -103,9 +101,9 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
     /// Return a copy configured with per-request [CompletionParams].
     pub fn configured(&self, params: &CompletionParams) -> Self {
         Self {
-            model: self.model,
-            tokenizer: self.tokenizer,
-            seed: self.seed.clone(),
+            engine: self.engine,
+            vocab_size: self.vocab_size,
+            max_seq_len: self.max_seq_len,
             temperature: params.temperature(),
             eos_token_id: self.eos_token_id,
             bos_token_id: self.bos_token_id,
@@ -122,11 +120,55 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         }
     }
 
+    fn encode_text(&self, text: &str) -> GenerationResult<Vec<u32>> {
+        self.engine
+            .encode(EncodeModelEngineRequest::new(text))
+            .map(|r| r.token_ids().to_vec())
+            .map_err(|e| GenerationError::Backend(Box::new(e)))
+    }
+
+    fn decode_tokens(&self, tokens: &[u32]) -> GenerationResult<String> {
+        self.engine
+            .decode(DecodeModelEngineRequest::new(tokens))
+            .map(|r| r.text().to_owned())
+            .map_err(|e| GenerationError::Backend(Box::new(e)))
+    }
+
+    fn lookup_token(&self, token: &str) -> Option<u32> {
+        self.engine
+            .lookup_token(LookupTokenModelEngineRequest::new(token))
+            .ok()
+            .and_then(|r| r.token_id())
+    }
+
+    fn effective_max_seq(&self) -> usize {
+        match self.context_len_override {
+            Some(n) => n.min(self.max_seq_len),
+            None => self.max_seq_len,
+        }
+    }
+
+    fn create_session(&self, batch_size: usize) -> GenerationResult<SessionHandle> {
+        self.engine
+            .create_session(CreateSessionModelEngineRequest::new(
+                self.effective_max_seq(),
+                batch_size,
+            ))
+            .map(|r| r.session())
+            .map_err(|e| GenerationError::Backend(Box::new(e)))
+    }
+
+    fn close_session(&self, session: SessionHandle) {
+        let _ = self
+            .engine
+            .close_session(CloseSessionModelEngineRequest::new(session));
+    }
+
     /// Encode a prompt, applying the chat template if configured.
     fn encode_prompt(&self, prompt: &str) -> GenerationResult<Vec<u32>> {
         let template = match self.chat_template {
             Some(ref tmpl) => tmpl,
-            None => return self.tokenizer.encode(prompt).map_err(|e| GenerationError::Backend(Box::new(e))),
+            None => return self.encode_text(prompt),
         };
 
         let segments = Self::build_template_segments(prompt, template);
@@ -137,7 +179,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         for seg in &segments {
             match seg {
                 TemplateSegment::Special(tok) => {
-                    if let Some(id) = self.tokenizer.token_to_id(tok) {
+                    if let Some(id) = self.lookup_token(tok) {
                         token_ids.push(id);
                     } else {
                         all_resolved = false;
@@ -149,7 +191,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
                 }
                 TemplateSegment::Text(text) => {
                     if !text.is_empty() {
-                        let ids = self.tokenizer.encode(text).map_err(|e| GenerationError::Backend(Box::new(e)))?;
+                        let ids = self.encode_text(text)?;
                         token_ids.extend(ids);
                     }
                 }
@@ -160,7 +202,6 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             return Ok(token_ids);
         }
 
-        // Fallback: encode as a single formatted string
         let formatted: String = segments
             .iter()
             .map(|seg| match seg {
@@ -169,20 +210,22 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
                 TemplateSegment::Text(t) => t.as_str(),
             })
             .collect();
-        self.tokenizer.encode(&formatted).map_err(|e| GenerationError::Backend(Box::new(e)))
+        self.encode_text(&formatted)
     }
 
-    /// Full sampling pipeline: rep_penalty → temperature → top_k → top_p → categorical/argmax.
-    ///
-    /// When `use_buffered_sampling` is true (default), reuses the pre-allocated
-    /// `SamplingBuffer` to avoid per-token heap allocations.
-    /// When false, allocates fresh each call (baseline path).
-    fn sample_token(&self, logits: &[f32], past_tokens: &[u32], buf_logits: &mut Vec<f32>, sort_buf: &mut Vec<(f32, usize)>) -> u32 {
+    /// Full sampling pipeline: rep_penalty -> temperature -> top_k -> top_p -> categorical/argmax.
+    fn sample_token(
+        &self,
+        logits: &[f32],
+        past_tokens: &[u32],
+        buf_logits: &mut Vec<f32>,
+        sort_buf: &mut Vec<(f32, usize)>,
+    ) -> u32 {
         if self.temperature < 1e-7 {
             return SamplingBuffer::argmax(logits);
         }
 
-        if self.use_buffered_sampling {            
+        if self.use_buffered_sampling {
             buf_logits.clear();
             buf_logits.extend_from_slice(logits);
             if let Some(penalty) = self.repetition_penalty {
@@ -200,113 +243,83 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             let mut rng = rand::thread_rng();
             SamplingBuffer::sample_categorical(buf_logits, &mut rng)
         } else {
-            // Allocating baseline path
             let mut logits_copy = logits.to_vec();
-
             if let Some(penalty) = self.repetition_penalty {
                 SamplingBuffer::apply_repetition_penalty(&mut logits_copy, past_tokens, penalty);
             }
-
             for v in logits_copy.iter_mut() {
                 *v /= self.temperature;
             }
-
             if let Some(k) = self.top_k {
                 SamplingBuffer::apply_top_k(&mut logits_copy, k);
             }
-
             if let Some(p) = self.top_p {
                 SamplingBuffer::apply_top_p(&mut logits_copy, p);
             }
-
             let mut rng = rand::thread_rng();
             SamplingBuffer::sample_categorical(&logits_copy, &mut rng)
         }
     }
 
-    fn make_cache(&self) -> GenerationResult<KVCache<Ten>> {
-        let max_seq = self.model.max_sequence_length();
-        let effective = match self.context_len_override {
-            Some(n) => n.min(max_seq),
-            None => max_seq,
-        };
-        self.model
-            .build_kv_cache(&self.seed, effective)
-            .map_err(|e| GenerationError::Backend(Box::new(e)))
-    }
-
-    fn prefill(&self, tokens: &[u32], cache: &mut KVCache<Ten>) -> GenerationResult<Vec<f32>> {
-        let seq_len = tokens.len();
-        let input_data: Vec<f32> = tokens.iter().map(|&t| t as f32).collect();
-        let input = self
-            .seed
-            .from_vec(FromVecTensorOpsRequest::new(input_data, vec![1, seq_len]))
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?
-            .tensor()
-            .clone();
-
-        let logits = self.model.forward_last_logits_with_cache(&input, cache).map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        cache.advance(seq_len);
-
-        let logits_resp = logits
-            .to_vec(ToVecTensorOpsRequest::new())
+    fn prefill(&self, tokens: &[u32], session: SessionHandle) -> GenerationResult<(Vec<f32>, usize)> {
+        let resp = self
+            .engine
+            .forward_logits(ForwardLogitsModelEngineRequest::new(
+                tokens,
+                1,
+                Some(session),
+                true,
+            ))
             .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        let logits_data = logits_resp.values();
-        let vocab_size = self.model.vocab_size();
-        let start = logits_data.len().saturating_sub(vocab_size);
-        Ok(logits_data[start..start + vocab_size].to_vec())
+        let logits_data = resp.logits();
+        let start = logits_data.len().saturating_sub(self.vocab_size);
+        Ok((logits_data[start..].to_vec(), resp.cache_len()))
     }
 
-    fn decode_step(&self, token: u32, cache: &mut KVCache<Ten>) -> GenerationResult<Vec<f32>> {
-        let input = self
-            .seed
-            .from_vec(FromVecTensorOpsRequest::new(vec![token as f32], vec![1, 1]))
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?
-            .tensor()
-            .clone();
-
-        let logits = self.model.forward_with_cache(&input, cache).map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        cache.advance(1);
-
-        Ok(logits
-            .to_vec(ToVecTensorOpsRequest::new())
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?
-            .values()
-            .to_vec())
+    fn decode_step(&self, token: u32, session: SessionHandle) -> GenerationResult<(Vec<f32>, usize)> {
+        let resp = self
+            .engine
+            .forward_logits(ForwardLogitsModelEngineRequest::new(
+                &[token],
+                1,
+                Some(session),
+                false,
+            ))
+            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+        Ok((resp.logits().to_vec(), resp.cache_len()))
     }
 
-    /// Validate sampling parameters before generation.
     fn validate_params(&self) -> GenerationResult<()> {
         if self.temperature < 0.0 {
-            return Err(GenerationError::Generation(
-                format!("temperature must be >= 0.0, got {}", self.temperature),
-            ));
+            return Err(GenerationError::Generation(format!(
+                "temperature must be >= 0.0, got {}",
+                self.temperature
+            )));
         }
         if let Some(k) = self.top_k {
             if k == 0 {
-                return Err(GenerationError::Generation(
-                    "top_k must be > 0".into(),
-                ));
+                return Err(GenerationError::Generation("top_k must be > 0".into()));
             }
         }
         if let Some(p) = self.top_p {
             if p <= 0.0 || p > 1.0 {
-                return Err(GenerationError::Generation(
-                    format!("top_p must be in (0.0, 1.0], got {}", p),
-                ));
+                return Err(GenerationError::Generation(format!(
+                    "top_p must be in (0.0, 1.0], got {}",
+                    p
+                )));
             }
         }
         if let Some(rp) = self.repetition_penalty {
             if rp <= 0.0 {
-                return Err(GenerationError::Generation(
-                    format!("repetition_penalty must be > 0.0, got {}", rp),
-                ));
+                return Err(GenerationError::Generation(format!(
+                    "repetition_penalty must be > 0.0, got {}",
+                    rp
+                )));
             }
         }
         Ok(())
     }
 
-    /// Check if the generation deadline has been exceeded.
     fn check_deadline(&self) -> GenerationResult<()> {
         if let Some(deadline) = self.deadline {
             if Instant::now() >= deadline {
@@ -325,26 +338,36 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         if let Some(bos) = self.bos_token_id {
             tokens.insert(0, bos);
         }
-        let mut cache = self.make_cache()?;
-        let v = self.model.vocab_size();
-        let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
-        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
+        let session = self.create_session(1)?;
+        let res = self.run_generate(&mut tokens, max_tokens, session);
+        self.close_session(session);
+        res
+    }
+
+    fn run_generate(
+        &self,
+        tokens: &mut Vec<u32>,
+        max_tokens: usize,
+        session: SessionHandle,
+    ) -> GenerationResult<String> {
+        let mut buf_logits: Vec<f32> = Vec::with_capacity(self.vocab_size);
+        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(self.vocab_size);
 
         let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-        let last_logits = self.prefill(&tokens, &mut cache)?;
+        let (last_logits, mut cache_len) = self.prefill(tokens, session)?;
         if let Some(t) = _t_prefill {
             log::debug!("[perf] generator::prefill tokens={} {:.3}ms", tokens.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
 
         let _t_sample = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-        let mut next_token = self.sample_token(&last_logits, &tokens, &mut buf_logits, &mut sort_buf);
+        let mut next_token = self.sample_token(&last_logits, tokens, &mut buf_logits, &mut sort_buf);
         if let Some(t) = _t_sample {
             log::debug!("[perf] generator::sample {:.3}ms", t.elapsed().as_secs_f64() * 1000.0);
         }
 
         if let Some(eos) = self.eos_token_id {
             if next_token == eos {
-                return self.tokenizer.decode(&tokens).map_err(|e| GenerationError::Backend(Box::new(e)));
+                return self.decode_tokens(tokens);
             }
         }
         tokens.push(next_token);
@@ -352,14 +375,15 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         if let Some((ngram_size, draft_k)) = self.speculative_ngram {
             if self.temperature < 1e-7 && self.repetition_penalty.is_none() && max_tokens > 1 {
                 self.decode_speculative_greedy(
-                    &mut tokens,
+                    tokens,
                     next_token,
                     max_tokens,
                     ngram_size,
                     draft_k,
-                    &mut cache,
+                    session,
+                    cache_len,
                 )?;
-                return self.tokenizer.decode(&tokens).map_err(|e| GenerationError::Backend(Box::new(e)));
+                return self.decode_tokens(tokens);
             }
         }
 
@@ -368,16 +392,20 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             let _t_step = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
 
             let _t_model = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-            let logits = self.decode_step(next_token, &mut cache)?;
+            let (logits, new_len) = self.decode_step(next_token, session)?;
+            cache_len = new_len;
+            let _ = cache_len;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(&logits, &tokens, &mut buf_logits, &mut sort_buf);
+            next_token = self.sample_token(&logits, tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
-                log::debug!("[perf] generator::decode_step token={} model={:.3}ms sample={:.3}ms total={:.3}ms",
-                    tokens.len(), model_ms, sample_ms, t.elapsed().as_secs_f64() * 1000.0);
+                log::debug!(
+                    "[perf] generator::decode_step token={} model={:.3}ms sample={:.3}ms total={:.3}ms",
+                    tokens.len(), model_ms, sample_ms, t.elapsed().as_secs_f64() * 1000.0
+                );
             }
 
             if let Some(eos) = self.eos_token_id {
@@ -388,7 +416,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             tokens.push(next_token);
         }
 
-        self.tokenizer.decode(&tokens).map_err(|e| GenerationError::Backend(Box::new(e)))
+        self.decode_tokens(tokens)
     }
 
     /// Generate with a streaming callback. The callback receives each new token ID
@@ -397,38 +425,49 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         &self,
         prompt: &str,
         max_tokens: usize,
-        mut callback: F,
+        callback: F,
     ) -> GenerationResult<String> {
         self.validate_params()?;
         let mut tokens = self.encode_prompt(prompt)?;
         if let Some(bos) = self.bos_token_id {
             tokens.insert(0, bos);
         }
-        let mut cache = self.make_cache()?;
-        let v = self.model.vocab_size();
-        let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
-        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
+        let session = self.create_session(1)?;
+        let res = self.run_generate_stream(&mut tokens, max_tokens, session, callback);
+        self.close_session(session);
+        res
+    }
+
+    fn run_generate_stream<F: FnMut(u32) -> bool>(
+        &self,
+        tokens: &mut Vec<u32>,
+        max_tokens: usize,
+        session: SessionHandle,
+        mut callback: F,
+    ) -> GenerationResult<String> {
+        let mut buf_logits: Vec<f32> = Vec::with_capacity(self.vocab_size);
+        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(self.vocab_size);
 
         let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-        let last_logits = self.prefill(&tokens, &mut cache)?;
+        let (last_logits, _) = self.prefill(tokens, session)?;
         if let Some(t) = _t_prefill {
             log::debug!("[perf] generator::prefill tokens={} {:.3}ms", tokens.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
 
         let _t_sample = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-        let mut next_token = self.sample_token(&last_logits, &tokens, &mut buf_logits, &mut sort_buf);
+        let mut next_token = self.sample_token(&last_logits, tokens, &mut buf_logits, &mut sort_buf);
         if let Some(t) = _t_sample {
             log::debug!("[perf] generator::sample {:.3}ms", t.elapsed().as_secs_f64() * 1000.0);
         }
 
         if let Some(eos) = self.eos_token_id {
             if next_token == eos {
-                return self.tokenizer.decode(&tokens).map_err(|e| GenerationError::Backend(Box::new(e)));
+                return self.decode_tokens(tokens);
             }
         }
         tokens.push(next_token);
         if !callback(next_token) {
-            return self.tokenizer.decode(&tokens).map_err(|e| GenerationError::Backend(Box::new(e)));
+            return self.decode_tokens(tokens);
         }
 
         for _ in 1..max_tokens {
@@ -436,16 +475,18 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             let _t_step = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
 
             let _t_model = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-            let logits = self.decode_step(next_token, &mut cache)?;
+            let (logits, _) = self.decode_step(next_token, session)?;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(&logits, &tokens, &mut buf_logits, &mut sort_buf);
+            next_token = self.sample_token(&logits, tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
-                log::debug!("[perf] generator::decode_step token={} model={:.3}ms sample={:.3}ms total={:.3}ms",
-                    tokens.len(), model_ms, sample_ms, t.elapsed().as_secs_f64() * 1000.0);
+                log::debug!(
+                    "[perf] generator::decode_step token={} model={:.3}ms sample={:.3}ms total={:.3}ms",
+                    tokens.len(), model_ms, sample_ms, t.elapsed().as_secs_f64() * 1000.0
+                );
             }
 
             if let Some(eos) = self.eos_token_id {
@@ -459,127 +500,11 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             }
         }
 
-        self.tokenizer.decode(&tokens).map_err(|e| GenerationError::Backend(Box::new(e)))
-    }
-
-    /// Beam search generation. Maintains `beam_width` candidate sequences
-    /// and returns the highest-scoring completed sequence.
-    #[cfg(test)]
-    pub fn generate_beam(
-        &self,
-        prompt: &str,
-        max_tokens: usize,
-        beam_width: usize,
-    ) -> GenerationResult<String> {
-        self.validate_params()?;
-        let prompt_tokens = self
-            .tokenizer
-            .encode(prompt)
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        let mut cache = self.make_cache()?;
-
-        let logits = self.prefill(&prompt_tokens, &mut cache)?;
-        let log_probs = SamplingBuffer::compute_log_probs(&logits);
-
-        let top_tokens = SamplingBuffer::top_n_indices(&log_probs, beam_width);
-        let mut beams: Vec<BeamHypothesis<Ten>> = Vec::with_capacity(beam_width);
-
-        for &tok_idx in &top_tokens {
-            let mut tokens = prompt_tokens.clone();
-            tokens.push(tok_idx as u32);
-
-            let beam_cache = cache
-                .deep_clone()
-                .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-            let finished = self
-                .eos_token_id
-                .is_some_and(|eos| tok_idx as u32 == eos);
-
-            beams.push(BeamHypothesis {
-                tokens,
-                log_prob: log_probs[tok_idx],
-                cache: beam_cache,
-                finished,
-            });
-        }
-
-        for _ in 1..max_tokens {
-            self.check_deadline()?;
-            if beams.iter().all(|b| b.finished) {
-                break;
-            }
-
-            let mut candidates: Vec<BeamHypothesis<Ten>> = Vec::new();
-
-            for beam in beams.into_iter() {
-                if beam.finished {
-                    candidates.push(beam);
-                    continue;
-                }
-
-                let last_token = *beam.tokens.last().ok_or_else(|| {
-                    GenerationError::Generation(
-                        "beam search: empty token sequence".into(),
-                    )
-                })?;
-                let mut beam_cache = beam.cache;
-                let logits = self.decode_step(last_token, &mut beam_cache)?;
-                let lp = SamplingBuffer::compute_log_probs(&logits);
-
-                let top = SamplingBuffer::top_n_indices(&lp, beam_width);
-                for &tok_idx in &top {
-                    let mut new_tokens = beam.tokens.clone();
-                    new_tokens.push(tok_idx as u32);
-
-                    let new_cache = beam_cache
-                        .deep_clone()
-                        .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-                    let finished = self
-                        .eos_token_id
-                        .is_some_and(|eos| tok_idx as u32 == eos);
-
-                    candidates.push(BeamHypothesis {
-                        tokens: new_tokens,
-                        log_prob: beam.log_prob + lp[tok_idx],
-                        cache: new_cache,
-                        finished,
-                    });
-                }
-            }
-
-            candidates.sort_unstable_by(|a, b| b.log_prob.total_cmp(&a.log_prob));
-            candidates.truncate(beam_width);
-            beams = candidates;
-        }
-
-        beams.sort_unstable_by(|a, b| b.log_prob.total_cmp(&a.log_prob));
-        let best = beams.first().ok_or_else(|| {
-            GenerationError::Generation(
-                "beam search: no candidate beams produced".into(),
-            )
-        })?;
-        self.tokenizer
-            .decode(&best.tokens)
-            .map_err(|e| GenerationError::Backend(Box::new(e)))
-    }
-
-    /// Generate completions for multiple prompts sequentially.
-    #[cfg(test)]
-    pub fn generate_batch(
-        &self,
-        prompts: &[&str],
-        max_tokens: usize,
-    ) -> GenerationResult<Vec<String>> {
-        prompts
-            .iter()
-            .map(|prompt| self.generate(prompt, max_tokens))
-            .collect()
+        self.decode_tokens(tokens)
     }
 
     /// Greedy prompt-lookup n-gram speculative decode loop.
-    ///
-    /// Invariant at each iteration: `tokens` ends with `next_token`, and
-    /// `cache.current_len == tokens.len() - 1` (`next_token` is not yet in `cache`).
+    #[allow(clippy::too_many_arguments)]
     fn decode_speculative_greedy(
         &self,
         tokens: &mut Vec<u32>,
@@ -587,29 +512,31 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         max_tokens: usize,
         ngram_size: usize,
         draft_k: usize,
-        cache: &mut KVCache<Ten>,
+        session: SessionHandle,
+        mut cache_len: usize,
     ) -> GenerationResult<()> {
-        let mut drafter = NgramDrafter::new(ngram_size);
-        let vocab_size = self.model.vocab_size();
-        let max_seq = self
-            .context_len_override
-            .map(|n| n.min(self.model.max_sequence_length()))
-            .unwrap_or_else(|| self.model.max_sequence_length());
+        let vocab_size = self.vocab_size;
+        let max_seq = self.effective_max_seq();
         let mut generated = 1usize;
 
         while generated < max_tokens {
             self.check_deadline()?;
             let remaining = max_tokens - generated;
-            let room = max_seq.saturating_sub(cache.current_len() + 1);
+            let room = max_seq.saturating_sub(cache_len + 1);
             let k_cap = draft_k.min(remaining.saturating_sub(1)).min(room);
             let draft = if k_cap > 0 {
-                drafter.draft(tokens, k_cap).map_err(|e| GenerationError::Backend(Box::new(e)))?
+                self.engine
+                    .draft_ngram(DraftNgramModelEngineRequest::new(tokens, ngram_size, k_cap))
+                    .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                    .draft_tokens()
+                    .to_vec()
             } else {
                 Vec::new()
             };
 
             if draft.is_empty() {
-                let logits = self.decode_step(next_token, cache)?;
+                let (logits, new_len) = self.decode_step(next_token, session)?;
+                cache_len = new_len;
                 next_token = SamplingBuffer::argmax(&logits);
                 if self.eos_token_id == Some(next_token) {
                     break;
@@ -620,45 +547,64 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             }
 
             let m = draft.len();
-            let base_cache_len = cache.current_len();
+            let base_cache_len = cache_len;
             let mut batch_ids = Vec::with_capacity(1 + m);
-            batch_ids.push(next_token as f32);
-            for &d in &draft {
-                batch_ids.push(d as f32);
-            }
-            let input = self
-                .seed
-                .from_vec(FromVecTensorOpsRequest::new(batch_ids, vec![1, 1 + m]))
-                .map_err(|e| GenerationError::Backend(Box::new(e)))?
-                .tensor()
-                .clone();
-            let logits = self.model.forward_with_cache(&input, cache).map_err(|e| GenerationError::Backend(Box::new(e)))?;
-            cache.advance(1 + m);
-            let logits_resp = logits
-                .to_vec(ToVecTensorOpsRequest::new())
+            batch_ids.push(next_token);
+            batch_ids.extend_from_slice(&draft);
+
+            let resp = self
+                .engine
+                .forward_logits(ForwardLogitsModelEngineRequest::new(
+                    &batch_ids,
+                    1,
+                    Some(session),
+                    false,
+                ))
                 .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-            let logits_data = logits_resp.values();
+            cache_len = resp.cache_len();
+            let logits_data = resp.logits();
 
             let mut rejected = false;
             let mut hit_eos = false;
-            for i in 0..m {
+            for (i, &drafted) in draft.iter().enumerate() {
                 let slice = &logits_data[i * vocab_size..(i + 1) * vocab_size];
                 let pred = SamplingBuffer::argmax(slice);
-                if pred == draft[i] {
+                if pred == drafted {
                     if self.eos_token_id == Some(pred) {
-                        cache.truncate(base_cache_len + 1 + i);
+                        cache_len = self
+                            .engine
+                            .truncate_session(TruncateSessionModelEngineRequest::new(
+                                session,
+                                base_cache_len + 1 + i,
+                            ))
+                            .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                            .current_len();
                         hit_eos = true;
                         break;
                     }
                     tokens.push(pred);
                     generated += 1;
                     if generated >= max_tokens {
-                        cache.truncate(base_cache_len + 1 + i);
+                        cache_len = self
+                            .engine
+                            .truncate_session(TruncateSessionModelEngineRequest::new(
+                                session,
+                                base_cache_len + 1 + i,
+                            ))
+                            .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                            .current_len();
                         hit_eos = true;
                         break;
                     }
                 } else {
-                    cache.truncate(base_cache_len + 1 + i);
+                    cache_len = self
+                        .engine
+                        .truncate_session(TruncateSessionModelEngineRequest::new(
+                            session,
+                            base_cache_len + 1 + i,
+                        ))
+                        .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                        .current_len();
                     if self.eos_token_id == Some(pred) {
                         hit_eos = true;
                         break;
@@ -690,166 +636,17 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         Ok(())
     }
 
-    /// Generate greedy completions for multiple prompts using continuous batched
-    /// decoding (`KVCache::new_batched` + `[B, 1]` decode steps).
-    ///
-    /// Prompts are grouped by encoded token length so equal-length requests share
-    /// weight reads in a single batched forward pass while preserving output order.
-    /// Non-greedy calls (`temperature >= 1e-7`) fall back to `generate_batch`.
-    #[cfg(test)]
-    pub fn generate_batch_continuous(
-        &self,
-        prompts: &[&str],
-        max_tokens: usize,
-    ) -> GenerationResult<Vec<String>> {
-        self.validate_params()?;
-        if prompts.is_empty() {
-            return Ok(Vec::new());
-        }
-        if self.temperature >= 1e-7 || prompts.len() == 1 {
-            return self.generate_batch(prompts, max_tokens);
-        }
-
-        // Encode all prompts and group original indices by encoded prompt length.
-        let mut encoded: Vec<Vec<u32>> = Vec::with_capacity(prompts.len());
-        let mut by_len: std::collections::BTreeMap<usize, Vec<usize>> =
-            std::collections::BTreeMap::new();
-        for (idx, prompt) in prompts.iter().enumerate() {
-            let mut toks = self.encode_prompt(prompt)?;
-            if let Some(bos) = self.bos_token_id {
-                toks.insert(0, bos);
-            }
-            by_len.entry(toks.len()).or_default().push(idx);
-            encoded.push(toks);
-        }
-
-        let max_seq = self
-            .context_len_override
-            .map(|n| n.min(self.model.max_sequence_length()))
-            .unwrap_or_else(|| self.model.max_sequence_length());
-        let vocab_size = self.model.vocab_size();
-        let mut results: Vec<Option<String>> = vec![None; prompts.len()];
-
-        for (prompt_len, indices) in by_len {
-            if indices.len() == 1 || prompt_len == 0 {
-                for idx in indices {
-                    results[idx] = Some(self.generate(prompts[idx], max_tokens)?);
-                }
-                continue;
-            }
-
-            let b = indices.len();
-            let mut cache = KVCache::new_batched(
-                &self.seed,
-                self.model.num_layers(),
-                max_seq,
-                self.model.head_dim(),
-                self.model.num_kv_heads(),
-                b,
-            )
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-
-            // Batched prefill: [B, prompt_len]
-            let mut prefill_data = Vec::with_capacity(b * prompt_len);
-            for &idx in &indices {
-                for &t in &encoded[idx] {
-                    prefill_data.push(t as f32);
-                }
-            }
-            let prefill_t = self
-                .seed
-                .from_vec(FromVecTensorOpsRequest::new(prefill_data, vec![b, prompt_len]))
-                .map_err(|e| GenerationError::Backend(Box::new(e)))?
-                .tensor()
-                .clone();
-            let logits = self
-                .model
-                .forward_with_cache(&prefill_t, &mut cache)
-                .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-            cache.advance(prompt_len);
-            let logits_resp = logits
-                .to_vec(ToVecTensorOpsRequest::new())
-                .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-            let logits_data = logits_resp.values();
-
-            let mut seqs: Vec<Vec<u32>> = indices.iter().map(|&i| encoded[i].clone()).collect();
-            let mut finished = vec![max_tokens == 0; b];
-            let mut last_tokens = vec![0u32; b];
-
-            for slot in 0..b {
-                if !finished[slot] {
-                    let start = (slot * prompt_len + (prompt_len - 1)) * vocab_size;
-                    let tok = SamplingBuffer::argmax(&logits_data[start..start + vocab_size]);
-                    if self.eos_token_id == Some(tok) {
-                        finished[slot] = true;
-                    } else {
-                        seqs[slot].push(tok);
-                        last_tokens[slot] = tok;
-                    }
-                }
-            }
-
-            for _ in 1..max_tokens {
-                self.check_deadline()?;
-                if finished.iter().all(|&f| f) || cache.current_len() >= max_seq {
-                    break;
-                }
-                let step_data: Vec<f32> = last_tokens.iter().map(|&t| t as f32).collect();
-                let step_t = self
-                    .seed
-                    .from_vec(FromVecTensorOpsRequest::new(step_data, vec![b, 1]))
-                    .map_err(|e| GenerationError::Backend(Box::new(e)))?
-                    .tensor()
-                    .clone();
-                let step_logits = self
-                    .model
-                    .forward_with_cache(&step_t, &mut cache)
-                    .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-                cache.advance(1);
-                let step_resp = step_logits
-                    .to_vec(ToVecTensorOpsRequest::new())
-                    .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-                let step_vec = step_resp.values();
-
-                for slot in 0..b {
-                    if !finished[slot] {
-                        let start = slot * vocab_size;
-                        let tok = SamplingBuffer::argmax(&step_vec[start..start + vocab_size]);
-                        if self.eos_token_id == Some(tok) {
-                            finished[slot] = true;
-                        } else {
-                            seqs[slot].push(tok);
-                            last_tokens[slot] = tok;
-                        }
-                    }
-                }
-            }
-
-            for (slot, &idx) in indices.iter().enumerate() {
-                results[idx] = Some(
-                    self.tokenizer
-                        .decode(&seqs[slot])
-                        .map_err(|e| GenerationError::Backend(Box::new(e)))?,
-                );
-            }
-        }
-
-        Ok(results.into_iter().map(|r| r.unwrap_or_default()).collect())
-    }
-
     /// Encode a multi-turn conversation, applying the chat template.
-    /// Messages are `(role, content)` pairs where role is `"user"` or `"assistant"`.
     pub fn encode_conversation(&self, messages: &[(&str, &str)]) -> GenerationResult<Vec<u32>> {
         let template = match self.chat_template {
             Some(ref tmpl) => tmpl,
             None => {
-                // No chat template — format as plain text
                 let text: String = messages
                     .iter()
                     .map(|(role, content)| format!("{}: {}\n", role, content))
                     .collect();
                 let text = format!("{}assistant: ", text);
-                return self.tokenizer.encode(&text).map_err(|e| GenerationError::Backend(Box::new(e)));
+                return self.encode_text(&text);
             }
         };
 
@@ -861,7 +658,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         for seg in &segments {
             match seg {
                 TemplateSegment::Special(tok) => {
-                    if let Some(id) = self.tokenizer.token_to_id(tok) {
+                    if let Some(id) = self.lookup_token(tok) {
                         token_ids.push(id);
                     } else {
                         all_resolved = false;
@@ -873,7 +670,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
                 }
                 TemplateSegment::Text(text) => {
                     if !text.is_empty() {
-                        let ids = self.tokenizer.encode(text).map_err(|e| GenerationError::Backend(Box::new(e)))?;
+                        let ids = self.encode_text(text)?;
                         token_ids.extend(ids);
                     }
                 }
@@ -884,7 +681,6 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             return Ok(token_ids);
         }
 
-        // Fallback: encode as a single formatted string
         let formatted: String = segments
             .iter()
             .map(|seg| match seg {
@@ -893,22 +689,20 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
                 TemplateSegment::Text(t) => t.as_str(),
             })
             .collect();
-        self.tokenizer.encode(&formatted).map_err(|e| GenerationError::Backend(Box::new(e)))
+        self.encode_text(&formatted)
     }
 
-    /// Resolve template-specific end-of-turn token IDs.
     fn resolve_stop_tokens(&self) -> Vec<u32> {
         let mut ids = Vec::new();
         let candidates = ["<end_of_turn>", "<|im_end|>", "</s>", "<|eot_id|>"];
         for name in &candidates {
-            if let Some(id) = self.tokenizer.token_to_id(name) {
+            if let Some(id) = self.lookup_token(name) {
                 ids.push(id);
             }
         }
         ids
     }
 
-    /// Check if a token is a stop token (EOS or end-of-turn).
     fn is_stop_token(&self, token: u32, end_of_turn_ids: &[u32]) -> bool {
         if let Some(eos) = self.eos_token_id {
             if token == eos {
@@ -919,10 +713,6 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
     }
 
     /// Generate a single assistant turn in a multi-turn conversation with streaming.
-    ///
-    /// Encodes the full conversation history, runs prefill + decode with the
-    /// streaming callback, and returns only the assistant's new response text.
-    /// Stops on EOS or template-specific end-of-turn tokens.
     pub fn generate_turn_stream<F: FnMut(u32) -> bool>(
         &self,
         messages: &[(&str, &str)],
@@ -935,71 +725,59 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             tokens.insert(0, bos);
         }
         let prompt_len = tokens.len();
-        let mut reuse_start = 0usize;
-        let mut cache = if let Some(ref pc) = self.prefix_cache {
-            if let Some((entry_tokens, entry)) = pc
-                .take_longest_prefix(TakeLongestPrefixPrefixCacheRequest::new(&tokens))
-                .ok()
-                .and_then(|res| res.entry().lock().ok().and_then(|mut g| g.take()))
-            {
-                let (mut c, entry_snap) = entry.into_parts();
-                let lcp = entry_tokens.iter()
-                    .zip(tokens.iter())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                if !c.has_recurrent_state() && lcp > 0 && lcp < prompt_len {
-                    c.truncate(lcp);
-                    reuse_start = lcp;
-                    log::info!("[kv-reuse] attention prefix hit {}/{} tokens", lcp, prompt_len);
-                } else if c.has_recurrent_state() && lcp == entry_tokens.len() && lcp < prompt_len {
-                    reuse_start = lcp;
-                    log::info!("[kv-reuse] hybrid KV+SSM full hit {}/{} tokens", lcp, prompt_len);
-                } else if let Some(snap) = entry_snap {
-                    if lcp >= snap.seq_len() && snap.seq_len() > 0 && snap.seq_len() < prompt_len {
-                        c.restore_recurrent(snap);
-                        reuse_start = c.current_len();
-                        log::info!("[kv-reuse] hybrid KV+SSM prompt-checkpoint hit {}/{} tokens", reuse_start, prompt_len);
-                    } else {
-                        log::info!(
-                            "[kv-reuse] miss lcp={}/{} (prompt={}, snap={}, recurrent={})",
-                            lcp,
-                            entry_tokens.len(),
-                            prompt_len,
-                            snap.seq_len(),
-                            c.has_recurrent_state()
-                        );
-                        c.reset();
+        let session = self.create_session(1)?;
+
+        let res = (|| {
+            let mut reuse_start = 0usize;
+            if let Some(ref pc) = self.prefix_cache {
+                if let Some((entry_tokens, entry)) = pc
+                    .take_longest_prefix(TakeLongestPrefixPrefixCacheRequest::new(&tokens))
+                    .ok()
+                    .and_then(|res| res.entry().lock().ok().and_then(|mut g| g.take()))
+                {
+                    let lcp = entry_tokens
+                        .iter()
+                        .zip(tokens.iter())
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    if lcp > 0 && lcp < prompt_len {
+                        if let Ok(restored) = self.engine.restore_prefix(
+                            RestorePrefixModelEngineRequest::new(session, entry.prefix()),
+                        ) {
+                            let target_len = lcp.min(restored.restored_len());
+                            if target_len < restored.restored_len() {
+                                if let Ok(trunc) = self.engine.truncate_session(
+                                    TruncateSessionModelEngineRequest::new(session, target_len),
+                                ) {
+                                    reuse_start = trunc.current_len();
+                                }
+                            } else {
+                                reuse_start = restored.restored_len();
+                            }
+                            if reuse_start > 0 {
+                                log::info!("[kv-reuse] prefix hit {}/{} tokens", reuse_start, prompt_len);
+                            }
+                        }
                     }
-                } else {
-                    log::info!(
-                        "[kv-reuse] miss lcp={}/{} (prompt={}, recurrent={})",
-                        lcp,
-                        entry_tokens.len(),
-                        prompt_len,
-                        c.has_recurrent_state()
-                    );
-                    c.reset();
                 }
-                c
-            } else {
-                self.make_cache()?
             }
-        } else {
-            self.make_cache()?
-        };
 
-        let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-        let last_logits = self.prefill(&tokens[reuse_start..], &mut cache)?;
-        if let Some(t) = _t_prefill {
-            log::debug!("[perf] generator::prefill tokens={} (reused={}) {:.3}ms", tokens.len() - reuse_start, reuse_start, t.elapsed().as_secs_f64() * 1000.0);
-        }
-        let prompt_snapshot = if self.prefix_cache.is_some() && cache.has_recurrent_state() {
-            Some(cache.snapshot_recurrent())
-        } else {
-            None
-        };
+            let _t_prefill = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
+            let (last_logits, _) = self.prefill(&tokens[reuse_start..], session)?;
+            if let Some(t) = _t_prefill {
+                log::debug!(
+                    "[perf] generator::prefill tokens={} (reused={}) {:.3}ms",
+                    tokens.len() - reuse_start,
+                    reuse_start,
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+            }
 
-        self.decode_from_prefill(tokens, last_logits, cache, prompt_snapshot, prompt_len, max_tokens, callback)
+            self.decode_from_prefill(tokens, last_logits, session, prompt_len, max_tokens, callback)
+        })();
+
+        self.close_session(session);
+        res
     }
 
     /// Generate a multimodal chat-turn completion with image/video frame byte buffers.
@@ -1014,63 +792,55 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             return self.generate_turn_stream(messages, max_tokens, callback);
         }
         self.validate_params()?;
-        let vision = self.model.vision_tower().ok_or_else(|| {
-            GenerationError::Generation(
-                "native_rust multimodal request received, but loaded model has no vision_tower"
-                    .into(),
-            )
-        })?;
-
-        let mut image_embeds = Vec::with_capacity(images.len());
-        for (i, bytes) in images.iter().enumerate() {
-            let emb = vision
-                .encode_frames(std::slice::from_ref(bytes))
-                .map_err(|e| GenerationError::Generation(format!("vision encode[{}]: {}", i, e)))?;
-            image_embeds.push(emb);
-        }
 
         let mut tokens = self.encode_conversation(messages)?;
         if let Some(bos) = self.bos_token_id {
             tokens.insert(0, bos);
         }
-        let embeddings = self
-            .model
-            .splice_multimodal_embeddings(&tokens, &image_embeds, &[])
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        let total_seq = embeddings.shape()[1];
-
-        let mut cache = self.make_cache()?;
-        let logits = self
-            .model
-            .forward_embeddings_with_cache(&embeddings, &mut cache)
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        cache.advance(total_seq);
-
-        let logits_resp = logits
-            .to_vec(ToVecTensorOpsRequest::new())
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        let logits_data = logits_resp.values();
-        let vocab_size = self.model.vocab_size();
-        let start = (total_seq - 1) * vocab_size;
-        let last_logits = logits_data[start..start + vocab_size].to_vec();
-
         let prompt_len = tokens.len();
-        self.decode_from_prefill(tokens, last_logits, cache, None, prompt_len, max_tokens, callback)
+        let session = self.create_session(1)?;
+
+        let res = (|| {
+            let mm = self
+                .engine
+                .forward_multimodal(ForwardMultimodalModelEngineRequest::new(
+                    &tokens,
+                    images,
+                    Some(session),
+                    true,
+                ))
+                .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+            let last_logits = mm.logits().to_vec();
+            self.decode_from_prefill(tokens, last_logits, session, prompt_len, max_tokens, callback)
+        })();
+
+        self.close_session(session);
+        res
+    }
+
+    fn store_prefix_snapshot(&self, tokens: Vec<u32>, session: SessionHandle) {
+        if let Some(ref pc) = self.prefix_cache {
+            if let Ok(snap) = self
+                .engine
+                .snapshot_prefix(SnapshotPrefixModelEngineRequest::new(session))
+            {
+                let entry = PrefixCacheEntry::new(snap.prefix(), snap.token_len());
+                let _ = pc.store(StorePrefixCacheRequest::new(tokens, entry));
+            }
+        }
     }
 
     fn decode_from_prefill<F: FnMut(u32) -> bool>(
         &self,
         mut tokens: Vec<u32>,
         last_logits: Vec<f32>,
-        mut cache: KVCache<Ten>,
-        prompt_snapshot: Option<RecurrentSnapshot>,
+        session: SessionHandle,
         prompt_len: usize,
         max_tokens: usize,
         mut callback: F,
     ) -> GenerationResult<String> {
-        let v = self.model.vocab_size();
-        let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
-        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
+        let mut buf_logits: Vec<f32> = Vec::with_capacity(self.vocab_size);
+        let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(self.vocab_size);
         let end_of_turn_ids = self.resolve_stop_tokens();
         let mut generated_text = String::new();
         let mut masked_logits = Vec::new();
@@ -1079,7 +849,8 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         let mut next_token = self.sample_with_constraint(
             &last_logits,
             &tokens,
-            &mut buf_logits, &mut sort_buf,
+            &mut buf_logits,
+            &mut sort_buf,
             &generated_text,
             &end_of_turn_ids,
             &mut masked_logits,
@@ -1089,25 +860,18 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         }
 
         if self.is_stop_token(next_token, &end_of_turn_ids) {
-            if let Some(ref pc) = self.prefix_cache {
-                let _ = pc.store(StorePrefixCacheRequest::new(tokens, PrefixCacheEntry::new(cache, prompt_snapshot)));
-            }
+            self.store_prefix_snapshot(tokens, session);
             return Ok(String::new());
         }
         tokens.push(next_token);
         if self.tool_constraint.is_some() {
-            if let Ok(piece) = self.tokenizer.decode(&[next_token]) {
+            if let Ok(piece) = self.decode_tokens(&[next_token]) {
                 generated_text.push_str(&piece);
             }
         }
         if !callback(next_token) {
-            let decoded = self
-            .tokenizer
-            .decode(&tokens[prompt_len..])
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-            if let Some(ref pc) = self.prefix_cache {
-                let _ = pc.store(StorePrefixCacheRequest::new(tokens, PrefixCacheEntry::new(cache, prompt_snapshot)));
-            }
+            let decoded = self.decode_tokens(&tokens[prompt_len..])?;
+            self.store_prefix_snapshot(tokens, session);
             return Ok(decoded);
         }
 
@@ -1116,14 +880,15 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             let _t_step = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
 
             let _t_model = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
-            let logits = self.decode_step(next_token, &mut cache)?;
+            let (logits, _) = self.decode_step(next_token, session)?;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if log::log_enabled!(log::Level::Debug) { Some(Instant::now()) } else { None };
             next_token = self.sample_with_constraint(
                 &logits,
                 &tokens,
-                &mut buf_logits, &mut sort_buf,
+                &mut buf_logits,
+                &mut sort_buf,
                 &generated_text,
                 &end_of_turn_ids,
                 &mut masked_logits,
@@ -1131,8 +896,10 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
-                log::debug!("[perf] generator::decode_step token={} model={:.3}ms sample={:.3}ms total={:.3}ms",
-                    tokens.len(), model_ms, sample_ms, t.elapsed().as_secs_f64() * 1000.0);
+                log::debug!(
+                    "[perf] generator::decode_step token={} model={:.3}ms sample={:.3}ms total={:.3}ms",
+                    tokens.len(), model_ms, sample_ms, t.elapsed().as_secs_f64() * 1000.0
+                );
             }
 
             if self.is_stop_token(next_token, &end_of_turn_ids) {
@@ -1140,7 +907,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             }
             tokens.push(next_token);
             if self.tool_constraint.is_some() {
-                if let Ok(piece) = self.tokenizer.decode(&[next_token]) {
+                if let Ok(piece) = self.decode_tokens(&[next_token]) {
                     generated_text.push_str(&piece);
                 }
             }
@@ -1149,24 +916,12 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             }
         }
 
-        let decoded = self
-            .tokenizer
-            .decode(&tokens[prompt_len..])
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        if let Some(ref pc) = self.prefix_cache {
-            let _ = pc.store(StorePrefixCacheRequest::new(tokens, PrefixCacheEntry::new(cache, prompt_snapshot)));
-        }
+        let decoded = self.decode_tokens(&tokens[prompt_len..])?;
+        self.store_prefix_snapshot(tokens, session);
         Ok(decoded)
     }
-}
 
-impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry<Ten>> + Clone> Generator<'a, Ten, M, T, C> {
-    /// Apply per-request sampling parameters to this Generator's fields.
-    ///
-    /// Called at the start of each `TextCompleter` method. Model-level
-    /// defaults (EOS, BOS, chat template, context length, profile) set
-    /// via `Generator::new` and the `with_*` model-default methods are
-    /// left untouched.
+    #[allow(clippy::too_many_arguments)]
     fn sample_with_constraint(
         &self,
         logits: &[f32],
@@ -1197,11 +952,6 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         self.sample_token(logits, tokens, buf_logits, sort_buf)
     }
 
-
-
-
-
-    /// Build template segments for a prompt given a chat template string.
     fn build_template_segments(prompt: &str, template: &str) -> Vec<TemplateSegment> {
         if template.contains("<|user|>") || template.contains("<|system|>") {
             return vec![
@@ -1256,7 +1006,6 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         vec![TemplateSegment::Text(prompt.to_string())]
     }
 
-    /// Build template segments for a multi-turn conversation given a chat template string.
     fn build_multi_turn_segments(
         messages: &[(&str, &str)],
         template: &str,
@@ -1331,10 +1080,7 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         segments
     }
 
-    fn should_mask_stop_tokens(
-        generated: &str,
-        tc: &ToolCallConstraint,
-    ) -> bool {
+    fn should_mask_stop_tokens(generated: &str, tc: &ToolCallConstraint) -> bool {
         let opens = generated.matches("<tool_call>").count();
         let closes = generated.matches("</tool_call>").count();
         if tc.enforce_tag_closure() && opens > closes {
@@ -1346,13 +1092,3 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
         false
     }
 }
-
-
-#[cfg(test)]
-struct BeamHypothesis<T: TensorOps> {
-    tokens: Vec<u32>,
-    log_prob: f32,
-    cache: KVCache<T>,
-    finished: bool,
-}
-
