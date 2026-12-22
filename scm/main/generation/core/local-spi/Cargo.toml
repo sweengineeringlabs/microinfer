@@ -11,7 +11,7 @@ repository.workspace = true
 microinfer-generation-api = { path = "../../api" }
 microinfer-generation-lib = { path = "../lib" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.6" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
 log = "0.4"
 rand = "0.8"
 
