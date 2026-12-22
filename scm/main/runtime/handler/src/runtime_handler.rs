@@ -48,8 +48,7 @@ impl RuntimeHandler {
         Ok(BenchPolicy::Disabled)
     }
 
-    /// Probe host hardware via [`SpiHardwareSvc`], register [`StdWorkloadEngineSvc`]
-    /// with [`llmodel_llmodel_lib::kernel::LlmodelWorkloadClassifier`], and run the default `InferCli`.
+    /// Probe host hardware via [`SpiHardwareSvc`] and run the default `InferCli`.
     pub fn run() -> anyhow::Result<()> {
         Self::run_with_env(None, None)
     }
@@ -76,19 +75,11 @@ impl RuntimeHandler {
     /// Run the `mictl` CLI entrypoint.
     pub fn run_mictl() -> anyhow::Result<()> {
         Self::init_runtime(None, None)?;
-        struct DummyPool;
-        impl llmtensor_tensor_api::pool::PoolOps for DummyPool {
-            fn len(&self) -> usize { 0 }
-            fn is_empty(&self) -> bool { true }
-        }
-        let seed = llmtensor_tensor_handler::TensorHandler::open(DummyPool)
-            .map_err(|e| anyhow::anyhow!("open tensor handler: {e}"))?;
         let cache = microinfer_prefix_cache_handler::PrefixCacheHandler::open_in_memory(1);
         microinfer_runtime_spi::Cli::run_with(
-            seed.clone(),
-            move |path| {
-                use llmodel_llmodel_lib::io::LoadTensors;
-                Ok(llmodel_llmodel_lib::io::SafeTensorsStore.load(&seed, path)?)
+            || {
+                use llmodel_model_api::{ModelEngineBuilder, ModelEngineSvc};
+                llmodel_model_cpu_spi::SpiModelEngineSvc::builder().build()
             },
             cache,
         )
@@ -169,7 +160,11 @@ impl RuntimeHandler {
                     provider.register_adapter(adapter);
                 }
             }
-            llmodel_llmodel_lib::layers::LoraHook::register_lora_provider(provider);
+            llmodel_model_handler::ModelEngineHandler::register_lora::<
+                llmodel_model_cpu_spi::SpiModelEngineSvc,
+                _,
+            >(llmodel_model_api::RegisterLoraModelEngineRequest::new(provider))
+            .map_err(|e| anyhow::anyhow!("failed to register LoRA provider: {e}"))?;
         }
 
         Ok(())
