@@ -561,61 +561,23 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
                     false,
                 ))
                 .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-            cache_len = resp.cache_len();
+            let resp_cache_len = resp.cache_len();
             let logits_data = resp.logits();
 
-            let mut rejected = false;
-            let mut hit_eos = false;
-            for (i, &drafted) in draft.iter().enumerate() {
-                let slice = &logits_data[i * vocab_size..(i + 1) * vocab_size];
-                let pred = SamplingBuffer::argmax(slice);
-                if pred == drafted {
-                    if self.eos_token_id == Some(pred) {
-                        cache_len = self
-                            .engine
-                            .truncate_session(TruncateSessionModelEngineRequest::new(
-                                session,
-                                base_cache_len + 1 + i,
-                            ))
-                            .map_err(|e| GenerationError::Backend(Box::new(e)))?
-                            .current_len();
-                        hit_eos = true;
-                        break;
-                    }
-                    tokens.push(pred);
-                    generated += 1;
-                    if generated >= max_tokens {
-                        cache_len = self
-                            .engine
-                            .truncate_session(TruncateSessionModelEngineRequest::new(
-                                session,
-                                base_cache_len + 1 + i,
-                            ))
-                            .map_err(|e| GenerationError::Backend(Box::new(e)))?
-                            .current_len();
-                        hit_eos = true;
-                        break;
-                    }
-                } else {
-                    cache_len = self
-                        .engine
-                        .truncate_session(TruncateSessionModelEngineRequest::new(
-                            session,
-                            base_cache_len + 1 + i,
-                        ))
-                        .map_err(|e| GenerationError::Backend(Box::new(e)))?
-                        .current_len();
-                    if self.eos_token_id == Some(pred) {
-                        hit_eos = true;
-                        break;
-                    }
-                    tokens.push(pred);
-                    next_token = pred;
-                    generated += 1;
-                    rejected = true;
-                    break;
-                }
-            }
+            let (new_cache_len, new_next, rejected, hit_eos) = self.verify_speculative_draft(
+                session,
+                base_cache_len,
+                resp_cache_len,
+                &draft,
+                logits_data,
+                vocab_size,
+                max_tokens,
+                tokens,
+                &mut generated,
+                next_token,
+            )?;
+            cache_len = new_cache_len;
+            next_token = new_next;
 
             if hit_eos {
                 break;
@@ -634,6 +596,75 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
         }
 
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_speculative_draft(
+        &self,
+        session: SessionHandle,
+        base_cache_len: usize,
+        mut cache_len: usize,
+        draft: &[u32],
+        logits_data: &[f32],
+        vocab_size: usize,
+        max_tokens: usize,
+        tokens: &mut Vec<u32>,
+        generated: &mut usize,
+        mut next_token: u32,
+    ) -> GenerationResult<(usize, u32, bool, bool)> {
+        let mut rejected = false;
+        let mut hit_eos = false;
+        for (i, &drafted) in draft.iter().enumerate() {
+            let slice = &logits_data[i * vocab_size..(i + 1) * vocab_size];
+            let pred = SamplingBuffer::argmax(slice);
+            if pred == drafted {
+                if self.eos_token_id == Some(pred) {
+                    cache_len = self
+                        .engine
+                        .truncate_session(TruncateSessionModelEngineRequest::new(
+                            session,
+                            base_cache_len + 1 + i,
+                        ))
+                        .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                        .current_len();
+                    hit_eos = true;
+                    break;
+                }
+                tokens.push(pred);
+                *generated += 1;
+                if *generated >= max_tokens {
+                    cache_len = self
+                        .engine
+                        .truncate_session(TruncateSessionModelEngineRequest::new(
+                            session,
+                            base_cache_len + 1 + i,
+                        ))
+                        .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                        .current_len();
+                    hit_eos = true;
+                    break;
+                }
+            } else {
+                cache_len = self
+                    .engine
+                    .truncate_session(TruncateSessionModelEngineRequest::new(
+                        session,
+                        base_cache_len + 1 + i,
+                    ))
+                    .map_err(|e| GenerationError::Backend(Box::new(e)))?
+                    .current_len();
+                if self.eos_token_id == Some(pred) {
+                    hit_eos = true;
+                    break;
+                }
+                tokens.push(pred);
+                next_token = pred;
+                *generated += 1;
+                rejected = true;
+                break;
+            }
+        }
+        Ok((cache_len, next_token, rejected, hit_eos))
     }
 
     /// Encode a multi-turn conversation, applying the chat template.
