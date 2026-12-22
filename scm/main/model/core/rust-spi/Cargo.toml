@@ -12,7 +12,7 @@ microinfer-generation-api = { path = "../../../generation/api" }
 microinfer-generation-lib = { path = "../../../generation/core/lib" }
 microinfer-model-api = { path = "../../api" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.6" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
 
 [package.metadata.arch]
 package_kind = "spi"

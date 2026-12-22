@@ -11,9 +11,9 @@ repository.workspace = true
 microinfer-model-api = { path = "../api" }
 microinfer-model-spi = { path = "../core/rust-spi" }
 microinfer-prefix-cache-handler = { path = "../../prefix_cache/handler" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.6" }
-llmodel-model-cpu-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.6" }
-llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.6" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
+llmodel-model-cpu-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
+llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.22.0" }
 synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.21.0" }
 synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.21.0" }
 anyhow = "1"
