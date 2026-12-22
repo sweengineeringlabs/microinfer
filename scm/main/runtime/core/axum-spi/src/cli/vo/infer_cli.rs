@@ -10,8 +10,8 @@ use llmodel_model_api::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
 
 use crate::vo::{
-    AppConfig, AppState, LoadReport, LoadedConfig, RuntimeServer, SemaphoreThrottleSpec,
-    ServeArgs, ServerConfig, ThrottleSpec,
+    AppConfig, AppState, BenchReportHook, BenchResetHook, LoadReport, LoadedConfig, RuntimeServer,
+    SemaphoreThrottleSpec, ServeArgs, ServerConfig, ThrottleSpec,
 };
 use microinfer_throttle_api::Throttle;
 
@@ -69,8 +69,26 @@ impl InferCli {
         FThrottle: FnOnce(&AppConfig) -> Result<T>,
         FThread: FnOnce(),
     {
+        Self::run_with_bench(load_model, build_throttle, apply_threads, None, None)
+    }
+
+    /// Parse CLI arguments and dispatch with dependencies and live `workload-engine` bench hooks.
+    pub fn run_with_bench<M, T, FLoad, FThrottle, FThread>(
+        load_model: FLoad,
+        build_throttle: FThrottle,
+        apply_threads: FThread,
+        bench_report: Option<BenchReportHook>,
+        bench_reset: Option<BenchResetHook>,
+    ) -> Result<()>
+    where
+        M: InferenceModel + 'static,
+        T: Throttle + 'static,
+        FLoad: FnOnce(ModelSource, Option<&str>, Option<&str>, OptProfile, &str) -> Result<M>,
+        FThrottle: FnOnce(&AppConfig) -> Result<T>,
+        FThread: FnOnce(),
+    {
         let cli = <Self as Parser>::parse();
-        cli.dispatch_with(load_model, build_throttle, apply_threads)
+        cli.dispatch_with_bench(load_model, build_throttle, apply_threads, bench_report, bench_reset)
     }
 
     /// Dispatch CLI with dependencies injected by the handler.
@@ -87,12 +105,37 @@ impl InferCli {
         FThrottle: FnOnce(&AppConfig) -> Result<T>,
         FThread: FnOnce(),
     {
+        self.dispatch_with_bench(load_model, build_throttle, apply_threads, None, None)
+    }
+
+    /// Dispatch CLI with dependencies and live `workload-engine` bench hooks.
+    pub fn dispatch_with_bench<M, T, FLoad, FThrottle, FThread>(
+        self,
+        load_model: FLoad,
+        build_throttle: FThrottle,
+        apply_threads: FThread,
+        bench_report: Option<BenchReportHook>,
+        bench_reset: Option<BenchResetHook>,
+    ) -> Result<()>
+    where
+        M: InferenceModel + 'static,
+        T: Throttle + 'static,
+        FLoad: FnOnce(ModelSource, Option<&str>, Option<&str>, OptProfile, &str) -> Result<M>,
+        FThrottle: FnOnce(&AppConfig) -> Result<T>,
+        FThread: FnOnce(),
+    {
         install_panic_hook();
         let InferCli { verbosity, command } = self;
         match command {
-            Command::Serve(args) => {
-                Self::run_serve_with(verbosity, args, load_model, build_throttle, apply_threads)
-            }
+            Command::Serve(args) => Self::run_serve_with(
+                verbosity,
+                args,
+                load_model,
+                build_throttle,
+                apply_threads,
+                bench_report,
+                bench_reset,
+            ),
             Command::Bench { url } => Self::run_bench(url),
         }
     }
@@ -104,6 +147,8 @@ impl InferCli {
         load_model: FLoad,
         build_throttle: FThrottle,
         apply_threads: FThread,
+        bench_report: Option<BenchReportHook>,
+        bench_reset: Option<BenchResetHook>,
     ) -> Result<()>
     where
         M: InferenceModel + 'static,
@@ -146,7 +191,7 @@ impl InferCli {
                     profile,
                     &merged_toml,
                 )?;
-                Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout).await
+                Self::serve_loaded_model(model, &app_cfg, throttle, request_timeout, bench_report, bench_reset).await
             }
             other => bail!(
                 "[model].backend = {:?} is not registered — rebuild with the \
@@ -161,6 +206,8 @@ impl InferCli {
         app_cfg: &AppConfig,
         throttle: T,
         request_timeout: Option<Duration>,
+        bench_report: Option<BenchReportHook>,
+        bench_reset: Option<BenchResetHook>,
     ) -> Result<()> {
         let model_id = model
             .model_id(ModelIdInferenceModelRequest::new())
@@ -177,13 +224,16 @@ impl InferCli {
                 .unwrap_or_else(|| "disabled".into())
         );
 
-        let state = Arc::new(AppState::new(
-            model,
-            throttle,
-            request_timeout,
-            app_cfg.generation().spec_ngram(),
-            app_cfg.generation().max_batch_size(),
-        ));
+        let state = Arc::new(
+            AppState::new(
+                model,
+                throttle,
+                request_timeout,
+                app_cfg.generation().spec_ngram(),
+                app_cfg.generation().max_batch_size(),
+            )
+            .with_bench(bench_report, bench_reset),
+        );
 
         let bind = format!("{}:{}", app_cfg.server().host(), app_cfg.server().port());
         tracing::info!("infer: serving model '{}' on http://{}", model_id, bind);
