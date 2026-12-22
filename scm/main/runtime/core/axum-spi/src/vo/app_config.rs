@@ -90,6 +90,80 @@ impl AppConfig {
             self.logging,
         )
     }
+
+    /// Parse a runtime optimization profile name.
+    pub fn parse_opt_profile(s: &str) -> anyhow::Result<llmodel_model_api::OptProfile> {
+        match s {
+            "optimized" | "aggressive" => Ok(llmodel_model_api::OptProfile::Optimized),
+            "baseline" => Ok(llmodel_model_api::OptProfile::Baseline),
+            other => anyhow::bail!(
+                "Unknown runtime.opt_profile '{}' (expected: optimized, baseline, aggressive)",
+                other
+            ),
+        }
+    }
+
+    /// Apply CLI serve overrides onto an [`AppConfig`].
+    pub fn apply_serve_overrides(
+        cfg: AppConfig,
+        args: &super::serve_args::ServeArgs,
+    ) -> anyhow::Result<AppConfig> {
+        let (server, mut model, runtime, throttle, generation, logging) = cfg.into_parts();
+        let host = args
+            .host()
+            .map(str::to_string)
+            .unwrap_or_else(|| server.host().to_string());
+        let port = args.port().unwrap_or_else(|| server.port());
+        let server = ServerConfig::new(host, port);
+
+        let max_concurrent = args
+            .max_concurrent()
+            .unwrap_or_else(|| throttle.semaphore().max_concurrent());
+        let throttle = ThrottleSpec::new(
+            throttle.provider().to_string(),
+            super::semaphore_throttle_spec::SemaphoreThrottleSpec::new(max_concurrent),
+        );
+
+        if args.backend().is_some() || args.model().is_some() {
+            let backend = match args.backend() {
+                Some("native_rust") => crate::ModelBackend::NativeRust,
+                Some("llama_cpp") | Some("llama.cpp") => crate::ModelBackend::LlamaCpp,
+                Some(other) => anyhow::bail!(
+                    "Unknown --backend '{}' (expected: native_rust, llama_cpp)",
+                    other
+                ),
+                None => model.backend(),
+            };
+            let (source, id, path) = if let Some(m) = args.model() {
+                if m.to_ascii_lowercase().ends_with(".gguf") {
+                    (crate::ModelSource::Gguf, model.id().map(str::to_string), Some(m.to_string()))
+                } else {
+                    (crate::ModelSource::Safetensors, Some(m.to_string()), None)
+                }
+            } else {
+                (
+                    model.source(),
+                    model.id().map(str::to_string),
+                    model.path().map(str::to_string),
+                )
+            };
+            model = ModelSpec::new(
+                backend,
+                source,
+                id,
+                path,
+                model.mmproj_path().map(str::to_string),
+            );
+        }
+        Ok(AppConfig::new(
+            server,
+            model,
+            runtime,
+            throttle,
+            generation,
+            logging,
+        ))
+    }
 }
 
 impl ConfigSection for AppConfig {

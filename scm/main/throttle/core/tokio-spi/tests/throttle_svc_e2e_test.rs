@@ -3,5 +3,5 @@ use microinfer_throttle_spi::{SpiThrottle, SpiThrottleSvc};
 
 #[test]
 fn test_builder() {
-    assert!(SpiThrottleSvc::builder(SpiThrottle::from(2)).build().is_ok());
+    { let svc = SpiThrottleSvc::builder(SpiThrottle::from(2)).build(); assert!(std::mem::size_of_val(&svc) > 0); }
 }

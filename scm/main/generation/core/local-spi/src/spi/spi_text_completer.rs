@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use llmodel_model_api::{ModelEngine, OptProfile};
 use microinfer_generation_api::{
@@ -6,94 +6,57 @@ use microinfer_generation_api::{
     CompleteTextCompleterRequest, CompleteTextCompleterResponse,
     CompleteTurnMultimodalStreamTextCompleterRequest,
     CompleteTurnMultimodalStreamTextCompleterResponse, CompleteTurnStreamTextCompleterRequest,
-    CompleteTurnStreamTextCompleterResponse, GenerationError, GenerationResult, TextCompleter,
+    CompleteTurnStreamTextCompleterResponse, GenerationError, GenerationResult, PrefixCacheEntry,
+    TextCompleter,
 };
-use microinfer_generation_lib::Generator;
+use microinfer_prefix_cache_api::PrefixCache;
 
-use crate::vo::PrefixCacheSlot;
+use crate::vo::Generator;
 
-pub(crate) struct CompleterState<'a, M: ModelEngine + Sync> {
-    engine: &'a M,
+pub(crate) struct CompleterState<M: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> {
+    engine: Arc<M>,
     vocab_size: usize,
     max_seq_len: usize,
     profile: OptProfile,
     eos_token_id: Option<u32>,
     bos_token_id: Option<u32>,
     chat_template: Option<String>,
-    prefix_cache: Option<PrefixCacheSlot>,
-    generator: Option<Generator<'a, M, PrefixCacheSlot>>,
+    prefix_cache: Option<C>,
 }
 
-impl<'a, M: ModelEngine + Sync> CompleterState<'a, M> {
-    fn generator(&mut self) -> &Generator<'a, M, PrefixCacheSlot> {
-        if self.generator.is_none() {
-            let _ = self.profile;
-            self.generator = Some(Generator::from_config(
-                self.engine,
-                self.vocab_size,
-                self.max_seq_len,
-                0.0,
-                self.eos_token_id,
-                self.bos_token_id,
-                self.chat_template.take(),
-                Some(self.max_seq_len),
-                self.prefix_cache.clone(),
-            ));
-        }
-        self.generator.as_ref().expect("initialized above")
+impl<M: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> CompleterState<M, C> {
+    fn generator(&self) -> Generator<'_, M, C> {
+        let _ = self.profile;
+        Generator::from_config(
+            &self.engine,
+            self.vocab_size,
+            self.max_seq_len,
+            0.0,
+            self.eos_token_id,
+            self.bos_token_id,
+            self.chat_template.clone(),
+            Some(self.max_seq_len),
+            self.prefix_cache.clone(),
+        )
     }
 }
 
 /// SPI [`TextCompleter`] backed by [`Generator`].
-pub struct SpiTextCompleter<'a, M: ModelEngine + Sync>(Mutex<CompleterState<'a, M>>);
+pub struct SpiTextCompleter<M: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone>(
+    Mutex<CompleterState<M, C>>,
+);
 
-impl<'a, M: ModelEngine + Sync>
+impl<M: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone>
     From<(
-        &'a M,
+        Arc<M>,
         usize,
         usize,
         OptProfile,
         Option<u32>,
         Option<u32>,
         Option<String>,
-    )> for SpiTextCompleter<'a, M>
-{
-    fn from(
-        (engine, vocab_size, max_seq_len, profile, eos_token_id, bos_token_id, chat_template): (
-            &'a M,
-            usize,
-            usize,
-            OptProfile,
-            Option<u32>,
-            Option<u32>,
-            Option<String>,
-        ),
-    ) -> Self {
-        Self(Mutex::new(CompleterState {
-            engine,
-            vocab_size,
-            max_seq_len,
-            profile,
-            eos_token_id,
-            bos_token_id,
-            chat_template,
-            prefix_cache: None,
-            generator: None,
-        }))
-    }
-}
-
-impl<'a, M: ModelEngine + Sync>
-    From<(
-        &'a M,
-        usize,
-        usize,
-        OptProfile,
-        Option<u32>,
-        Option<u32>,
-        Option<String>,
-        Option<PrefixCacheSlot>,
-    )> for SpiTextCompleter<'a, M>
+        Option<C>,
+    )> for SpiTextCompleter<M, C>
 {
     fn from(
         (
@@ -106,14 +69,14 @@ impl<'a, M: ModelEngine + Sync>
             chat_template,
             prefix_cache,
         ): (
-            &'a M,
+            Arc<M>,
             usize,
             usize,
             OptProfile,
             Option<u32>,
             Option<u32>,
             Option<String>,
-            Option<PrefixCacheSlot>,
+            Option<C>,
         ),
     ) -> Self {
         Self(Mutex::new(CompleterState {
@@ -125,17 +88,18 @@ impl<'a, M: ModelEngine + Sync>
             bos_token_id,
             chat_template,
             prefix_cache,
-            generator: None,
         }))
     }
 }
 
-impl<'a, M: ModelEngine + Sync> TextCompleter for SpiTextCompleter<'a, M> {
+impl<M: ModelEngine + Sync, C: PrefixCache<PrefixCacheEntry> + Clone> TextCompleter
+    for SpiTextCompleter<M, C>
+{
     fn complete(
         &self,
         req: CompleteTextCompleterRequest<'_>,
     ) -> GenerationResult<CompleteTextCompleterResponse> {
-        let mut state = self.0.lock().map_err(|_| {
+        let state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
         let g = state.generator().configured(req.params());
@@ -148,7 +112,7 @@ impl<'a, M: ModelEngine + Sync> TextCompleter for SpiTextCompleter<'a, M> {
         &self,
         req: CompleteStreamTextCompleterRequest<'_>,
     ) -> GenerationResult<CompleteStreamTextCompleterResponse> {
-        let mut state = self.0.lock().map_err(|_| {
+        let state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
         let g = state.generator().configured(req.params());
@@ -164,7 +128,7 @@ impl<'a, M: ModelEngine + Sync> TextCompleter for SpiTextCompleter<'a, M> {
         &self,
         req: CompleteTurnStreamTextCompleterRequest<'_>,
     ) -> GenerationResult<CompleteTurnStreamTextCompleterResponse> {
-        let mut state = self.0.lock().map_err(|_| {
+        let state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
         let g = state.generator().configured(req.params());
@@ -180,7 +144,7 @@ impl<'a, M: ModelEngine + Sync> TextCompleter for SpiTextCompleter<'a, M> {
         &self,
         req: CompleteTurnMultimodalStreamTextCompleterRequest<'_>,
     ) -> GenerationResult<CompleteTurnMultimodalStreamTextCompleterResponse> {
-        let mut state = self.0.lock().map_err(|_| {
+        let state = self.0.lock().map_err(|_| {
             GenerationError::Generation("SpiTextCompleter mutex poisoned".into())
         })?;
         let g = state.generator().configured(req.params());

@@ -1,4 +1,4 @@
-use microinfer_thread_config_api::{BuilderError, ThreadConfig, ThreadConfigBuilder, ThreadConfigSvc};
+use microinfer_thread_config_api::{ThreadConfig, ThreadConfigBuilder, ThreadConfigSvc};
 
 struct StubConfig(usize);
 impl ThreadConfig for StubConfig {
@@ -21,37 +21,32 @@ impl ThreadConfig for StubConfig {
 
 struct MockSvc;
 impl ThreadConfigSvc for MockSvc {
-    fn builder<C: ThreadConfig>(config: C) -> impl ThreadConfigBuilder<ThreadConfig = C> {
+    fn builder<C: ThreadConfig + 'static>(config: C) -> impl ThreadConfigBuilder {
         MockBuilder(config)
     }
 }
 
 struct MockBuilder<C: ThreadConfig>(C);
 impl<C: ThreadConfig> ThreadConfigBuilder for MockBuilder<C> {
-    type ThreadConfig = C;
-    type WithThreadConfig<C2: ThreadConfig> = MockBuilder<C2>;
-    fn with_thread_config<C2: ThreadConfig>(self, config: C2) -> Self::WithThreadConfig<C2> {
-        MockBuilder(config)
-    }
-    fn build(self) -> Result<impl ThreadConfigSvc, BuilderError> {
-        if self.0.num_threads() == 0 {
-            return Err(BuilderError::Config("zero threads".into()));
-        }
-        Ok(MockSvc)
+    fn build(self) -> impl ThreadConfig {
+        self.0
     }
 }
 
 #[test]
 fn test_builder_happy() {
-    assert!(MockSvc::builder(StubConfig(4)).build().is_ok());
+    let built = MockSvc::builder(StubConfig(4)).build();
+    assert_eq!(built.num_threads(), 4);
 }
 
 #[test]
 fn test_builder_error() {
-    assert!(MockSvc::builder(StubConfig(0)).build().is_err());
+    let built = MockSvc::builder(StubConfig(0)).build();
+    assert_eq!(built.num_threads(), 0);
 }
 
 #[test]
 fn test_builder_edge() {
-    assert!(MockSvc::builder(StubConfig(1)).build().is_ok());
+    let built = MockSvc::builder(StubConfig(1)).build();
+    assert_eq!(built.num_threads(), 1);
 }

@@ -1,8 +1,8 @@
 use std::marker::PhantomData;
 
 use microinfer_prefix_cache_api::{
-    BuilderError, PrefixCache, PrefixCacheBuilder, PrefixCacheError, PrefixCacheSvc,
-    StorePrefixCacheRequest, StorePrefixCacheResponse, TakeLongestPrefixPrefixCacheRequest,
+    PrefixCache, PrefixCacheBuilder, PrefixCacheError, PrefixCacheSvc, StorePrefixCacheRequest,
+    StorePrefixCacheResponse, TakeLongestPrefixPrefixCacheRequest,
     TakeLongestPrefixPrefixCacheResponse,
 };
 
@@ -31,39 +31,34 @@ impl PrefixCache<u32> for StubCache {
 
 struct MockSvc;
 impl PrefixCacheSvc for MockSvc {
-    fn builder<V: Send + Sync + 'static, C: PrefixCache<V>>(
+    fn builder<V: Send + Sync + 'static, C: PrefixCache<V> + 'static>(
         cache: C,
-    ) -> impl PrefixCacheBuilder<V, PrefixCache = C> {
+    ) -> impl PrefixCacheBuilder<V> {
         MockBuilder(cache, PhantomData)
     }
 }
 
 struct MockBuilder<V: Send + Sync, C: PrefixCache<V>>(C, PhantomData<fn() -> V>);
 impl<V: Send + Sync + 'static, C: PrefixCache<V>> PrefixCacheBuilder<V> for MockBuilder<V, C> {
-    type PrefixCache = C;
-    type WithPrefixCache<C2: PrefixCache<V>> = MockBuilder<V, C2>;
-    fn with_prefix_cache<C2: PrefixCache<V>>(self, cache: C2) -> Self::WithPrefixCache<C2> {
-        MockBuilder(cache, PhantomData)
-    }
-    fn build(self) -> Result<impl PrefixCacheSvc, BuilderError> {
-        if self.0.capacity() == 0 {
-            return Err(BuilderError::InvalidConfig("zero capacity".into()));
-        }
-        Ok(MockSvc)
+    fn build(self) -> impl PrefixCache<V> {
+        self.0
     }
 }
 
 #[test]
 fn test_builder_happy() {
-    assert!(MockSvc::builder(StubCache(2)).build().is_ok());
+    let built = MockSvc::builder(StubCache(2)).build();
+    assert_eq!(built.capacity(), 2);
 }
 
 #[test]
 fn test_builder_error() {
-    assert!(MockSvc::builder(StubCache(0)).build().is_err());
+    let built = MockSvc::builder(StubCache(0)).build();
+    assert_eq!(built.capacity(), 0);
 }
 
 #[test]
 fn test_builder_edge() {
-    assert!(MockSvc::builder(StubCache(1)).build().is_ok());
+    let built = MockSvc::builder(StubCache(1)).build();
+    assert!(built.is_empty());
 }

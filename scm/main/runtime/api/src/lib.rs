@@ -1,23 +1,29 @@
 //! # microinfer-runtime-api
 //!
 //! Pure domain contract for `runtime`: defines [`LlmServeSvc`], [`LlmServeBuilder`],
-//! [`backend::BackendSpec`], and [`ServeError`].
+//! [`InferenceServer`], and [`ServeError`].
 
-pub mod backend;
 mod builder;
+mod dto;
 mod error;
-pub mod server;
 mod traits;
 
 pub use builder::{BuilderError, LlmServeBuilder};
+pub use dto::{ServeInferenceServerRequest, ServeInferenceServerResponse};
 pub use error::{ServeError, ServeResult};
-pub use traits::LlmServeSvc;
+pub use traits::{InferenceServer, LlmServeSvc};
 
 /// ```compile_fail
 /// use microinfer_runtime_api::builder::LlmServeBuilder;
 /// ```
 #[doc(hidden)]
 pub fn _prove_builder_is_private() {}
+
+/// ```compile_fail
+/// use microinfer_runtime_api::dto::ServeInferenceServerRequest;
+/// ```
+#[doc(hidden)]
+pub fn _prove_dto_is_private() {}
 
 /// ```compile_fail
 /// use microinfer_runtime_api::error::ServeError;
