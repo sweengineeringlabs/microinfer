@@ -1859,9 +1859,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "llmodel-gguf-api"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "llmodel-gguf-handler"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "llmodel-gguf-api",
+ "tracing",
+]
+
+[[package]]
+name = "llmodel-gguf-mmap-spi"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "half",
+ "llmodel-gguf-api",
+ "memmap2",
+ "tracing",
+]
+
+[[package]]
 name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#0ed16bbf0689aab3ba63dfcb6cfaf0584f90782d"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1869,20 +1897,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "llmodel-llmodel-lib"
+name = "llmodel-model-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?branch=dev#0ed16bbf0689aab3ba63dfcb6cfaf0584f90782d"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
 dependencies = [
- "anyhow",
+ "llmlora-api",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "llmodel-model-cpu-spi"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
  "bytemuck",
- "clap",
  "crc32fast",
  "half",
  "hf-hub",
  "image",
  "llmlora-api",
  "llmodel-llmodel-api",
+ "llmodel-model-api",
  "llmtensor-tensor-api",
+ "llmtensor-tensor-handler",
  "llmweights",
  "log",
  "memmap2",
@@ -1893,6 +1930,63 @@ dependencies = [
  "synchronous-workload-pattern",
  "thiserror 2.0.18",
  "tokenizers",
+ "tracing",
+]
+
+[[package]]
+name = "llmodel-model-handler"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "llmodel-model-api",
+ "tracing",
+]
+
+[[package]]
+name = "llmodel-tokenizer-api"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "llmodel-tokenizer-bpe-spi"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "llmodel-tokenizer-api",
+ "regex",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "llmodel-tokenizer-handler"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "llmodel-tokenizer-api",
+ "tracing",
+]
+
+[[package]]
+name = "llmodel-tokenizer-hf-spi"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "llmodel-tokenizer-api",
+ "tokenizers",
+ "tracing",
+]
+
+[[package]]
+name = "llmodel-tokenizer-std"
+version = "0.1.0"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.21.1#417330584e2701a1f183539affc6ef99d325a72f"
+dependencies = [
+ "llmodel-tokenizer-api",
+ "tracing",
 ]
 
 [[package]]
@@ -2093,9 +2187,6 @@ dependencies = [
 name = "microinfer-generation-handler"
 version = "0.1.0"
 dependencies = [
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
- "llmtensor-tensor-api",
  "microinfer-generation-api",
  "microinfer-generation-spi",
  "microinfer-prefix-cache-api",
@@ -2107,9 +2198,7 @@ name = "microinfer-generation-lib"
 version = "0.1.0"
 dependencies = [
  "ctor",
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
- "llmtensor-tensor-api",
+ "llmodel-model-api",
  "log",
  "microinfer-generation-api",
  "microinfer-prefix-cache-api",
@@ -2121,10 +2210,7 @@ name = "microinfer-generation-spi"
 version = "0.1.0"
 dependencies = [
  "ctor",
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
- "llmtensor-tensor-api",
- "llmtensor-tensor-handler",
+ "llmodel-model-api",
  "log",
  "microinfer-generation-api",
  "microinfer-generation-lib",
@@ -2145,10 +2231,8 @@ name = "microinfer-model-handler"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
- "llmtensor-tensor-api",
- "llmtensor-tensor-handler",
+ "llmodel-model-api",
+ "llmodel-model-cpu-spi",
  "microinfer-model-api",
  "microinfer-model-spi",
  "microinfer-prefix-cache-handler",
@@ -2158,16 +2242,11 @@ dependencies = [
 name = "microinfer-model-spi"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
- "llmtensor-tensor-api",
+ "llmodel-model-api",
  "microinfer-generation-api",
  "microinfer-generation-lib",
  "microinfer-model-api",
  "microinfer-prefix-cache-api",
- "synchronous-workload-pattern",
- "synchronous-workload-rayon-spi",
 ]
 
 [[package]]
@@ -2211,10 +2290,9 @@ dependencies = [
  "infer-hardware-spi 0.1.0 (git+https://github.com/sweengineeringlabs/workload-engine?tag=v0.2.3)",
  "llmlora-lib",
  "llmlora-multilora-spi",
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
- "llmtensor-tensor-api",
- "llmtensor-tensor-handler",
+ "llmodel-model-api",
+ "llmodel-model-cpu-spi",
+ "llmodel-model-handler",
  "microinfer-model-api",
  "microinfer-model-handler",
  "microinfer-prefix-cache-handler",
@@ -2250,10 +2328,15 @@ dependencies = [
  "futures",
  "futures-util",
  "hdrhistogram",
- "llmodel-llmodel-api",
- "llmodel-llmodel-lib",
- "llmtensor-tensor-api",
- "llmweights",
+ "llmodel-gguf-api",
+ "llmodel-gguf-handler",
+ "llmodel-gguf-mmap-spi",
+ "llmodel-model-api",
+ "llmodel-tokenizer-api",
+ "llmodel-tokenizer-bpe-spi",
+ "llmodel-tokenizer-handler",
+ "llmodel-tokenizer-hf-spi",
+ "llmodel-tokenizer-std",
  "log",
  "microinfer-generation-api",
  "microinfer-generation-lib",

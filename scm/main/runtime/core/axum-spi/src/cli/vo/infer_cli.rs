@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 use crate::backend::{ModelBackend, ModelSource, ModelSpec};
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
-use llmodel_llmodel_lib::model::OptProfile;
+use llmodel_model_api::OptProfile;
 use swe_cli::{Cli as SweCli, VerbosityArgs, install_panic_hook};
 
 use crate::vo::{

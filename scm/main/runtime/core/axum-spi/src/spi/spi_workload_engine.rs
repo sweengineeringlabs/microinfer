@@ -5,7 +5,7 @@ use synchronous_workload_pattern::{
     RunWorkloadExecutorResponse, WorkChunk, WorkloadExecutor, WorkloadExecutorError,
 };
 
-/// Shared [`WorkloadExecutor`] handle allowing `llmodel_llmodel_lib::kernel` and `llmtensor`
+/// Shared [`WorkloadExecutor`] handle allowing `llmodel-kernel` and `llmtensor`
 /// to report into a single [`BenchReport`] instance.
 pub(crate) struct SharedWorkloadEngine<T>(Arc<T>);
 
