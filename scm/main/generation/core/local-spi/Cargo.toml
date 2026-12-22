@@ -10,7 +10,7 @@ repository.workspace = true
 [dependencies]
 microinfer-generation-api = { path = "../../api" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.23.2" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.24.0" }
 tracing = "0.1"
 rand = "0.8"
 
