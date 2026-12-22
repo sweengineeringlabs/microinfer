@@ -1,35 +1,38 @@
-use infer_workload_engine_api::{
-    BenchReport, ExecuteWorkloadEngineRequest, ExecuteWorkloadEngineResponse,
-    PlanWorkloadEngineRequest, PlanWorkloadEngineResponse, ValidateWorkloadEngineRequest,
-    ValidatedPlan, WorkloadEngine, WorkloadEngineError,
-};
 use std::sync::Arc;
+use synchronous_workload_pattern::{
+    BenchReport, ExecuteChunksWorkloadExecutorRequest, ExecuteChunksWorkloadExecutorResponse,
+    ForEachWorkloadExecutorRequest, ForEachWorkloadExecutorResponse, RunWorkloadExecutorRequest,
+    RunWorkloadExecutorResponse, WorkChunk, WorkloadExecutor, WorkloadExecutorError,
+};
 
-/// Shared [`WorkloadEngine`] handle allowing `llmodel_llmodel_lib::kernel` and `swe_ml_tensor`
+/// Shared [`WorkloadExecutor`] handle allowing `llmodel_llmodel_lib::kernel` and `llmtensor`
 /// to report into a single [`BenchReport`] instance.
 pub(crate) struct SharedWorkloadEngine<T>(Arc<T>);
 
-impl<T: WorkloadEngine> WorkloadEngine for SharedWorkloadEngine<T> {
-    fn plan(
+impl<T: WorkloadExecutor> WorkloadExecutor for SharedWorkloadEngine<T> {
+    fn run<R, F: FnOnce() -> R>(
         &self,
-        req: PlanWorkloadEngineRequest,
-    ) -> Result<PlanWorkloadEngineResponse, WorkloadEngineError> {
-        self.0.plan(req)
-    }
-
-    fn validate(
-        &self,
-        req: ValidateWorkloadEngineRequest,
-    ) -> Result<ValidatedPlan, WorkloadEngineError> {
-        self.0.validate(req)
-    }
-
-    fn execute<F: Fn(usize, usize) + Sync>(
-        &self,
-        req: ExecuteWorkloadEngineRequest,
+        req: RunWorkloadExecutorRequest,
         f: F,
-    ) -> Result<ExecuteWorkloadEngineResponse, WorkloadEngineError> {
-        self.0.execute(req, f)
+    ) -> Result<RunWorkloadExecutorResponse<R>, WorkloadExecutorError> {
+        self.0.run(req, f)
+    }
+
+    fn for_each<Item: Send, F: Fn(&mut Item) + Sync>(
+        &self,
+        req: ForEachWorkloadExecutorRequest,
+        items: &mut [Item],
+        f: F,
+    ) -> Result<ForEachWorkloadExecutorResponse, WorkloadExecutorError> {
+        self.0.for_each(req, items, f)
+    }
+
+    fn execute_chunks<F: Fn(WorkChunk) + Sync>(
+        &self,
+        req: ExecuteChunksWorkloadExecutorRequest,
+        f: F,
+    ) -> Result<ExecuteChunksWorkloadExecutorResponse, WorkloadExecutorError> {
+        self.0.execute_chunks(req, f)
     }
 
     fn bench_report(&self) -> Option<BenchReport> {
@@ -41,10 +44,8 @@ impl<T: WorkloadEngine> WorkloadEngine for SharedWorkloadEngine<T> {
     }
 }
 
-impl<T: WorkloadEngine + 'static> From<Arc<T>> for SharedWorkloadEngine<T> {
+impl<T: WorkloadExecutor + 'static> From<Arc<T>> for SharedWorkloadEngine<T> {
     fn from(engine: Arc<T>) -> Self {
         Self(engine)
     }
 }
-
-

@@ -1,7 +1,7 @@
 use anyhow::{Context, bail};
 use infer_hardware_api::{Hardware, HardwareBuilder, HardwareSvc};
 use infer_hardware_spi::SpiHardwareSvc;
-use infer_workload_engine_api::BenchPolicy;
+use synchronous_workload_pattern::BenchPolicy;
 
 /// Stateless startup handler that probes hardware, registers the workload engine,
 /// and launches [`microinfer_runtime_spi::InferCli`].
