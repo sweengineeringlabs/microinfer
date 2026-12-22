@@ -117,11 +117,29 @@ impl HttpRouter {
                         })
                     })
                     .collect();
+                let wall_ms = (report.wall_ns() as f64) / 1_000_000.0;
+                let cpu_ms = (report.cpu_ns() as f64) / 1_000_000.0;
+                let logical_cores = report.logical_cores();
+                let effective_cores = if report.wall_ns() == 0 {
+                    0.0
+                } else {
+                    (report.cpu_ns() as f64) / (report.wall_ns() as f64)
+                };
+                let core_utilization_pct = if logical_cores == 0 {
+                    0.0
+                } else {
+                    (effective_cores / (logical_cores as f64)) * 100.0
+                };
                 Json(serde_json::json!({
                     "enabled": true,
                     "total_calls": total_calls,
                     "total_ms": (total_ns as f64) / 1_000_000.0,
                     "total_waste_events": total_waste_events,
+                    "wall_ms": wall_ms,
+                    "cpu_ms": cpu_ms,
+                    "logical_cores": logical_cores,
+                    "effective_cores": effective_cores,
+                    "core_utilization_pct": core_utilization_pct,
                     "entries": serialized
                 }))
             }
@@ -130,6 +148,11 @@ impl HttpRouter {
                 "total_calls": 0,
                 "total_ms": 0.0,
                 "total_waste_events": 0,
+                "wall_ms": 0.0,
+                "cpu_ms": 0.0,
+                "logical_cores": 0,
+                "effective_cores": 0.0,
+                "core_utilization_pct": 0.0,
                 "entries": []
             })),
         }
