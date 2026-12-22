@@ -22,11 +22,11 @@ microinfer-generation-api = { path = "../../../generation/api" }
 microinfer-generation-spi = { path = "../../../generation/core/local-spi" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 microinfer-prefix-cache-spi = { path = "../../../prefix_cache/core/lru-spi" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.24.0" }
-llmodel-model-cpu-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.24.0" }
-llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.24.0" }
-synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.24.1" }
-synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.24.1" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.25.0" }
+llmodel-model-cpu-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.25.0" }
+llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.25.0" }
+synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.25.0" }
+synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.25.0" }
 tracing = "0.1"
 
 [build-dependencies]
