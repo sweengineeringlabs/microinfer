@@ -75,15 +75,9 @@ def main() -> None:
 
     prompts = ["hi", "how you doing?"]
 
-    try:
-        urllib.request.urlopen(urllib.request.Request(f"{args.bench_base}/v1/bench/reset", method="POST")).read()
-    except Exception:
-        pass
+    urllib.request.urlopen(urllib.request.Request(f"{args.bench_base}/v1/bench/reset", method="POST")).read()
     r_native = run_cli_multiturn("native_rust", args.native_url, args.native_model, prompts, args.timeout)
-    try:
-        bench_native = json.loads(urllib.request.urlopen(f"{args.bench_base}/v1/bench").read())
-    except Exception:
-        bench_native = {"enabled": False, "entries": []}
+    bench_native = json.loads(urllib.request.urlopen(f"{args.bench_base}/v1/bench").read())
 
     r_llama = None if args.skip_llama else run_cli_multiturn("llama_cpp", args.llama_url, args.llama_model, prompts, args.timeout)
     r_ollama = run_cli_multiturn("ollama", args.ollama_url, args.ollama_model, prompts, args.timeout)
@@ -110,11 +104,10 @@ def main() -> None:
     res = {
         "native_rust": r_native,
         "native_bench": {
-            "enabled": bench_native.get("enabled", False),
-            "total_calls": bench_native.get("total_calls", 0),
-            "total_ms": bench_native.get("total_ms", 0.0),
-            "total_waste_events": bench_native.get("total_waste_events", 0),
-            "top8": bench_native.get("entries", [])[:8],
+            "total_calls": bench_native["total_calls"],
+            "total_ms": bench_native["total_ms"],
+            "total_waste_events": bench_native["total_waste_events"],
+            "top8": bench_native["entries"][:8],
         },
         "llama_cpp": r_llama,
         "ollama": r_ollama,

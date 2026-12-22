@@ -30,7 +30,7 @@ mod throttle_spec;
 mod usage;
 
 pub use app_config::AppConfig;
-pub use app_state::AppState;
+pub use app_state::{AppState, BenchReportHook, BenchResetHook};
 pub use bench::LoadReport;
 pub use chat_choice::ChatChoice;
 pub use chat_chunk_choice::ChatChunkChoice;
