@@ -15,7 +15,6 @@ use swe_ml_embedding::{
     EmbeddingsRequest,
     L2Normalize, Normalize,
 };
-use infer_workload_engine_api::WorkloadDesc;
 
 use crate::error::{DaemonError, DaemonResult};
 use microinfer_model_api::{
@@ -128,15 +127,6 @@ impl HttpRouter {
             ));
         }
         Self::validate_sampling(req.temperature(), req.top_k(), req.top_p(), req.repetition_penalty())?;
-
-        let _desc = WorkloadDesc::try_new(
-            req.messages().len().max(1),
-            1,
-            req.max_tokens().max(1),
-            4,
-            true,
-        )
-        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
 
         if req.stream() {
             return Self::handle_chat_stream(state, req).await;
@@ -462,14 +452,6 @@ impl HttpRouter {
             .ok_or_else(|| DaemonError::AtCapacity(state.throttle().capacity()))?;
 
         let prompt_tokens = Self::count_tokens(&state, &req.prompt());
-        let _desc = WorkloadDesc::try_new(
-            prompt_tokens.max(1),
-            1,
-            req.max_tokens().max(1),
-            4,
-            true,
-        )
-        .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?;
         let config = ModelCompletionConfig::try_new(
             req.temperature(),
             req.max_tokens().max(1),

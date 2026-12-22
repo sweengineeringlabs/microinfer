@@ -1,6 +1,5 @@
 use std::time::Instant;
 
-use infer_workload_engine_api::WorkloadDesc;
 use llmodel_llmodel_lib::layers::{KVCache, RecurrentSnapshot};
 use llmodel_llmodel_lib::model::{LanguageModel, NgramDrafter, TokenDrafter};
 use llmodel_llmodel_lib::tokenizer::Tokenizer;
@@ -327,9 +326,6 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             tokens.insert(0, bos);
         }
         let mut cache = self.make_cache()?;
-        let vocab_size = self.model.vocab_size().max(1);
-        let _desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
-            .map_err(GenerationError::Generation)?;
         let v = self.model.vocab_size();
         let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
         let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
@@ -409,9 +405,6 @@ impl<'a, Ten: TensorOps, M: LanguageModel<Ten> + Sync + ?Sized, T: Tokenizer + S
             tokens.insert(0, bos);
         }
         let mut cache = self.make_cache()?;
-        let vocab_size = self.model.vocab_size().max(1);
-        let _desc = WorkloadDesc::try_new(1, vocab_size, 1, 4, true)
-            .map_err(GenerationError::Generation)?;
         let v = self.model.vocab_size();
         let mut buf_logits: Vec<f32> = Vec::with_capacity(v);
         let mut sort_buf: Vec<(f32, usize)> = Vec::with_capacity(v);
