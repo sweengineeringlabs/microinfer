@@ -11,15 +11,12 @@ repository.workspace = true
 microinfer-generation-api = { path = "../../api" }
 microinfer-generation-lib = { path = "../lib" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
-llmodel-llmodel-api = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmodel-llmodel-lib = { git = "https://github.com/sweengineeringlabs/llmodel", branch = "dev" }
-llmtensor-tensor-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.21.1" }
 log = "0.4"
 rand = "0.8"
 
 [dev-dependencies]
 ctor = "0.2"
-llmtensor-tensor-handler = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.16.7" }
 
 [package.metadata.arch]
 package_kind = "spi"

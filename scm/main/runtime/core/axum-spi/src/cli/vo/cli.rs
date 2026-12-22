@@ -1,5 +1,8 @@
 use anyhow::Result;
 use clap::Parser;
+use llmodel_model_api::ModelEngine;
+use microinfer_generation_lib::PrefixCacheEntry;
+use microinfer_prefix_cache_api::PrefixCache;
 use swe_cli::{
     Cli as SweCli, VerbosityArgs, apply_logging_filter, init_env_logger, install_panic_hook,
 };
@@ -19,23 +22,23 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Parse and dispatch `mictl` with handler-injected SafeTensors loader and prefix cache.
-    pub fn run_with<Ten, FLoad, C>(seed: Ten, load_tensors: FLoad, cache: C) -> Result<()>
+    /// Parse and dispatch `mictl` with handler-injected [`ModelEngine`] factory and prefix cache.
+    pub fn run_with<M, FEngine, C>(build_engine: FEngine, cache: C) -> Result<()>
     where
-        Ten: llmtensor_tensor_api::tensor_ops::TensorOps + 'static,
-        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, Ten>>,
-        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
+        M: ModelEngine + Sync,
+        FEngine: FnOnce() -> M,
+        C: PrefixCache<PrefixCacheEntry> + Clone,
     {
         let cli = <Self as Parser>::parse();
-        cli.dispatch_with(seed, load_tensors, cache)
+        cli.dispatch_with(build_engine, cache)
     }
 
-    /// Dispatch a parsed `Cli` with handler-injected SafeTensors loader and prefix cache.
-    pub fn dispatch_with<Ten, FLoad, C>(self, seed: Ten, load_tensors: FLoad, cache: C) -> Result<()>
+    /// Dispatch a parsed `Cli` with handler-injected [`ModelEngine`] factory and prefix cache.
+    pub fn dispatch_with<M, FEngine, C>(self, build_engine: FEngine, cache: C) -> Result<()>
     where
-        Ten: llmtensor_tensor_api::tensor_ops::TensorOps + 'static,
-        FLoad: FnOnce(&std::path::Path) -> Result<std::collections::HashMap<String, Ten>>,
-        C: microinfer_prefix_cache_api::PrefixCache<microinfer_generation_lib::PrefixCacheEntry<Ten>> + Clone,
+        M: ModelEngine + Sync,
+        FEngine: FnOnce() -> M,
+        C: PrefixCache<PrefixCacheEntry> + Clone,
     {
         apply_logging_filter(&self.verbosity.resolve("info"));
         init_env_logger();
@@ -43,7 +46,7 @@ impl Cli {
         match self.command {
             Command::Gguf(cmd) => GgufCommand::execute(cmd),
             Command::Tokenizer(args) => args.run(),
-            Command::Infer(args) => args.run_with(seed, load_tensors, cache),
+            Command::Infer(args) => args.run_with(build_engine, cache),
             Command::Load(args) => args.run(),
         }
     }
@@ -54,5 +57,3 @@ impl SweCli for Cli {
         anyhow::bail!("mictl infer must be launched via RuntimeHandler::run_mictl")
     }
 }
-
-
