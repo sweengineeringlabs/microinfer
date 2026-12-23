@@ -2668,7 +2668,19 @@ def main():
                 workdir = _resolve_agentic_workspace(None, "default")
         else:
             workdir = _resolve_agentic_workspace(args.workdir, "default") if args.workdir else Path.cwd()
-        messages: list = []
+        messages: list = (
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are a coding assistant operating in workspace `{workdir}` (use relative path `.` for the workspace root). "
+                        "When the user asks to inspect, list, read, edit, or run anything in the workspace, immediately invoke the appropriate tool instead of saying you will."
+                    ),
+                }
+            ]
+            if suite == "tool_call"
+            else []
+        )
 
         def _run_one(prompt_text: str):
             if suite == "tool_call":
