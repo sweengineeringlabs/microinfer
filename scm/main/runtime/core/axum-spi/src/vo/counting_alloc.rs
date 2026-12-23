@@ -37,29 +37,12 @@ static BUCKET_BYTES: [AtomicU64; 6] = [
     AtomicU64::new(0),
 ];
 
-#[inline]
-fn bucket_index(size: usize) -> usize {
-    if size <= 64 {
-        0
-    } else if size <= 1024 {
-        1
-    } else if size <= 16 * 1024 {
-        2
-    } else if size <= 256 * 1024 {
-        3
-    } else if size <= 4 * 1024 * 1024 {
-        4
-    } else {
-        5
-    }
-}
-
 /// Counting wrapper around [`System`] for live heap-allocation telemetry in `GET /v1/bench`.
 pub struct CountingAlloc;
 
 impl CountingAlloc {
     /// Enable or disable live allocation counting (disabled by default for zero-overhead prod serving).
-    pub fn set_enabled(enabled: bool) {
+    pub fn configure_tracking(enabled: bool) {
         ALLOC_TRACKING_ENABLED.store(enabled, Ordering::Relaxed);
     }
 
@@ -104,7 +87,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() && ALLOC_TRACKING_ENABLED.load(Ordering::Relaxed) {
             let sz = layout.size();
-            let b = bucket_index(sz);
+            let b = if sz <= 64 { 0 } else if sz <= 1024 { 1 } else if sz <= 16 * 1024 { 2 } else if sz <= 256 * 1024 { 3 } else if sz <= 4 * 1024 * 1024 { 4 } else { 5 };
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(sz as u64, Ordering::Relaxed);
             BUCKET_CALLS[b].fetch_add(1, Ordering::Relaxed);
@@ -125,7 +108,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if !ptr.is_null() && ALLOC_TRACKING_ENABLED.load(Ordering::Relaxed) {
             let sz = layout.size();
-            let b = bucket_index(sz);
+            let b = if sz <= 64 { 0 } else if sz <= 1024 { 1 } else if sz <= 16 * 1024 { 2 } else if sz <= 256 * 1024 { 3 } else if sz <= 4 * 1024 * 1024 { 4 } else { 5 };
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(sz as u64, Ordering::Relaxed);
             BUCKET_CALLS[b].fetch_add(1, Ordering::Relaxed);
@@ -137,7 +120,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let out = unsafe { System.realloc(ptr, layout, new_size) };
         if !out.is_null() && ALLOC_TRACKING_ENABLED.load(Ordering::Relaxed) {
-            let b = bucket_index(new_size);
+            let b = if new_size <= 64 { 0 } else if new_size <= 1024 { 1 } else if new_size <= 16 * 1024 { 2 } else if new_size <= 256 * 1024 { 3 } else if new_size <= 4 * 1024 * 1024 { 4 } else { 5 };
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
             BUCKET_CALLS[b].fetch_add(1, Ordering::Relaxed);
