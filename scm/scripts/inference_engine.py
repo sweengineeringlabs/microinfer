@@ -52,7 +52,6 @@ KNOWN_SCRIPT_MODELS = [
 DEFAULT_OLLAMA_MODEL = "nvidia-nemotron-3.5-bolt-e4b-q8_0"
 
 ALL_BACKENDS = ["native_rust", "llama_cpp", "ollama"]
-MAX_ROUNDS = 20
 
 DEFAULT_ESSAY_PROMPTS = [
     "We are building a pure-Rust native inference engine targeting superior CPU inference engine parity and beyond. What is your opinion on building a native Rust inference engine from scratch versus relying on C++ bindings, and what architectural tradeoffs matter most for throughput and latency?",
@@ -1663,7 +1662,7 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
     nudged_after_error = False
     retried_empty = False
     force_tool_next = False
-    for _ in range(MAX_ROUNDS):
+    while True:
         started = False
         sp = None if quiet else Spinner("thinking")
         if sp is not None:
@@ -1778,53 +1777,6 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
                 "name": name,
                 "content": out,
             })
-
-    # Reached MAX_ROUNDS while still invoking tools — force one final no_tools summary turn.
-    summary_msgs = _flatten_tool_history(messages) + [
-        {
-            "role": "user",
-            "content": "Tool round limit reached. Summarize what you found and answer the request directly.",
-        }
-    ]
-    started = False
-    sp = None if quiet else Spinner("summarizing")
-    if sp is not None:
-        sp.__enter__()
-
-    def _on_summary_delta(tok: str):
-        nonlocal started
-        if quiet:
-            return
-        if not started:
-            if sp is not None:
-                sp.stop()
-            print(f"\n{GREEN}{BOLD}agent>{RESET} ", end="", flush=True)
-            started = True
-        print(tok, end="", flush=True)
-
-    try:
-        final_msg = chat_with_tools(
-            url,
-            model,
-            summary_msgs,
-            max_tokens,
-            timeout,
-            on_delta=_on_summary_delta,
-            no_tools=True,
-        )
-    finally:
-        if sp is not None:
-            sp.stop()
-    if not quiet and started:
-        print()
-    messages.append(final_msg)
-    final_content = (final_msg.get("content") or "").strip()
-    elapsed = time.time() - t0
-    if not quiet:
-        if not started:
-            print(f"\n{GREEN}{BOLD}agent>{RESET} {final_content or '(empty response from model)'}")
-        print(f"  {DIM}[{elapsed:.1f}s]{RESET}")
-    return final_content, elapsed
 
 
 def run_bench(suite: str, backends: list[str], urls: dict[str, str], model: str, formats: list[str], prompts: list[str], workdir: Path, max_tokens: int, timeout: int):
@@ -2833,13 +2785,13 @@ def main():
                         f"You are a concise, accurate engineering assistant operating in workspace `{workdir}` "
                         f"(use relative path `.` for the workspace root). Today's date (UTC): {today_utc}.\n"
                         "Rules:\n"
-                        "- When a request requires inspecting files, running commands, or looking up current information, "
-                        "immediately invoke the appropriate tool instead of saying you will.\n"
-                        "- Base every fact, version number, and date strictly on tool output. Never invent, extrapolate, or guess dates or numbers.\n"
+                        "- Act, don't instruct: when the user asks you to inspect, edit, build, test, or run something, execute it yourself with your tools instead of handing commands back to the user.\n"
+                        "- Be economical with tool calls: read only what you need, never re-read files you already inspected, and stop calling tools as soon as you have verified the result.\n"
+                        "- Base every fact, version number, output, and date strictly on tool output. Never invent, extrapolate, or guess.\n"
                         "- If a `web_search` snippet is truncated or ambiguous for a factual question, call `fetch_url` on the exact URL returned by `web_search` to verify before answering.\n"
                         "- Never guess or construct URLs — only pass exact URLs returned by `web_search` or given by the user.\n"
                         "- Never end a turn with 'Let me try...' or 'I'll check...' without emitting a tool call in the same response.\n"
-                        "- Be concise and direct: give the verified answer once, cite only sources you actually read, and omit filler or repetitive summaries."
+                        "- Be concise and direct: report the actual verified result once, cite only sources/commands you actually ran, and omit filler or repetitive summaries."
                     ),
                 }
             ]
