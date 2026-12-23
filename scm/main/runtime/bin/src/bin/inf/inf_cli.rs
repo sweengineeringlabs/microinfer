@@ -170,6 +170,7 @@ impl InfCli {
     fn init_runtime(bench_env: Option<String>, lora_specs: Option<String>) -> Result<BenchPolicy> {
         let profile = Self::probe_hardware::<SpiHardwareSvc>()?;
         let bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
+        microinfer_runtime_spi::CountingAlloc::set_enabled(bench_policy != BenchPolicy::Disabled);
 
         if let Some(specs) = lora_specs {
             let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&profile);
