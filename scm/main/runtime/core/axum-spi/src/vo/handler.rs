@@ -414,6 +414,7 @@ impl HttpRouter {
             let mut generated_ids: Vec<u32> = Vec::new();
             let mut emitted_len = 0usize;
             let mut sent_role = false;
+            let start = Instant::now();
 
             let (tok_tx, tok_rx) = std::sync::mpsc::channel::<u32>();
             let res = std::thread::scope(|s| {
@@ -473,10 +474,13 @@ impl HttpRouter {
 
             match res {
                 Ok(resp) => {
+                    let elapsed = start.elapsed();
                     let output = resp.text();
                     let completion_tokens = generated_ids.len().max(Self::count_tokens(&state, &output));
                     if has_tools {
                         let (parsed_calls, clean_content) = Self::extract_tool_calls(&output);
+                        let n_calls = parsed_calls.len();
+                        let content_chars = clean_content.len();
                         let (delta_json, finish_reason) = if parsed_calls.is_empty() {
                             (serde_json::json!({"role": "assistant", "content": clean_content}), "stop")
                         } else {
@@ -499,6 +503,15 @@ impl HttpRouter {
                                 "tool_calls",
                             )
                         };
+                        log::info!(
+                            "Generated (stream) {} tokens in {:.2}s ({:.1} tok/s) finish_reason={} tool_calls={} content_chars={}",
+                            completion_tokens,
+                            elapsed.as_secs_f64(),
+                            completion_tokens as f64 / elapsed.as_secs_f64().max(1e-9),
+                            finish_reason,
+                            n_calls,
+                            content_chars
+                        );
                         let chunk = serde_json::json!({
                             "id": completion_id, "object": "chat.completion.chunk",
                             "created": created, "model": model_id,
@@ -507,6 +520,13 @@ impl HttpRouter {
                         });
                         let _ = tx.send(format!("data: {}\n\ndata: [DONE]\n\n", serde_json::to_string(&chunk).unwrap_or_default()));
                     } else {
+                        log::info!(
+                            "Generated (stream) {} tokens in {:.2}s ({:.1} tok/s) finish_reason=stop content_chars={}",
+                            completion_tokens,
+                            elapsed.as_secs_f64(),
+                            completion_tokens as f64 / elapsed.as_secs_f64().max(1e-9),
+                            output.len()
+                        );
                         if output.len() > emitted_len {
                             let rem = &output[emitted_len..];
                             let delta_obj = if !sent_role {
@@ -531,6 +551,11 @@ impl HttpRouter {
                     }
                 }
                 Err(e) => {
+                    log::error!(
+                        "Stream generation failed after {:.2}s: {}",
+                        start.elapsed().as_secs_f64(),
+                        e
+                    );
                     let err_chunk = serde_json::json!({"error": {"message": e.to_string(), "type": "server_error"}});
                     let _ = tx.send(format!("data: {}\n\ndata: [DONE]\n\n", serde_json::to_string(&err_chunk).unwrap_or_default()));
                 }
