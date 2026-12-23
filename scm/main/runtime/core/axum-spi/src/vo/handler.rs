@@ -852,7 +852,7 @@ impl HttpRouter {
             out.push_str("\n</parameters>\n</function>");
         }
         out.push_str(
-            "\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>",
+            "\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- When an action requires a tool, emit the <tool_call> block directly — never just say you will run it without emitting <tool_call>\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>",
         );
         if let Some(choice) = tool_choice {
             if choice.as_str() == Some("required") {
@@ -981,6 +981,26 @@ impl HttpRouter {
             if Self::push_tool_call_if_valid(&mut calls, &body, false) {
                 remaining.truncate(start);
             }
+        }
+
+        // Also accept bare `<function=NAME>...</function>` (optionally followed by
+        // `</tool_call>`) when the model or tokenizer omitted the opening `<tool_call>` tag.
+        while let Some(start) = remaining.find("<function=") {
+            let after_start = &remaining[start..];
+            let Some(fn_end_rel) = after_start.find("</function>") else {
+                break;
+            };
+            let fn_end_abs = start + fn_end_rel + "</function>".len();
+            if !Self::push_tool_call_if_valid(&mut calls, &remaining[start..fn_end_abs], false) {
+                break;
+            }
+            let mut remove_end = fn_end_abs;
+            let tail = &remaining[fn_end_abs..];
+            let ws_len = tail.len() - tail.trim_start().len();
+            if tail[ws_len..].starts_with("</tool_call>") {
+                remove_end = fn_end_abs + ws_len + "</tool_call>".len();
+            }
+            remaining.replace_range(start..remove_end, "");
         }
 
         if calls.is_empty() {
@@ -1222,6 +1242,17 @@ mod tool_tests {
         let (none, kept) = HttpRouter::extract_tool_calls("Let me look.\n<tool_call>{\"na");
         assert!(none.is_empty());
         assert_eq!(kept, "Let me look.\n<tool_call>{\"na");
+    }
+
+    #[test]
+    fn test_extract_tool_calls_accepts_bare_function_missing_opening_tool_call_tag() {
+        let (calls, rest) = HttpRouter::extract_tool_calls(
+            "<function=list_files>\n<parameter=path>\n.\n</parameter>\n</function>\n</tool_call>",
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "list_files");
+        assert_eq!(calls[0]["function"]["arguments"], r#"{"path":"."}"#);
+        assert!(rest.is_empty(), "expected empty remainder, got {rest:?}");
     }
 
     #[test]
