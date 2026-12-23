@@ -10,6 +10,7 @@ import queue
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import textwrap
@@ -51,7 +52,7 @@ KNOWN_SCRIPT_MODELS = [
 DEFAULT_OLLAMA_MODEL = "nvidia-nemotron-3.5-bolt-e4b-q8_0"
 
 ALL_BACKENDS = ["native_rust", "llama_cpp", "ollama"]
-MAX_ROUNDS = 6
+MAX_ROUNDS = 20
 
 DEFAULT_ESSAY_PROMPTS = [
     "We are building a pure-Rust native inference engine targeting superior CPU inference engine parity and beyond. What is your opinion on building a native Rust inference engine from scratch versus relying on C++ bindings, and what architectural tradeoffs matter most for throughput and latency?",
@@ -300,8 +301,20 @@ def _http_timeout(timeout: int | None) -> int | None:
     return None if (timeout is None or timeout <= 0) else timeout
 
 
+def _is_port_free(port: int) -> bool:
+    """Return True if 127.0.0.1:<port> can be bound (no existing server listening)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
 def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int | None = 0) -> str:
-    """Start `inf serve --model <gguf> --port <port>` and wait for /health."""
+    """Start `inf serve --model <gguf> --port <port>` and wait for /v1/models."""
+    if not _is_port_free(port):
+        raise RuntimeError(f"port {port} is already in use by another process")
     infer_bin = find_infer_binary()
     if not infer_bin:
         raise RuntimeError(
@@ -318,7 +331,7 @@ def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int |
         start_new_session=True,
     )
     log_file.close()
-    health_url = f"http://127.0.0.1:{port}/health"
+    models_url = f"http://127.0.0.1:{port}/v1/models"
     chat_url = f"http://127.0.0.1:{port}/v1/chat/completions"
     sp = Spinner(f"starting {model_id} on :{port}")
     sp.__enter__()
@@ -334,9 +347,12 @@ def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int |
                     pass
                 raise RuntimeError(f"inf serve exited ({proc.returncode}); see {log_path}\n{tail}")
             try:
-                with urllib.request.urlopen(health_url, timeout=1.0) as r:
+                with urllib.request.urlopen(models_url, timeout=1.0) as r:
                     if r.status == 200:
-                        return chat_url
+                        data = json.loads(r.read().decode("utf-8"))
+                        items = data.get("data") or []
+                        if items and items[0].get("owned_by") != "llamacpp":
+                            return chat_url
             except Exception:
                 pass
             time.sleep(0.5)
@@ -345,7 +361,7 @@ def start_infer_server(gguf_path: Path, model_id: str, port: int, timeout: int |
         raise
     finally:
         sp.stop()
-    raise RuntimeError(f"timed out waiting for {health_url}; see {log_path}")
+    raise RuntimeError(f"timed out waiting for {models_url}; see {log_path}")
 
 
 def default_url_for(backend: str, llama_cpp_url: str | None = None) -> str:
@@ -819,7 +835,10 @@ def _pick_backend_and_endpoint(
                 )
                 continue
             used_ports = {int(u.split(":")[2].split("/")[0]) for u, _ in live_infer}
-            free_port = next((p for p in range(8080, 8095) if p not in used_ports), 8082)
+            free_port = next((p for p in range(8080, 8100) if p not in used_ports and _is_port_free(p)), None)
+            if free_port is None:
+                print(f"{RED}error:{RESET} no free port available in 8080..8099")
+                continue
             try:
                 chosen_url = start_infer_server(chosen_path, chosen_id, free_port, timeout=args.timeout)
             except Exception as exc:
