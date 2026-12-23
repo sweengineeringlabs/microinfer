@@ -2668,13 +2668,20 @@ def main():
                 workdir = _resolve_agentic_workspace(None, "default")
         else:
             workdir = _resolve_agentic_workspace(args.workdir, "default") if args.workdir else Path.cwd()
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         messages: list = (
             [
                 {
                     "role": "system",
                     "content": (
-                        f"You are a coding assistant operating in workspace `{workdir}` (use relative path `.` for the workspace root). "
-                        "When the user asks to inspect, list, read, edit, or run anything in the workspace, immediately invoke the appropriate tool instead of saying you will."
+                        f"You are a concise, accurate engineering assistant operating in workspace `{workdir}` "
+                        f"(use relative path `.` for the workspace root). Today's date (UTC): {today_utc}.\n"
+                        "Rules:\n"
+                        "- When a request requires inspecting files, running commands, or looking up current information, "
+                        "immediately invoke the appropriate tool instead of saying you will.\n"
+                        "- Base every fact, version number, and date strictly on tool output. Never invent, extrapolate, or guess dates or numbers.\n"
+                        "- If a `web_search` snippet is truncated or ambiguous for a factual question, call `fetch_url` on the official source page to verify before answering.\n"
+                        "- Be concise and direct: give the verified answer once, cite only sources you actually read, and omit filler or repetitive summaries."
                     ),
                 }
             ]
