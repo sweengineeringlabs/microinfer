@@ -1341,6 +1341,76 @@ def _format_tool_action(name: str, args: dict) -> str:
     return f"{name} {args}"
 
 
+class ToolCache:
+    """Session-scoped cache for read-only tool calls with mtime/TTL/mutation invalidation."""
+
+    def __init__(self, ttl_s: float = 900.0):
+        self._ttl_s = ttl_s
+        self._fs_cache: dict[tuple[str, str], tuple[tuple[int, int], str]] = {}
+        self._net_cache: dict[tuple[str, str], tuple[float, str]] = {}
+        self._ws_cache: dict[tuple[str, str], str] = {}
+
+    @staticmethod
+    def _is_readonly_git(args: dict) -> bool:
+        raw_args = args.get("args", "")
+        parts = shlex.split(raw_args) if isinstance(raw_args, str) else list(raw_args)
+        sub = next((p for p in parts if not p.startswith("-")), "")
+        return bool(sub and sub in _GIT_READ_SUBCMDS and not (sub in ("branch", "tag") and any(f in parts for f in _GIT_DELETE_FLAGS)))
+
+    def invalidate_workspace(self) -> None:
+        self._ws_cache.clear()
+
+    def execute(self, workdir: Path, name: str, args: dict, policy: str = "full") -> tuple[str, bool]:
+        if name in ("read_file", "list_files"):
+            rel = args.get("path", "." if name == "list_files" else "")
+            try:
+                target = safe_path(workdir, rel)
+                st = target.stat()
+                sig = (st.st_mtime_ns, st.st_size)
+                key = (name, str(target))
+                hit = self._fs_cache.get(key)
+                if hit is not None and hit[0] == sig:
+                    return hit[1], True
+            except Exception:
+                key = None
+                sig = None
+            out = run_tool(workdir, name, args, policy=policy)
+            if key is not None and sig is not None:
+                self._fs_cache[key] = (sig, out)
+            return out, False
+
+        if name in ("web_search", "fetch_url"):
+            norm = (
+                f"{str(args.get('query', '')).strip().lower()}|{args.get('max_results', 5)}"
+                if name == "web_search"
+                else str(args.get("url", "")).strip()
+            )
+            key = (name, norm)
+            now = time.monotonic()
+            hit = self._net_cache.get(key)
+            if hit is not None and (now - hit[0]) < self._ttl_s:
+                return hit[1], True
+            out = run_tool(workdir, name, args, policy=policy)
+            self._net_cache[key] = (now, out)
+            return out, False
+
+        if name == "swartch" or (name == "git" and self._is_readonly_git(args)):
+            norm = str(args.get("args", "")).strip()
+            key = (name, norm)
+            hit = self._ws_cache.get(key)
+            if hit is not None:
+                return hit, True
+            out = run_tool(workdir, name, args, policy=policy)
+            self._ws_cache[key] = out
+            return out, False
+
+        # Mutating or side-effecting tool: execute and invalidate workspace caches.
+        try:
+            return run_tool(workdir, name, args, policy=policy), False
+        finally:
+            self.invalidate_workspace()
+
+
 def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
     if name == "web_search":
         return _web_search(str(args.get("query", "")), args.get("max_results", 5))
@@ -1655,9 +1725,10 @@ _DEFERRED_INTENT_RE = re.compile(
 )
 
 
-def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False) -> tuple[str, float]:
+def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False, tool_cache: ToolCache | None = None) -> tuple[str, float]:
     messages.append({"role": "user", "content": user_text})
     t0 = time.time()
+    cache = tool_cache if tool_cache is not None else ToolCache()
     last_round_had_error = False
     nudged_after_error = False
     retried_empty = False
@@ -1760,8 +1831,9 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
             tsp = None if quiet else Spinner(action)
             if tsp is not None:
                 tsp.__enter__()
+            from_cache = False
             try:
-                out = run_tool(workdir, name, args, policy="full")
+                out, from_cache = cache.execute(workdir, name, args, policy="full")
             except Exception as e:
                 out = f"error: {e}"
                 last_round_had_error = True
@@ -1770,7 +1842,8 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
                     tsp.stop()
             if not quiet:
                 preview = out.splitlines()[0][:100] if out else "(ok)"
-                print(f"  {YELLOW}[doing]{RESET} {action} {DIM}-> {preview}{RESET}")
+                tag = f"{CYAN}[cached]{RESET}" if from_cache else f"{YELLOW}[doing]{RESET}"
+                print(f"  {tag} {action} {DIM}-> {preview}{RESET}")
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc.get("id", "call_0"),
@@ -2799,9 +2872,11 @@ def main():
             else []
         )
 
+        tool_cache = ToolCache()
+
         def _run_one(prompt_text: str):
             if suite == "tool_call":
-                run_tool_turn(url, model, workdir, messages, prompt_text, args.max_tokens, args.timeout)
+                run_tool_turn(url, model, workdir, messages, prompt_text, args.max_tokens, args.timeout, tool_cache=tool_cache)
             else:
                 run_essay_turn(url, model, messages, prompt_text, args.max_tokens, args.timeout)
 
