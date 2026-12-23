@@ -277,17 +277,19 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
         Ok((logits_data[start..].to_vec(), resp.cache_len()))
     }
 
-    fn decode_step(&self, token: u32, session: SessionHandle) -> GenerationResult<(Vec<f32>, usize)> {
-        let resp = self
-            .engine
+    fn decode_step(
+        &self,
+        token: u32,
+        session: SessionHandle,
+    ) -> GenerationResult<llmodel_model_api::ForwardLogitsModelEngineResponse> {
+        self.engine
             .forward_logits(ForwardLogitsModelEngineRequest::new(
                 &[token],
                 1,
                 Some(session),
                 false,
             ))
-            .map_err(|e| GenerationError::Backend(Box::new(e)))?;
-        Ok((resp.logits().to_vec(), resp.cache_len()))
+            .map_err(|e| GenerationError::Backend(Box::new(e)))
     }
 
     fn validate_params(&self) -> GenerationResult<()> {
@@ -393,13 +395,13 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             let _t_step = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
 
             let _t_model = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            let (logits, new_len) = self.decode_step(next_token, session)?;
-            cache_len = new_len;
+            let resp = self.decode_step(next_token, session)?;
+            cache_len = resp.cache_len();
             let _ = cache_len;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(&logits, tokens, &mut buf_logits, &mut sort_buf);
+            next_token = self.sample_token(resp.logits(), tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
@@ -476,11 +478,11 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             let _t_step = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
 
             let _t_model = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            let (logits, _) = self.decode_step(next_token, session)?;
+            let resp = self.decode_step(next_token, session)?;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(&logits, tokens, &mut buf_logits, &mut sort_buf);
+            next_token = self.sample_token(resp.logits(), tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
@@ -536,9 +538,9 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             };
 
             if draft.is_empty() {
-                let (logits, new_len) = self.decode_step(next_token, session)?;
-                cache_len = new_len;
-                next_token = SamplingBuffer::argmax(&logits);
+                let resp = self.decode_step(next_token, session)?;
+                cache_len = resp.cache_len();
+                next_token = SamplingBuffer::argmax(resp.logits());
                 if self.eos_token_id == Some(next_token) {
                     break;
                 }
@@ -912,12 +914,12 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             let _t_step = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
 
             let _t_model = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            let (logits, _) = self.decode_step(next_token, session)?;
+            let resp = self.decode_step(next_token, session)?;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
             next_token = self.sample_with_constraint(
-                &logits,
+                resp.logits(),
                 &tokens,
                 &mut buf_logits,
                 &mut sort_buf,
