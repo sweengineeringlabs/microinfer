@@ -1,8 +1,9 @@
 //! Lock-free process-wide heap allocation counter wrapping [`std::alloc::System`].
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+static ALLOC_TRACKING_ENABLED: AtomicBool = AtomicBool::new(false);
 static ALLOC_CALLS: AtomicU64 = AtomicU64::new(0);
 static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 static DEALLOC_CALLS: AtomicU64 = AtomicU64::new(0);
@@ -57,6 +58,11 @@ fn bucket_index(size: usize) -> usize {
 pub struct CountingAlloc;
 
 impl CountingAlloc {
+    /// Enable or disable live allocation counting (disabled by default for zero-overhead prod serving).
+    pub fn set_enabled(enabled: bool) {
+        ALLOC_TRACKING_ENABLED.store(enabled, Ordering::Relaxed);
+    }
+
     /// Snapshot `(alloc_calls, alloc_bytes, dealloc_calls, dealloc_bytes)` since start or last reset.
     pub fn snapshot() -> (u64, u64, u64, u64) {
         (
@@ -96,7 +102,7 @@ impl CountingAlloc {
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() {
+        if !ptr.is_null() && ALLOC_TRACKING_ENABLED.load(Ordering::Relaxed) {
             let sz = layout.size();
             let b = bucket_index(sz);
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -108,14 +114,16 @@ unsafe impl GlobalAlloc for CountingAlloc {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        DEALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
-        DEALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+        if ALLOC_TRACKING_ENABLED.load(Ordering::Relaxed) {
+            DEALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+            DEALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+        }
         unsafe { System.dealloc(ptr, layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc_zeroed(layout) };
-        if !ptr.is_null() {
+        if !ptr.is_null() && ALLOC_TRACKING_ENABLED.load(Ordering::Relaxed) {
             let sz = layout.size();
             let b = bucket_index(sz);
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -128,7 +136,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let out = unsafe { System.realloc(ptr, layout, new_size) };
-        if !out.is_null() {
+        if !out.is_null() && ALLOC_TRACKING_ENABLED.load(Ordering::Relaxed) {
             let b = bucket_index(new_size);
             ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
