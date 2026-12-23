@@ -1881,7 +1881,7 @@ dependencies = [
 [[package]]
 name = "llmodel-gguf-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1889,7 +1889,7 @@ dependencies = [
 [[package]]
 name = "llmodel-gguf-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmodel-gguf-api",
  "tracing",
@@ -1898,7 +1898,7 @@ dependencies = [
 [[package]]
 name = "llmodel-gguf-mmap-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "half",
  "llmodel-gguf-api",
@@ -1909,7 +1909,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmtensor-tensor-api",
  "serde",
@@ -1919,7 +1919,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmlora-api",
  "synchronous-workload-pattern",
@@ -1929,7 +1929,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-cpu-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "bytemuck",
  "crc32fast",
@@ -1940,7 +1940,7 @@ dependencies = [
  "llmodel-llmodel-api",
  "llmodel-model-api",
  "llmtensor-tensor-api",
- "llmtensor-tensor-handler",
+ "llmtensor-tensor-std",
  "llmweights",
  "log",
  "memmap2",
@@ -1957,7 +1957,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmodel-model-api",
  "tracing",
@@ -1966,7 +1966,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1974,7 +1974,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-bpe-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmodel-tokenizer-api",
  "regex",
@@ -1985,7 +1985,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmodel-tokenizer-api",
  "tracing",
@@ -1994,7 +1994,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-hf-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmodel-tokenizer-api",
  "tokenizers",
@@ -2004,7 +2004,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.3#02e2ac51f2d6ed1bd286736373086c79297fcc64"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.26.4#83712082007e5afb58ce5fed7a28f2f9bb0e7f1b"
 dependencies = [
  "llmodel-tokenizer-api",
  "tracing",
@@ -2032,24 +2032,17 @@ dependencies = [
 [[package]]
 name = "llmtensor-tensor-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.13#d94e6b821022d1515898d5c22fd2b2e0465f0d50"
 dependencies = [
+ "bytemuck",
+ "bytes",
  "thiserror 2.0.18",
-]
-
-[[package]]
-name = "llmtensor-tensor-handler"
-version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
-dependencies = [
- "llmtensor-tensor-api",
- "llmtensor-tensor-std",
 ]
 
 [[package]]
 name = "llmtensor-tensor-lib"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.13#d94e6b821022d1515898d5c22fd2b2e0465f0d50"
 dependencies = [
  "llmtensor-tensor-api",
 ]
@@ -2057,9 +2050,10 @@ dependencies = [
 [[package]]
 name = "llmtensor-tensor-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.7#86274ea419d6fc927cb1be3dcab0369424272288"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.16.13#d94e6b821022d1515898d5c22fd2b2e0465f0d50"
 dependencies = [
  "bytemuck",
+ "bytes",
  "faer",
  "half",
  "llmtensor-tensor-api",
