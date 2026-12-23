@@ -1642,6 +1642,7 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
     t0 = time.time()
     last_round_had_error = False
     nudged_after_error = False
+    retried_empty = False
     force_tool_next = False
     for _ in range(MAX_ROUNDS):
         started = False
@@ -1681,9 +1682,39 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
         tcs = msg.get("tool_calls") or []
         if not tcs:
             content = (msg.get("content") or "").strip()
+            if not content and not retried_empty:
+                retried_empty = True
+                messages.pop()  # drop empty assistant message
+                summary_msgs = _flatten_tool_history(messages) + [
+                    {
+                        "role": "user",
+                        "content": "Provide your final answer directly and concisely now.",
+                    }
+                ]
+                sp2 = None if quiet else Spinner("summarizing")
+                if sp2 is not None:
+                    sp2.__enter__()
+                try:
+                    msg = chat_with_tools(
+                        url,
+                        model,
+                        summary_msgs,
+                        max_tokens,
+                        timeout,
+                        on_delta=_on_delta,
+                        no_tools=True,
+                    )
+                finally:
+                    if sp2 is not None:
+                        sp2.stop()
+                if not quiet and started:
+                    print()
+                messages.append(msg)
+                content = (msg.get("content") or "").strip()
             if (
                 last_round_had_error
                 and not nudged_after_error
+                and content
                 and len(content) < 280
                 and _DEFERRED_INTENT_RE.search(content)
             ):
@@ -1697,7 +1728,7 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
             elapsed = time.time() - t0
             if not quiet:
                 if not started:
-                    print(f"\n{GREEN}{BOLD}agent>{RESET} {content}")
+                    print(f"\n{GREEN}{BOLD}agent>{RESET} {content or '(empty response from model)'}")
                 print(f"  {DIM}[{elapsed:.1f}s]{RESET}")
             return content, elapsed
         last_round_had_error = False
@@ -1728,7 +1759,53 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
                 "name": name,
                 "content": out,
             })
-    return "", time.time() - t0
+
+    # Reached MAX_ROUNDS while still invoking tools — force one final no_tools summary turn.
+    summary_msgs = _flatten_tool_history(messages) + [
+        {
+            "role": "user",
+            "content": "Tool round limit reached. Summarize what you found and answer the request directly.",
+        }
+    ]
+    started = False
+    sp = None if quiet else Spinner("summarizing")
+    if sp is not None:
+        sp.__enter__()
+
+    def _on_summary_delta(tok: str):
+        nonlocal started
+        if quiet:
+            return
+        if not started:
+            if sp is not None:
+                sp.stop()
+            print(f"\n{GREEN}{BOLD}agent>{RESET} ", end="", flush=True)
+            started = True
+        print(tok, end="", flush=True)
+
+    try:
+        final_msg = chat_with_tools(
+            url,
+            model,
+            summary_msgs,
+            max_tokens,
+            timeout,
+            on_delta=_on_summary_delta,
+            no_tools=True,
+        )
+    finally:
+        if sp is not None:
+            sp.stop()
+    if not quiet and started:
+        print()
+    messages.append(final_msg)
+    final_content = (final_msg.get("content") or "").strip()
+    elapsed = time.time() - t0
+    if not quiet:
+        if not started:
+            print(f"\n{GREEN}{BOLD}agent>{RESET} {final_content or '(empty response from model)'}")
+        print(f"  {DIM}[{elapsed:.1f}s]{RESET}")
+    return final_content, elapsed
 
 
 def run_bench(suite: str, backends: list[str], urls: dict[str, str], model: str, formats: list[str], prompts: list[str], workdir: Path, max_tokens: int, timeout: int):
