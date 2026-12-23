@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unified inference client & benchmark suite (native_rust vs llama_cpp vs ollama)."""
 import argparse
+import atexit
 import html
 import itertools
 import json
@@ -21,6 +22,21 @@ import urllib.request
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+
+try:
+    import readline as _readline
+except ImportError:
+    _readline = None
+
+if _readline is not None:
+    _HIST_PATH = Path.home() / ".inference_engine_history"
+    try:
+        if _HIST_PATH.exists():
+            _readline.read_history_file(str(_HIST_PATH))
+        _readline.set_history_length(500)
+        atexit.register(_readline.write_history_file, str(_HIST_PATH))
+    except OSError:
+        pass
 
 PORTS_TO_PROBE = (8080, 8081, 8082, 8083, 8084, 8085)
 INFER_URL = "http://127.0.0.1:8080/v1/chat/completions"
@@ -2721,9 +2737,15 @@ def main():
             sys.exit(1)
 
         go_back = False
+        _rl_you = (
+            f"\x01{CYAN}{BOLD}\x02you>\x01{RESET}\x02 "
+            if _readline is not None and USE_COLOR
+            else f"{CYAN}{BOLD}you>{RESET} "
+        )
         while True:
             try:
-                line = input(f"\n{CYAN}{BOLD}you>{RESET} ").strip()
+                print()
+                line = input(_rl_you).strip()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
