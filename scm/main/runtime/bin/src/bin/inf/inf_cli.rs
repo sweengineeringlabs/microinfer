@@ -3,6 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+
+#[global_allocator]
+static GLOBAL_ALLOC: microinfer_runtime_spi::CountingAlloc = microinfer_runtime_spi::CountingAlloc;
 use clap::{Args, Parser, Subcommand};
 use infer_hardware_api::{Hardware, HardwareBuilder, HardwareProfile, HardwareSvc};
 use infer_hardware_spi::SpiHardwareSvc;
@@ -170,7 +173,7 @@ impl InfCli {
     fn init_runtime(bench_env: Option<String>, lora_specs: Option<String>) -> Result<BenchPolicy> {
         let profile = Self::probe_hardware::<SpiHardwareSvc>()?;
         let bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
-        microinfer_runtime_spi::CountingAlloc::set_enabled(bench_policy != BenchPolicy::Disabled);
+        microinfer_runtime_spi::CountingAlloc::configure_tracking(bench_policy != BenchPolicy::Disabled);
 
         if let Some(specs) = lora_specs {
             let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&profile);
