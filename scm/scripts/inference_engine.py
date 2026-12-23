@@ -1271,9 +1271,16 @@ def _fetch_url(url: str) -> str:
         u,
         headers={"User-Agent": "Mozilla/5.0 (compatible; microinfer-agent/1.0)"},
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        raw = resp.read(200_000)
-        ctype = resp.headers.get("Content-Type", "")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read(200_000)
+            ctype = resp.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise RuntimeError(
+                f"HTTP Error 404: Not Found for {u} — do not guess URLs; use an exact URL from web_search or run web_search first"
+            ) from None
+        raise
     text = raw.decode("utf-8", errors="replace")
     if "html" in ctype.lower() or "<html" in text[:512].lower():
         parser = _HTMLTextExtractor()
@@ -1483,7 +1490,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "fetch_url",
-            "description": "Fetch an http/https URL and return readable plain text (max 8000 chars).",
+            "description": "Fetch an exact http/https URL (from web_search results or the user; never guess URLs) and return readable plain text (max 8000 chars).",
             "parameters": {
                 "type": "object",
                 "properties": {"url": {"type": "string"}},
@@ -1556,6 +1563,7 @@ def chat_with_tools(
     on_delta=None,
     cancel_ev: threading.Event | None = None,
     no_tools: bool = False,
+    tool_choice: str | dict | None = None,
 ) -> dict:
     body = {
         "model": model,
@@ -1566,6 +1574,8 @@ def chat_with_tools(
     }
     if no_tools:
         body.pop("tools", None)
+    elif tool_choice is not None:
+        body["tool_choice"] = tool_choice
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
     )
@@ -1621,9 +1631,18 @@ def chat_with_tools(
         return msg
 
 
+_DEFERRED_INTENT_RE = re.compile(
+    r"\b(let me|i['’]ll|i will|i['’]m going to|trying|fetching|checking)\b",
+    re.IGNORECASE,
+)
+
+
 def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False) -> tuple[str, float]:
     messages.append({"role": "user", "content": user_text})
     t0 = time.time()
+    last_round_had_error = False
+    nudged_after_error = False
+    force_tool_next = False
     for _ in range(MAX_ROUNDS):
         started = False
         sp = None if quiet else Spinner("thinking")
@@ -1642,22 +1661,46 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
             print(tok, end="", flush=True)
 
         try:
-            msg = chat_with_tools(url, model, messages, max_tokens, timeout, on_delta=_on_delta)
+            msg = chat_with_tools(
+                url,
+                model,
+                messages,
+                max_tokens,
+                timeout,
+                on_delta=_on_delta,
+                tool_choice="required" if force_tool_next else None,
+            )
         finally:
             if sp is not None:
                 sp.stop()
+        force_tool_next = False
         if not quiet and started:
             print()
 
         messages.append(msg)
         tcs = msg.get("tool_calls") or []
         if not tcs:
+            content = (msg.get("content") or "").strip()
+            if (
+                last_round_had_error
+                and not nudged_after_error
+                and len(content) < 280
+                and _DEFERRED_INTENT_RE.search(content)
+            ):
+                nudged_after_error = True
+                force_tool_next = True
+                messages.append({
+                    "role": "user",
+                    "content": "Execute that tool call now instead of narrating it.",
+                })
+                continue
             elapsed = time.time() - t0
             if not quiet:
                 if not started:
-                    print(f"\n{GREEN}{BOLD}agent>{RESET} {msg.get('content', '').strip()}")
+                    print(f"\n{GREEN}{BOLD}agent>{RESET} {content}")
                 print(f"  {DIM}[{elapsed:.1f}s]{RESET}")
-            return msg.get("content", ""), elapsed
+            return content, elapsed
+        last_round_had_error = False
         for tc in tcs:
             fn = tc.get("function", {})
             name = fn.get("name", "")
@@ -1672,6 +1715,7 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
                 out = run_tool(workdir, name, args, policy="full")
             except Exception as e:
                 out = f"error: {e}"
+                last_round_had_error = True
             finally:
                 if tsp is not None:
                     tsp.stop()
@@ -2696,7 +2740,9 @@ def main():
                         "- When a request requires inspecting files, running commands, or looking up current information, "
                         "immediately invoke the appropriate tool instead of saying you will.\n"
                         "- Base every fact, version number, and date strictly on tool output. Never invent, extrapolate, or guess dates or numbers.\n"
-                        "- If a `web_search` snippet is truncated or ambiguous for a factual question, call `fetch_url` on the official source page to verify before answering.\n"
+                        "- If a `web_search` snippet is truncated or ambiguous for a factual question, call `fetch_url` on the exact URL returned by `web_search` to verify before answering.\n"
+                        "- Never guess or construct URLs — only pass exact URLs returned by `web_search` or given by the user.\n"
+                        "- Never end a turn with 'Let me try...' or 'I'll check...' without emitting a tool call in the same response.\n"
                         "- Be concise and direct: give the verified answer once, cite only sources you actually read, and omit filler or repetitive summaries."
                     ),
                 }
