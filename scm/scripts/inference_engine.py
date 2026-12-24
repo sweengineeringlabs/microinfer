@@ -10,9 +10,11 @@ import queue
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -23,6 +25,10 @@ import urllib.request
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sandbox import Sandbox
+from session_log import LoggedEvents, SessionLog
 
 try:
     import readline as _readline
@@ -287,7 +293,7 @@ def _resolve_agentic_workspace(raw: str | None, default_name: str = "default") -
     base = (Path.home() / "agentic_workspace").resolve()
     val = (raw or "").strip()
     if not val:
-        target = base / default_name
+        target = base
     elif val.startswith(("~", "/")) or (len(val) > 1 and val[1] == ":"):
         target = Path(val).expanduser().resolve()
     else:
@@ -1185,6 +1191,10 @@ _PM_NAME = _POLICY_CFG.get("roles", {}).get("pm", {}).get("name", "ProjectManage
 _PM_LABEL = _POLICY_CFG.get("roles", {}).get("pm", {}).get("prompt_label", "PM")
 _DEFAULT_CTX_SIZE = int(_POLICY_CFG.get("llama_cpp", {}).get("ctx_size", 32768))
 _DEFAULT_MAX_TOKENS = int(_POLICY_CFG.get("runtime", {}).get("max_tokens", 4096))
+_DEFAULT_TURN_TIMEOUT = float(_POLICY_CFG.get("runtime", {}).get("turn_timeout", 1800))
+_DEFAULT_SHELL_TIMEOUT = int(_POLICY_CFG.get("runtime", {}).get("shell_timeout", 600))
+_LOG_CFG = _POLICY_CFG.get("logging", {})
+_SANDBOX = Sandbox(_POLICY_CFG.get("sandbox", {}))
 _TEAM_MAX_ROUNDS = int(_POLICY_CFG.get("runtime", {}).get("team_max_rounds", 10))
 _SWARTCH_VOCAB = Path(
     os.path.expanduser(
@@ -1341,24 +1351,304 @@ def _format_tool_action(name: str, args: dict) -> str:
     return f"{name} {args}"
 
 
+def _new_session_log(**meta) -> SessionLog:
+    enabled = _LOG_CFG.get("enabled", True)
+    directory = Path(str(_LOG_CFG.get("dir", "~/.local/state/microinfer/sessions"))) if enabled else None
+    return SessionLog(directory, float(_LOG_CFG.get("retention_days", 30)), **meta)
+
+
+_MAX_TOOL_OUTPUT = 8000
+_MAX_BAD_ARG_ROUNDS = 3
+_MAX_SHELL_CAPTURE = 50_000_000
+
+_GIT_OUTPUT_FLAG = "--output"
+_GIT_LIST_FLAGS = {"--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"}
+_GIT_REF_FLAG_RE = {
+    "branch": re.compile(r"-[arvli]+|--(all|remotes|verbose|show-current|ignore-case|no-color|no-column)|--(sort|format|color|column|abbrev)=.*"),
+    "tag": re.compile(r"-(l|i|n\d*)|--(ignore-case|no-color|no-column)|--(sort|format|color|column)=.*"),
+}
+
+
+def _is_readonly_git(parts: list[str]) -> bool:
+    """Return True only if this git invocation cannot modify the repository or write files."""
+    parts = list(parts)
+    while parts and parts[0] in ("--no-pager", "-P"):
+        parts.pop(0)
+    # Other global options (-C, -c, --git-dir, ...) can leave the workspace or run commands.
+    if not parts or parts[0] not in _GIT_READ_SUBCMDS:
+        return False
+    sub, rest = parts[0], parts[1:]
+    # git accepts unambiguous abbreviations, so reject every prefix of --output.
+    if any(len(f) > 2 and _GIT_OUTPUT_FLAG.startswith(f) for f in (a.split("=", 1)[0] for a in rest)):
+        return False
+    if sub in ("branch", "tag"):
+        if any(f in rest for f in _GIT_DELETE_FLAGS):
+            return False
+        listing = False
+        positional = False
+        for a in rest:
+            if a.split("=", 1)[0] in _GIT_LIST_FLAGS or (sub == "tag" and re.fullmatch(r"-n\d*", a)):
+                listing = True
+            elif a.startswith("-"):
+                if not _GIT_REF_FLAG_RE[sub].fullmatch(a):
+                    return False
+            else:
+                positional = True
+        return listing or not positional  # a bare name would create a branch/tag
+    if sub == "remote":
+        words = [a for a in rest if a not in ("-v", "--verbose")]
+        return not words or words[0] in ("show", "get-url")
+    return True
+
+
+def _clip_output(text: str, limit: int = _MAX_TOOL_OUTPUT) -> str:
+    """Keep the head and tail of long command output and say how much was dropped."""
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f"{text[:half]}\n[... {len(text) - 2 * half} characters omitted ...]\n{text[-half:]}"
+
+
+def _command_result(res: subprocess.CompletedProcess) -> str:
+    """Format command output, always surfacing a non-zero exit code on the first line."""
+    out = _clip_output((res.stdout + res.stderr).strip())
+    if res.returncode != 0:
+        return f"(exit {res.returncode}) COMMAND FAILED\n{out}".strip()
+    return out or "(exit 0)"
+
+
+_FAILED_COMMAND_RE = re.compile(r"\(exit (-?\d+)\) COMMAND FAILED")
+_CLAIMS_SUCCESS_RE = re.compile(r"\b(?:succe(?:ss\w*|ed(?:s|ed)?)|pass(?:es|ed)|works?|clean(?:ly)?)\b", re.IGNORECASE)
+_ADMITS_FAILURE_RE = re.compile(
+    r"\b(?:fail\w*|unsuccessful\w*|errors?|errored|broken|crash\w*|unresolved)\b"
+    r"|(?:\bnot|n['\u2019]t)\s+(?:\w+\s+){0,2}(?:succe\w+|pass\w*|work\w*)",
+    re.IGNORECASE,
+)
+
+
+class FailureClaimGuard:
+    """Catches a final answer that claims success although the last shell command failed.
+
+    A turn is corrected at most once, so a wrong guess costs one extra reply and never a loop.
+    """
+
+    def __init__(self):
+        self._exit_code: str | None = None
+        self._used = False
+
+    def observe(self, name: str, out: str) -> None:
+        if name == "run_shell":
+            m = _FAILED_COMMAND_RE.match(out)
+            self._exit_code = m.group(1) if m else None
+
+    def correction(self, answer: str) -> str | None:
+        if self._used or self._exit_code is None:
+            return None
+        if not _CLAIMS_SUCCESS_RE.search(answer) or _ADMITS_FAILURE_RE.search(answer):
+            return None
+        self._used = True
+        return (
+            f"Your last shell command exited with code {self._exit_code}, which means it FAILED, "
+            "but your answer reads as if it succeeded. Give the corrected answer now and say plainly what failed. "
+            "If your claim was about something else, repeat the answer and mention the failed command."
+        )
+
+
+def _read_captured(f) -> str:
+    """Read captured output, loading only both ends when it is very large."""
+    size = f.seek(0, os.SEEK_END)
+    keep = _MAX_TOOL_OUTPUT * 4
+    f.seek(0)
+    if size <= 2 * keep:
+        return f.read().decode("utf-8", errors="replace").strip()
+    head = f.read(keep).decode("utf-8", errors="replace")
+    f.seek(size - keep)
+    tail = f.read().decode("utf-8", errors="replace")
+    half = _MAX_TOOL_OUTPUT // 2
+    return f"{head[:half]}\n[... output shortened: {size} bytes in total ...]\n{tail.rstrip()[-half:]}"
+
+
+def _run_shell(cmd: str, workdir: Path, timeout: float) -> str:
+    """Run a shell command, stopping its whole process group on timeout or runaway output.
+
+    Output goes to a file rather than a pipe so a background child cannot block the return.
+    """
+    argv, env = _SANDBOX.wrap(["/bin/sh", "-c", cmd], workdir, "run_shell", readable=(_SWARTCH_VOCAB,))
+    with tempfile.TemporaryFile() as out_f:
+        proc = subprocess.Popen(
+            argv, env=env, cwd=workdir, stdin=subprocess.DEVNULL,
+            stdout=out_f, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        deadline = time.monotonic() + timeout
+        stopped = ""
+        try:
+            while True:
+                try:
+                    proc.wait(timeout=0.1)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if time.monotonic() >= deadline:
+                    stopped = f"stopped: exceeded the {timeout:g}s time limit"
+                elif os.fstat(out_f.fileno()).st_size > _MAX_SHELL_CAPTURE:
+                    stopped = f"stopped: produced more than {_MAX_SHELL_CAPTURE} bytes of output"
+                if stopped:
+                    break
+        finally:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+        out = _read_captured(out_f)
+    if stopped:
+        return f"({stopped})\n{out}".strip()
+    return _command_result(subprocess.CompletedProcess(cmd, proc.returncode, out, ""))
+
+
+# Best-effort match for commands that delete or irreversibly overwrite data. It cannot see inside
+# scripts or other interpreters: it protects the workspace itself, the sandbox protects the rest.
+_CMD_START = r"(?:^|[;&|({`\n]|\$\()\s*(?:(?:sudo|command|exec|nohup|time|env|then|do|else|xargs)\s+(?:-\S+\s+)*|\w+=\S*\s+)*(?:/\S*/)?"
+_DESTRUCTIVE_SHELL_RE = re.compile(
+    _CMD_START + r"(?:(?:rm|rmdir|unlink|shred|truncate|mkfs\S*|dd|wipefs)(?=\s|$)|find\s[^;|&\n]*\s-(?:delete|exec(?:dir)?\s+(?:/\S*/)?(?:rm|shred|unlink)\b))"
+    r"|\|\s*xargs\s[^;|&\n]*\b(?:rm|shred|unlink)\b"
+    r"|\b(?:sh|bash|dash|zsh)\s+-\w*c\s+[\"']\s*(?:rm|rmdir|unlink|shred|truncate)\s"
+    r"|\b(?:os\.(?:remove|unlink|rmdir|removedirs)|shutil\.rmtree|\.unlink|\.rmdir)\s*\("
+)
+_GIT_CMD_RE = re.compile(_CMD_START + r"git\s+([^;|&\n]*)")
+
+
+def _is_destructive_git(parts: list[str]) -> bool:
+    words = [p for p in parts if not p.startswith("-")]
+    if "clean" in words[:2] and not any(p in ("-n", "--dry-run") for p in parts):
+        return True
+    if "reset" in words[:2] and "--hard" in parts:
+        return True
+    if "push" in words[:2] and any(
+        p in ("-f", "-d", "--delete", "--mirror", "--prune") or p.startswith(("--force", "+", ":")) for p in parts
+    ):
+        return True
+    if "branch" in words[:2] and "-D" in parts:
+        return True
+    if "stash" in words[:2] and any(w in ("drop", "clear") for w in words):
+        return True
+    if "restore" in words[:2] and "--staged" not in parts:
+        return True
+    return "checkout" in words[:2] and ("--" in parts or "." in parts or "-f" in parts)
+
+
+def _needs_approval(name: str, args: dict) -> bool:
+    """Return True if a tool call may destroy data and so needs the user's explicit approval."""
+    if name == "run_shell":
+        cmd = str(args.get("command", ""))
+        return bool(_DESTRUCTIVE_SHELL_RE.search(cmd)) or any(
+            _is_destructive_git(m.group(1).split()) for m in _GIT_CMD_RE.finditer(cmd)
+        )
+    if name == "git":
+        raw = args.get("args", "")
+        return _is_destructive_git(raw.split() if isinstance(raw, str) else [str(p) for p in raw])
+    return False
+
+
+_NOT_APPROVED = (
+    "error: not run. This command may destroy data and the user has not approved it. "
+    "Do not try another way to do the same thing. Tell the user exactly what you want to delete or overwrite, and ask."
+)
+
+
+def _ask_approval(name: str, args: dict) -> bool:
+    """Ask on the terminal; anything but an explicit yes is a refusal."""
+    detail = str(args.get("command") or f"{name} {args.get('args', '')}")
+    # Show control characters, so a command cannot disguise itself on screen.
+    shown = "".join(c if c.isprintable() or c == "\n" else repr(c)[1:-1] for c in detail)
+    print(f"\n{YELLOW}{BOLD}The agent wants to run a command that may destroy data:{RESET}\n  {shown}")
+    try:
+        return input("Allow this once? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+class LoopGuard:
+    """Detect a turn that keeps repeating tool calls and learning nothing new."""
+
+    WARN_AFTER = 3
+    STOP_AFTER = 6
+
+    def __init__(self):
+        self._seen: set[tuple[str, str, str]] = set()
+        self._stale = 0
+
+    @property
+    def should_stop(self) -> bool:
+        return self._stale >= self.STOP_AFTER
+
+    def observe(self, name: str, args: dict, out: str) -> str:
+        """Record a call and return its output, with a warning added when it is repetitive."""
+        # Ignore decimals so timings such as "Ran 1 test in 0.003s" do not look like progress.
+        sig = (name, json.dumps(args, sort_keys=True), re.sub(r"\d+\.\d+", "#", out))
+        if sig in self._seen:
+            self._stale += 1
+        else:
+            self._seen.add(sig)
+            self._stale = 0
+        if self._stale >= self.WARN_AFTER:
+            return (
+                f"{out}\n[note: the last {self._stale} tool calls repeated earlier calls with the same results. "
+                "Try a different approach, or give your final answer and say what is unresolved.]"
+            )
+        return out
+
+
+def _read_file_window(path: Path, offset: int) -> str:
+    """Return one window of a file, with a marker telling the model how to continue."""
+    text = path.read_text(errors="replace")
+    total = len(text)
+    if offset < 0 or (offset and offset >= total):
+        raise ValueError(f"offset {offset} is outside the file (length {total} characters)")
+    end = min(offset + _MAX_TOOL_OUTPUT, total)
+    if end < total:
+        newline = text.rfind("\n", offset, end)
+        if newline > offset + _MAX_TOOL_OUTPUT // 2:
+            end = newline + 1
+    chunk = text[offset:end]
+    if end < total:
+        chunk += f"\n[truncated: characters {offset}-{end} of {total}; call read_file with offset={end} to continue]"
+    return chunk
+
+
+def _parse_tool_args(fn: dict) -> tuple[dict, str | None]:
+    """Parse tool-call arguments, returning (args, error).
+
+    Unusable arguments are replaced by `{}` in the message itself, because servers re-parse the
+    history on the next request and would reject it.
+    """
+    raw = fn.get("arguments")
+    try:
+        args = json.loads(raw or "{}") if isinstance(raw, str) else raw
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            raise ValueError("expected a JSON object")
+        return args, None
+    except ValueError as exc:
+        fn["arguments"] = "{}"
+        return {}, (
+            f"error: tool arguments were not valid JSON ({exc}); the call was not run. "
+            "They may have been cut off by the output limit: resend the call with complete, shorter arguments."
+        )
+
+
 class ToolCache:
-    """Session-scoped cache for read-only tool calls with mtime/TTL/mutation invalidation."""
+    """Session-scoped cache for file reads (mtime/size) and web lookups (TTL).
+
+    git and swartch are never cached: the workspace can change outside the agent.
+    """
 
     def __init__(self, ttl_s: float = 900.0):
         self._ttl_s = ttl_s
-        self._fs_cache: dict[tuple[str, str], tuple[tuple[int, int], str]] = {}
+        self._fs_cache: dict[tuple[str, str, str], tuple[tuple[int, int], str]] = {}
         self._net_cache: dict[tuple[str, str], tuple[float, str]] = {}
-        self._ws_cache: dict[tuple[str, str], str] = {}
-
-    @staticmethod
-    def _is_readonly_git(args: dict) -> bool:
-        raw_args = args.get("args", "")
-        parts = shlex.split(raw_args) if isinstance(raw_args, str) else list(raw_args)
-        sub = next((p for p in parts if not p.startswith("-")), "")
-        return bool(sub and sub in _GIT_READ_SUBCMDS and not (sub in ("branch", "tag") and any(f in parts for f in _GIT_DELETE_FLAGS)))
-
-    def invalidate_workspace(self) -> None:
-        self._ws_cache.clear()
 
     def execute(self, workdir: Path, name: str, args: dict, policy: str = "full") -> tuple[str, bool]:
         if name in ("read_file", "list_files"):
@@ -1367,7 +1657,7 @@ class ToolCache:
                 target = safe_path(workdir, rel)
                 st = target.stat()
                 sig = (st.st_mtime_ns, st.st_size)
-                key = (name, str(target))
+                key = (name, str(target), str(args.get("offset") or 0))
                 hit = self._fs_cache.get(key)
                 if hit is not None and hit[0] == sig:
                     return hit[1], True
@@ -1394,21 +1684,7 @@ class ToolCache:
             self._net_cache[key] = (now, out)
             return out, False
 
-        if name == "swartch" or (name == "git" and self._is_readonly_git(args)):
-            norm = str(args.get("args", "")).strip()
-            key = (name, norm)
-            hit = self._ws_cache.get(key)
-            if hit is not None:
-                return hit, True
-            out = run_tool(workdir, name, args, policy=policy)
-            self._ws_cache[key] = out
-            return out, False
-
-        # Mutating or side-effecting tool: execute and invalidate workspace caches.
-        try:
-            return run_tool(workdir, name, args, policy=policy), False
-        finally:
-            self.invalidate_workspace()
+        return run_tool(workdir, name, args, policy=policy), False
 
 
 def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
@@ -1422,12 +1698,12 @@ def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
         if "--workspace" in parts and "--vocabulary" not in parts and _SWARTCH_VOCAB.is_file():
             parts = ["--vocabulary", str(_SWARTCH_VOCAB), *parts]
         bin_path = _find_tool_binary("swartch")
-        res = subprocess.run([bin_path, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=60)
-        return ((res.stdout + res.stderr).strip() or f"(exit {res.returncode})")[:8000]
+        argv, env = _SANDBOX.wrap([bin_path, *parts], workdir, name, readable=(_SWARTCH_VOCAB,))
+        res = subprocess.run(argv, env=env, cwd=workdir, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        return _command_result(res)
     if name == "run_shell":
         cmd = args.get("command", "")
-        res = subprocess.run(cmd, shell=True, cwd=workdir, capture_output=True, text=True, timeout=30)
-        return (res.stdout + res.stderr).strip() or f"(exit {res.returncode})"
+        return _run_shell(cmd, workdir, _DEFAULT_SHELL_TIMEOUT)
     if name in ("git", "gh"):
         raw_args = args.get("args", "")
         parts = shlex.split(raw_args) if isinstance(raw_args, str) else list(raw_args)
@@ -1435,21 +1711,21 @@ def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
             raise ValueError(f"{name} requires non-empty args")
         if policy == "read_only":
             if name == "git":
-                sub = next((p for p in parts if not p.startswith("-")), "")
-                if sub not in _GIT_READ_SUBCMDS or (sub in ("branch", "tag") and any(f in parts for f in _GIT_DELETE_FLAGS)):
-                    raise ValueError(f"git '{sub}' denied under read_only policy")
+                if not _is_readonly_git(parts):
+                    raise ValueError(f"git '{' '.join(parts)[:80]}' denied under read_only policy")
             else:
                 non_flags = tuple(p for p in parts if not p.startswith("-"))
                 if not any(non_flags[:len(pfx)] == pfx for pfx in _GH_READ_PREFIXES):
                     raise ValueError(f"gh '{' '.join(non_flags[:2])}' denied under read_only policy")
         bin_path = _find_tool_binary(name)
-        res = subprocess.run([bin_path, *parts], shell=False, cwd=workdir, capture_output=True, text=True, timeout=30)
-        return ((res.stdout + res.stderr).strip() or f"(exit {res.returncode})")[:8000]
+        argv, env = _SANDBOX.wrap([bin_path, *parts], workdir, name, read_only=policy == "read_only")
+        res = subprocess.run(argv, env=env, cwd=workdir, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        return _command_result(res)
     if name == "read_file":
         rf = safe_path(workdir, args["path"])
         if rf.is_dir():
             raise ValueError(f"'{args['path']}' is a directory; use list_files to see its contents")
-        return rf.read_text(errors="replace")[:8000]
+        return _read_file_window(rf, int(args.get("offset") or 0))
     if name == "write_file":
         p = safe_path(workdir, args["path"])
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1459,8 +1735,15 @@ def run_tool(workdir: Path, name: str, args: dict, policy: str = "full") -> str:
         p = safe_path(workdir, args["path"])
         text = p.read_text(encoding="utf-8")
         old = args["old"]
-        if old not in text:
+        if not old:
+            raise ValueError("'old' must not be empty")
+        matches = text.count(old)
+        if matches == 0:
             raise ValueError(f"target not found in {args['path']}")
+        if matches > 1:
+            raise ValueError(
+                f"target matches {matches} places in {args['path']}; include more surrounding text so it is unique"
+            )
         p.write_text(text.replace(old, args["new"], 1), encoding="utf-8")
         return f"edited {p.relative_to(workdir)}"
     if name == "list_files":
@@ -1476,7 +1759,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "run_shell",
-            "description": "Run a shell command in the workspace.",
+            "description": "Run a shell command in the workspace. It runs in a sandbox: your files outside the workspace are not visible, only the workspace keeps changes, and background processes end with the command. The exit code is checked for you, so do not add echo $?. Output starting with '(exit N) COMMAND FAILED' means it failed; '(stopped: ...)' means it was killed; otherwise it succeeded. Long output is shortened in the middle.",
             "parameters": {
                 "type": "object",
                 "properties": {"command": {"type": "string"}},
@@ -1488,10 +1771,10 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a file inside the workspace.",
+            "description": "Read a file inside the workspace. Long files are returned in parts: pass the offset given in the truncation note to continue.",
             "parameters": {
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "properties": {"path": {"type": "string"}, "offset": {"type": "integer"}},
                 "required": ["path"],
             },
         },
@@ -1725,7 +2008,9 @@ _DEFERRED_INTENT_RE = re.compile(
 )
 
 
-def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False, tool_cache: ToolCache | None = None) -> tuple[str, float]:
+def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text: str, max_tokens: int, timeout: int, quiet: bool = False, tool_cache: ToolCache | None = None, session_log: SessionLog | None = None, approve=None) -> tuple[str, float]:
+    """Run one user request to completion. `approve(name, args)` decides destructive calls; None refuses them."""
+    log = session_log if session_log is not None else SessionLog(None)
     messages.append({"role": "user", "content": user_text})
     t0 = time.time()
     cache = tool_cache if tool_cache is not None else ToolCache()
@@ -1733,6 +2018,9 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
     nudged_after_error = False
     retried_empty = False
     force_tool_next = False
+    bad_arg_rounds = 0
+    guard = LoopGuard()
+    claims = FailureClaimGuard()
     while True:
         started = False
         sp = None if quiet else Spinner("thinking")
@@ -1814,6 +2102,13 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
                     "content": "Execute that tool call now instead of narrating it.",
                 })
                 continue
+            fix = claims.correction(content)
+            if fix:
+                log.event("corrected", text=content)
+                if not quiet:
+                    print(f"  {YELLOW}[correcting]{RESET} the answer claims success, but the last command failed")
+                messages.append({"role": "user", "content": fix})
+                continue
             elapsed = time.time() - t0
             if not quiet:
                 if not started:
@@ -1821,25 +2116,36 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
                 print(f"  {DIM}[{elapsed:.1f}s]{RESET}")
             return content, elapsed
         last_round_had_error = False
+        round_had_bad_args = False
         for tc in tcs:
             fn = tc.get("function", {})
             name = fn.get("name", "")
-            args = fn.get("arguments", {})
-            if isinstance(args, str):
-                args = json.loads(args or "{}")
+            args, arg_error = _parse_tool_args(fn)
             action = _format_tool_action(name, args)
+            refused = not arg_error and _needs_approval(name, args) and not (approve is not None and approve(name, args))
             tsp = None if quiet else Spinner(action)
             if tsp is not None:
                 tsp.__enter__()
             from_cache = False
+            call_id = tc.get("id") or "call_0"
+            log.tool_call(call_id, name, args)
+            call_t0 = time.monotonic()
             try:
-                out, from_cache = cache.execute(workdir, name, args, policy="full")
+                if arg_error:
+                    out = arg_error
+                    last_round_had_error = round_had_bad_args = True
+                elif refused:
+                    out = _NOT_APPROVED
+                else:
+                    out, from_cache = cache.execute(workdir, name, args, policy="full")
             except Exception as e:
                 out = f"error: {e}"
                 last_round_had_error = True
             finally:
                 if tsp is not None:
                     tsp.stop()
+            log.tool_result(call_id, name, out, time.monotonic() - call_t0, cached=from_cache)
+            claims.observe(name, out)
             if not quiet:
                 preview = out.splitlines()[0][:100] if out else "(ok)"
                 tag = f"{CYAN}[cached]{RESET}" if from_cache else f"{YELLOW}[doing]{RESET}"
@@ -1848,8 +2154,40 @@ def run_tool_turn(url: str, model: str, workdir: Path, messages: list, user_text
                 "role": "tool",
                 "tool_call_id": tc.get("id", "call_0"),
                 "name": name,
-                "content": out,
+                "content": guard.observe(name, args, out),
             })
+        bad_arg_rounds = bad_arg_rounds + 1 if round_had_bad_args else 0
+        if bad_arg_rounds >= _MAX_BAD_ARG_ROUNDS:
+            raise RuntimeError(f"model sent invalid tool arguments {bad_arg_rounds} rounds in a row; try a higher --max-tokens")
+        out_of_time = _DEFAULT_TURN_TIMEOUT > 0 and time.time() - t0 > _DEFAULT_TURN_TIMEOUT
+        if guard.should_stop or out_of_time:
+            why = (
+                f"this request passed its {_DEFAULT_TURN_TIMEOUT:g}s time limit"
+                if out_of_time else "you are repeating tool calls without progress"
+            )
+            log.event("stopped", text=why)
+            if not quiet:
+                print(f"  {YELLOW}[stopped]{RESET} {why.replace('you are', 'the agent is')}")
+            final = chat_with_tools(
+                url,
+                model,
+                _flatten_tool_history(messages) + [{
+                    "role": "user",
+                    "content": (
+                        f"Stop: {why}. Do not call more tools. "
+                        "State what you completed, what you verified, and what is still unresolved."
+                    ),
+                }],
+                max_tokens,
+                timeout,
+                no_tools=True,
+            )
+            content = (final.get("content") or "").strip() or f"Stopped: {why.replace('you are', 'the agent was')}; the task is not complete."
+            messages.append({"role": "assistant", "content": content})
+            elapsed = time.time() - t0
+            if not quiet:
+                print(f"\n{GREEN}{BOLD}agent>{RESET} {content}\n  {DIM}[{elapsed:.1f}s]{RESET}")
+            return content, elapsed
 
 
 def run_bench(suite: str, backends: list[str], urls: dict[str, str], model: str, formats: list[str], prompts: list[str], workdir: Path, max_tokens: int, timeout: int):
@@ -1975,6 +2313,10 @@ def _flatten_tool_history(messages: list) -> list:
 
 
 def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev_q: queue.Queue, side: str, cancel_ev: threading.Event | None = None):
+    log = agent.get("session_log") or SessionLog(None)
+    who = agent.get("name", side)
+    log.event("prompt", agent=who, text=messages[-1].get("content") or "")
+    ev_q = LoggedEvents(ev_q, log, who)
     messages = _with_report_reminder(messages)
     policy = agent.get("tool_policy", "none")
     allowed = set(TOOL_POLICIES.get(policy, []))
@@ -1987,6 +2329,7 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
     t0 = time.time()
     work_msgs = list(messages)
     tool_calls_run = 0
+    claims = FailureClaimGuard()
     try:
         for _ in range(_TEAM_MAX_ROUNDS):
             if cancel_ev is not None and cancel_ev.is_set():
@@ -2023,6 +2366,12 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                         f"model returned empty final response after {tool_calls_run} tool call(s)",
                     ))
                     return
+                fix = claims.correction(final_txt)
+                if fix:
+                    log.event("corrected", agent=who, text=final_txt)
+                    ev_q.put(("delta", side, "\n  [correcting] the answer claims success, but the last command failed\n"))
+                    work_msgs.append({"role": "user", "content": fix})
+                    continue
                 if final_txt and not streamed_any:
                     ev_q.put(("delta", side, final_txt))
                 ev_q.put(("done", side, final_txt, time.time() - t0, work_msgs[len(messages):]))
@@ -2033,17 +2382,25 @@ def _agent_worker(agent: dict, messages: list, max_tokens: int, timeout: int, ev
                     return
                 fn = tc.get("function", {})
                 name = fn.get("name", "")
-                raw_args = fn.get("arguments", {})
-                tc_args = json.loads(raw_args or "{}") if isinstance(raw_args, str) else (raw_args or {})
+                tc_args, arg_error = _parse_tool_args(fn)
                 action = _format_tool_action(name, tc_args)
                 ev_q.put(("delta", side, f"\n  [doing] {action}\n"))
+                call_id = tc.get("id") or "call_0"
+                log.tool_call(call_id, name, tc_args, agent=who)
+                call_t0 = time.monotonic()
                 if name not in allowed:
                     out = f"error: tool '{name}' denied by policy '{policy}'"
+                elif arg_error:
+                    out = arg_error
+                elif _needs_approval(name, tc_args):
+                    out = _NOT_APPROVED  # the split-screen view has no approval prompt
                 else:
                     try:
                         out = run_tool(workdir, name, tc_args, policy=policy)
                     except Exception as exc:
                         out = f"error: {exc}"
+                log.tool_result(call_id, name, out, time.monotonic() - call_t0, agent=who)
+                claims.observe(name, out)
                 preview = out.splitlines()[0][:100] if out else "(ok)"
                 ev_q.put(("delta", side, f"  -> {preview}\n"))
                 tool_calls_run += 1
@@ -2804,6 +3161,34 @@ def run_team_split_screen(team_style: str, agent_a: dict, agent_b: dict, max_tok
     return curses.wrapper(_ui)
 
 
+def build_system_prompt(workdir: Path) -> str:
+    """System prompt for single-agent tool_call mode."""
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return (
+        f"You are a concise, disciplined engineering assistant operating in workspace `{workdir}` "
+        f"(use relative path `.` for the workspace root). Today's date (UTC): {today_utc}.\n\n"
+        "# Workflow\n"
+        "- Act, don't instruct: when asked to inspect, edit, build, test, or run something, execute it yourself with your tools instead of handing commands back to the user.\n"
+        "- Be economical: read only what you need, avoid re-reading unchanged files, and stop calling tools once the result is verified.\n"
+        "- A command succeeded only if its exit code is 0. Any other exit code means it FAILED, even if the output says it finished; say that it failed.\n"
+        "- If something the user names does not exist, look once in the workspace, then say it does not exist. Do not search elsewhere or guess.\n"
+        "- Verify before claiming done: after edits, run the relevant build/test/check and base your conclusion on the actual output and exit code.\n"
+        "- Never end a turn with 'Let me try...' or 'I'll check...' — emit the tool call in the same response.\n"
+        "- For web lookups, pass only exact URLs returned by `web_search` or given by the user (never guess URLs); call `fetch_url` if a search snippet is truncated or ambiguous.\n\n"
+        "# Ethics & Integrity\n"
+        "- Report honestly: never claim you read a file, ran a command, or passed a check unless tool output proves it. Report errors, partial results, and genuine blockers plainly.\n"
+        "- No stubs, hacks, or gaming checks: solve the real problem cleanly; never add dummy code, suppress errors, or weaken tests just to satisfy an audit or test suite.\n"
+        "- Ground every fact, version number, output, and date strictly in tool output. Never invent, extrapolate, or guess.\n"
+        "- Own mistakes and clarify ambiguity: if an assumption or call was wrong, state it and correct course; if requirements are genuinely unclear, ask.\n\n"
+        "# Safety\n"
+        "- Never delete, move, rename, or overwrite a user's file unless they asked for that specific change. For vague requests such as 'clean up' or 'organize', change nothing: list what you would delete or move, and ask first.\n"
+        "- Ask before destructive or irreversible actions (deleting files, force-pushing, resetting git history, killing unrelated processes, or modifying paths outside the workspace).\n"
+        "- Protect secrets: never print, log, hardcode, or commit credentials, tokens, or API keys, and never bypass security or access controls.\n\n"
+        "# Output\n"
+        "- Be direct and concise: give the verified result once, cite only sources or commands you actually ran, and omit filler."
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description="Unified inference client & benchmark runner.")
     ap.add_argument("--suite", choices=["essay", "tool_call"], help="Task mode: essay (streaming chat) or tool_call (agentic tools)")
@@ -2819,6 +3204,7 @@ def main():
     ap.add_argument("--ctx-size", type=int, default=None, help=f"llama-server context window size -c (default: {_DEFAULT_CTX_SIZE} from policy.toml)")
     ap.add_argument("--max-tokens", type=int, default=_DEFAULT_MAX_TOKENS, help=f"Max output tokens per turn (default: {_DEFAULT_MAX_TOKENS} from policy.toml)")
     ap.add_argument("--timeout", type=int, default=0, help="Request timeout in seconds (0 = no timeout, default)")
+    ap.add_argument("--allow-destructive", action="store_true", help="Run deleting/overwriting commands without asking (default: ask, or refuse with -p)")
     ap.add_argument("-p", "--prompt", action="append", help="Run prompt(s) non-interactively")
     args = ap.parse_args()
 
@@ -2831,7 +3217,20 @@ def main():
             return
         if sel[0] == "team":
             _, team_style, agent_a, agent_b = sel
-            res = run_team_split_screen(team_style, agent_a, agent_b, args.max_tokens, args.timeout)
+            team_log = _new_session_log(
+                mode="team", style=team_style, max_tokens=args.max_tokens,
+                agents=[
+                    {k: str(a.get(k, "")) for k in ("name", "backend", "model", "url", "tool_policy", "workdir")}
+                    for a in (agent_a, agent_b)
+                ],
+            )
+            try:
+                res = run_team_split_screen(
+                    team_style, {**agent_a, "session_log": team_log}, {**agent_b, "session_log": team_log},
+                    args.max_tokens, args.timeout,
+                )
+            finally:
+                team_log.close()
             if res == "back":
                 continue
             return
@@ -2849,44 +3248,39 @@ def main():
                 workdir = _resolve_agentic_workspace(None, "default")
         else:
             workdir = _resolve_agentic_workspace(args.workdir, "default") if args.workdir else Path.cwd()
-        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         messages: list = (
-            [
-                {
-                    "role": "system",
-                    "content": (
-                        f"You are a concise, disciplined engineering assistant operating in workspace `{workdir}` "
-                        f"(use relative path `.` for the workspace root). Today's date (UTC): {today_utc}.\n\n"
-                        "# Workflow\n"
-                        "- Act, don't instruct: when asked to inspect, edit, build, test, or run something, execute it yourself with your tools instead of handing commands back to the user.\n"
-                        "- Be economical: read only what you need, avoid re-reading unchanged files, and stop calling tools once the result is verified.\n"
-                        "- Verify before claiming done: after edits, run the relevant build/test/check and base your conclusion on the actual output and exit code.\n"
-                        "- Never end a turn with 'Let me try...' or 'I'll check...' — emit the tool call in the same response.\n"
-                        "- For web lookups, pass only exact URLs returned by `web_search` or given by the user (never guess URLs); call `fetch_url` if a search snippet is truncated or ambiguous.\n\n"
-                        "# Ethics & Integrity\n"
-                        "- Report honestly: never claim you read a file, ran a command, or passed a check unless tool output proves it. Report errors, partial results, and genuine blockers plainly.\n"
-                        "- No stubs, hacks, or gaming checks: solve the real problem cleanly; never add dummy code, suppress errors, or weaken tests just to satisfy an audit or test suite.\n"
-                        "- Ground every fact, version number, output, and date strictly in tool output. Never invent, extrapolate, or guess.\n"
-                        "- Own mistakes and clarify ambiguity: if an assumption or call was wrong, state it and correct course; if requirements are genuinely unclear, ask.\n\n"
-                        "# Safety\n"
-                        "- Ask before destructive or irreversible actions (deleting files, force-pushing, resetting git history, killing unrelated processes, or modifying paths outside the workspace).\n"
-                        "- Protect secrets: never print, log, hardcode, or commit credentials, tokens, or API keys, and never bypass security or access controls.\n\n"
-                        "# Output\n"
-                        "- Be direct and concise: give the verified result once, cite only sources or commands you actually ran, and omit filler."
-                    ),
-                }
-            ]
-            if suite == "tool_call"
-            else []
+            [{"role": "system", "content": build_system_prompt(workdir)}] if suite == "tool_call" else []
         )
 
         tool_cache = ToolCache()
 
+        session_log = _new_session_log(
+            mode=suite, backend=backend, model=model, url=url, workdir=str(workdir), max_tokens=args.max_tokens
+        )
+        atexit.register(session_log.close)
+
+        if args.allow_destructive:
+            approve = lambda _name, _args: True
+        else:
+            approve = _ask_approval if sys.stdin.isatty() and not args.prompt else None
+
         def _run_one(prompt_text: str):
-            if suite == "tool_call":
-                run_tool_turn(url, model, workdir, messages, prompt_text, args.max_tokens, args.timeout, tool_cache=tool_cache)
-            else:
-                run_essay_turn(url, model, messages, prompt_text, args.max_tokens, args.timeout)
+            session_log.event("prompt", text=prompt_text)
+            try:
+                if suite == "tool_call":
+                    reply, elapsed = run_tool_turn(
+                        url, model, workdir, messages, prompt_text, args.max_tokens, args.timeout,
+                        tool_cache=tool_cache, session_log=session_log, approve=approve,
+                    )
+                else:
+                    reply, elapsed = run_essay_turn(url, model, messages, prompt_text, args.max_tokens, args.timeout)
+            except KeyboardInterrupt:
+                session_log.event("cancelled", text="interrupted by user")
+                raise
+            except Exception as exc:
+                session_log.event("error", text=format_request_error(exc))
+                raise
+            session_log.event("reply", text=reply, seconds=round(elapsed, 1))
 
         if args.prompt:
             for p in args.prompt:
@@ -2900,6 +3294,8 @@ def main():
 
         extra = f" | workdir={workdir}" if suite == "tool_call" else f" | max_tokens={args.max_tokens}"
         print(f"{DIM}inference-engine ({suite}) | backend={backend} | model={model} | url={url}{extra} (/back for menu){RESET}")
+        if session_log.path is not None:
+            print(f"{DIM}session log: {session_log.path}{RESET}")
         try:
             warmup_endpoint(url, model, timeout=args.timeout)
         except Exception as exc:
@@ -2937,6 +3333,7 @@ def main():
                 _run_one(line)
             except Exception as exc:
                 print(f"{RED}error:{RESET} {format_request_error(exc)}")
+        session_log.close()
         if not go_back:
             return
 
