@@ -1,11 +1,11 @@
 use std::sync::Arc;
-use synchronous_workload_pattern::{
-    BenchReport, ExecuteChunksWorkloadExecutorRequest, ExecuteChunksWorkloadExecutorResponse,
-    ForEachWorkloadExecutorRequest, ForEachWorkloadExecutorResponse, RunWorkloadExecutorRequest,
-    RunWorkloadExecutorResponse, WorkChunk, WorkloadExecutor, WorkloadExecutorError,
+use synchronous_workload_pattern::executor::{
+    ExecuteError, ExecuteWorkloadExecutorRequest, ExecuteWorkloadExecutorResponse,
+    WorkloadExecutor,
 };
+use synchronous_workload_pattern::{BenchReport, Work, WorkChunk};
 
-/// Shared [`WorkloadExecutor`] handle allowing `llmodel-kernel` and `llmtensor`
+/// Shared [`WorkloadExecutor`] handle allowing `llmodel` and `llmtensor`
 /// to report into a single [`BenchReport`] instance.
 pub struct SpiWorkloadExecutor<T>(Arc<T>);
 
@@ -16,29 +16,19 @@ impl<T> Clone for SpiWorkloadExecutor<T> {
 }
 
 impl<T: WorkloadExecutor> WorkloadExecutor for SpiWorkloadExecutor<T> {
-    fn run<R, F: FnOnce() -> R>(
+    fn execute<'a, Item, R, FUnit, FItems, FRange, FMap>(
         &self,
-        req: RunWorkloadExecutorRequest,
-        f: F,
-    ) -> Result<RunWorkloadExecutorResponse<R>, WorkloadExecutorError> {
-        self.0.run(req, f)
-    }
-
-    fn for_each<Item: Send, F: Fn(&mut Item) + Sync>(
-        &self,
-        req: ForEachWorkloadExecutorRequest,
-        items: &mut [Item],
-        f: F,
-    ) -> Result<ForEachWorkloadExecutorResponse, WorkloadExecutorError> {
-        self.0.for_each(req, items, f)
-    }
-
-    fn execute_chunks<F: Fn(WorkChunk) + Sync>(
-        &self,
-        req: ExecuteChunksWorkloadExecutorRequest,
-        f: F,
-    ) -> Result<ExecuteChunksWorkloadExecutorResponse, WorkloadExecutorError> {
-        self.0.execute_chunks(req, f)
+        req: ExecuteWorkloadExecutorRequest,
+        work: Work<'a, Item, FUnit, FItems, FRange, FMap>,
+    ) -> Result<ExecuteWorkloadExecutorResponse<R>, ExecuteError>
+    where
+        Item: Send,
+        FUnit: FnOnce() -> R,
+        FItems: Fn(&mut Item) + Sync,
+        FRange: Fn(WorkChunk) + Sync,
+        FMap: FnOnce(usize) -> R,
+    {
+        self.0.execute(req, work)
     }
 
     fn bench_report(&self) -> Option<BenchReport> {

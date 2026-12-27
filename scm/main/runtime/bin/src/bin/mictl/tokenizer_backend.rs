@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use llmodel_gguf_api::{GgufValue, ParseHeaderGgufArchiveRequest, ParseHeaderGgufArchiveResponse};
-use llmodel_gguf_handler::GgufArchiveHandler;
-use llmodel_gguf_mmap_spi::SpiGgufArchiveSvc;
+use gguf_api::{GgufValue, ParseHeaderGgufArchiveRequest, ParseHeaderGgufArchiveResponse};
+use gguf_handler::GgufArchiveHandler;
+use gguf_mmap_spi::SpiGgufArchiveSvc;
 use llmodel_tokenizer_api::TokenizerSource;
 use llmodel_tokenizer_bpe_spi::SpiTokenizerSvc as BpeTokenizerSvc;
 use llmodel_tokenizer_hf_spi::SpiTokenizerSvc as HfTokenizerSvc;

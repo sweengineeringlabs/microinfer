@@ -23,7 +23,7 @@ use microinfer_model_api::{
     InferenceModel, ModelCompletionConfig, ModelIdInferenceModelRequest, PoolingMode,
 };
 use microinfer_throttle_api::Throttle;
-use synchronous_workload_pattern::WorkloadExecutor;
+use synchronous_workload_pattern::executor::WorkloadExecutor;
 use super::*;
 use super::app_state::AppState;
 
