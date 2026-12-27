@@ -171,53 +171,63 @@ impl InfCli {
         Ok(BenchPolicy::Disabled)
     }
 
+    #[cfg(feature = "lora")]
+    fn build_lora_provider(
+        profile: &HardwareProfile,
+        lora_specs: Option<String>,
+    ) -> Result<Option<llmlora_multilora_spi::MultiLoraProvider>> {
+        let Some(specs) = lora_specs else {
+            return Ok(None);
+        };
+        let tier_name = match profile.simd_tier().tier() {
+            "Avx512" => "Avx2FmaF16c",
+            other => other,
+        };
+        let lora_simd = infer_hardware_api::SimdTier::try_new(tier_name.to_string())
+            .map_err(|e| anyhow::anyhow!("invalid lora simd tier: {e}"))?;
+        let lora_profile = infer_hardware_api::HardwareProfile::try_new(
+            profile.physical_cores(),
+            profile.logical_cores(),
+            profile.numa_nodes(),
+            profile.l1d_bytes(),
+            profile.l2_bytes(),
+            profile.l3_bytes(),
+            profile.cache_line_bytes(),
+            lora_simd,
+            profile.huge_pages_supported(),
+            profile.bw_saturated_threads(),
+            profile.spin_iters(),
+            profile.barrier_cost_ns(),
+        )
+        .map_err(|e| anyhow::anyhow!("invalid lora hardware profile: {e}"))?;
+        let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&lora_profile);
+        for entry in specs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some((id, path)) = entry.split_once('=') {
+                let adapter = llmlora_lib::load_peft_adapter_dir(
+                    std::path::Path::new(path.trim()),
+                    id.trim(),
+                )
+                .with_context(|| format!("failed to load LoRA adapter '{id}' from '{path}'"))?;
+                provider.register_adapter(adapter);
+            }
+        }
+        Ok(Some(provider))
+    }
+
     fn init_runtime(
         bench_env: Option<String>,
         lora_specs: Option<String>,
-    ) -> Result<(BenchPolicy, Option<llmlora_multilora_spi::MultiLoraProvider>)> {
-        let profile = Self::probe_hardware::<SpiHardwareSvc>()?;
+    ) -> Result<(BenchPolicy, Option<()>)> {
+        let _profile = Self::probe_hardware::<SpiHardwareSvc>()?;
         let bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
         microinfer_runtime_spi::CountingAlloc::configure_tracking(bench_policy != BenchPolicy::Disabled);
-
-        let lora_provider = if let Some(specs) = lora_specs {
-            let tier_name = match profile.simd_tier().tier() {
-                "Avx512" => "Avx2FmaF16c",
-                other => other,
-            };
-            let lora_simd = infer_hardware_api::SimdTier::try_new(tier_name.to_string())
-                .map_err(|e| anyhow::anyhow!("invalid lora simd tier: {e}"))?;
-            let lora_profile = infer_hardware_api::HardwareProfile::try_new(
-                profile.physical_cores(),
-                profile.logical_cores(),
-                profile.numa_nodes(),
-                profile.l1d_bytes(),
-                profile.l2_bytes(),
-                profile.l3_bytes(),
-                profile.cache_line_bytes(),
-                lora_simd,
-                profile.huge_pages_supported(),
-                profile.bw_saturated_threads(),
-                profile.spin_iters(),
-                profile.barrier_cost_ns(),
-            )
-            .map_err(|e| anyhow::anyhow!("invalid lora hardware profile: {e}"))?;
-            let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&lora_profile);
-            for entry in specs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                if let Some((id, path)) = entry.split_once('=') {
-                    let adapter = llmlora_lib::load_peft_adapter_dir(
-                        std::path::Path::new(path.trim()),
-                        id.trim(),
-                    )
-                    .with_context(|| format!("failed to load LoRA adapter '{id}' from '{path}'"))?;
-                    provider.register_adapter(adapter);
-                }
-            }
-            Some(provider)
-        } else {
-            None
-        };
-
-        Ok((bench_policy, lora_provider))
+        #[cfg(not(feature = "lora"))]
+        if lora_specs.is_some() {
+            bail!("MICROINFER_LORA requires building microinfer-bin with `--features lora`");
+        }
+        #[cfg(feature = "lora")]
+        let _ = Self::build_lora_provider(&_profile, lora_specs)?;
+        Ok((bench_policy, None))
     }
 
     /// Run the `inf` inference daemon CLI.
@@ -248,7 +258,7 @@ impl InfCli {
         verbosity: VerbosityArgs,
         args: ServeArgs,
         shared_exec: W,
-        lora_provider: Option<llmlora_multilora_spi::MultiLoraProvider>,
+        _lora_provider: Option<()>,
     ) -> Result<()> {
         let loader = LoadedConfig::build_loader()
             .map_err(|e| anyhow::anyhow!("Config load failed: {}", e))?;
@@ -288,7 +298,6 @@ impl InfCli {
                     profile,
                     &merged_toml,
                     shared_exec.clone(),
-                    lora_provider,
                 )?;
                 let model_id = model
                     .model_id(ModelIdInferenceModelRequest::new())
@@ -332,7 +341,6 @@ impl InfCli {
         profile: OptProfile,
         merged_toml: &str,
         workload: W,
-        lora_provider: Option<llmlora_multilora_spi::MultiLoraProvider>,
     ) -> Result<impl InferenceModel + use<W>> {
         let model_source = match source {
             RuntimeModelSource::Safetensors => {
@@ -356,13 +364,6 @@ impl InfCli {
             }
         };
         let engine = Arc::new(Self::assemble_engine(workload.clone()));
-        if let Some(provider) = lora_provider {
-            ModelEngineHandler::register_lora(
-                engine.as_ref(),
-                llmodel_model_api::RegisterLoraModelEngineRequest::new(provider),
-            )
-            .map_err(|e| anyhow::anyhow!("failed to register LoRA provider: {e}"))?;
-        }
         ModelEngineHandler::register_workload(
             engine.as_ref(),
             RegisterWorkloadModelEngineRequest::new(workload),

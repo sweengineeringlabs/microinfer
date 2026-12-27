@@ -1011,6 +1011,11 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
         }
 
         if template.contains("<|im_start|>") {
+            let assistant_prefix = if template.contains("<think>") && template.contains("</think>") {
+                "assistant\n<think>\n\n</think>\n\n"
+            } else {
+                "assistant\n"
+            };
             return vec![
                 TemplateSegment::Special("<|im_start|>".into()),
                 TemplateSegment::Text("system\nYou are a helpful assistant.".into()),
@@ -1021,7 +1026,7 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
                 TemplateSegment::Special("<|im_end|>".into()),
                 TemplateSegment::Text("\n".into()),
                 TemplateSegment::Special("<|im_start|>".into()),
-                TemplateSegment::Text("assistant\n".into()),
+                TemplateSegment::Text(assistant_prefix.into()),
             ];
         }
 
@@ -1091,6 +1096,11 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
         }
 
         if template.contains("<|im_start|>") {
+            let assistant_prefix = if template.contains("<think>") && template.contains("</think>") {
+                "assistant\n<think>\n\n</think>\n\n"
+            } else {
+                "assistant\n"
+            };
             for &(role, content) in messages {
                 segments.push(TemplateSegment::Special("<|im_start|>".into()));
                 segments.push(TemplateSegment::Text(format!("{}\n{}", role, content)));
@@ -1098,7 +1108,7 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
                 segments.push(TemplateSegment::Text("\n".into()));
             }
             segments.push(TemplateSegment::Special("<|im_start|>".into()));
-            segments.push(TemplateSegment::Text("assistant\n".into()));
+            segments.push(TemplateSegment::Text(assistant_prefix.into()));
             return segments;
         }
 
