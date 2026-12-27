@@ -11,10 +11,39 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use swe_ml_embedding::{
-    EmbeddingsRequest,
-    L2Normalize, Normalize,
-};
+
+#[derive(serde::Deserialize)]
+struct EmbeddingsRequest {
+    model: String,
+    input: EmbeddingInput,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum EmbeddingInput {
+    Single(String),
+    Batch(Vec<String>),
+}
+
+impl EmbeddingInput {
+    fn into_vec(self) -> Vec<String> {
+        match self {
+            Self::Single(s) => vec![s],
+            Self::Batch(v) => v,
+        }
+    }
+}
+
+fn l2_normalize(vec: &mut [f32]) {
+    let sq_sum: f32 = vec.iter().map(|&x| x * x).sum();
+    let norm = sq_sum.sqrt();
+    if norm > 0.0 {
+        let inv = 1.0 / norm;
+        for x in vec.iter_mut() {
+            *x *= inv;
+        }
+    }
+}
 
 use crate::error::{DaemonError, DaemonResult};
 use microinfer_model_api::{
@@ -715,9 +744,7 @@ impl HttpRouter {
                     .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("embedding failed")))?
                     .embedding()
                     .to_vec();
-                L2Normalize
-                    .normalize(&mut vec)
-                    .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("normalization failed")))?;
+                l2_normalize(&mut vec);
                 results.push((i, vec));
             }
             log::info!(
