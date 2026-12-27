@@ -59,6 +59,21 @@ fn test_for_each_int_error() {
 }
 
 #[test]
+fn test_execute_int_error() {
+    assert!(Workload::try_new("").is_err());
+}
+
+#[test]
+fn test_execute_int_edge() {
+    let engine = make_engine();
+    let w = Workload::try_new("int_execute_edge").unwrap();
+    let resp = engine
+        .execute(ExecuteWorkloadExecutorRequest::new(w), Work::unit(|| 1usize))
+        .unwrap();
+    assert_eq!(*resp.value(), 1);
+}
+
+#[test]
 fn test_execute_chunks_int_happy() {
     let engine = make_engine();
     let count = AtomicUsize::new(0);

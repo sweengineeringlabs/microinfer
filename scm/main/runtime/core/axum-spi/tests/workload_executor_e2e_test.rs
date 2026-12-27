@@ -59,6 +59,21 @@ fn test_for_each_e2e_error() {
 }
 
 #[test]
+fn test_execute_e2e_error() {
+    assert!(Workload::try_new("   ").is_err());
+}
+
+#[test]
+fn test_execute_e2e_edge() {
+    let engine = make_engine();
+    let w = Workload::try_new("e2e_execute_edge").unwrap();
+    let resp = engine
+        .execute(ExecuteWorkloadExecutorRequest::new(w), Work::unit(|| 0usize))
+        .unwrap();
+    assert_eq!(*resp.value(), 0);
+}
+
+#[test]
 fn test_execute_chunks_e2e_happy() {
     let engine = make_engine();
     let sum = AtomicUsize::new(0);
