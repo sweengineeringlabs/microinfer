@@ -15,6 +15,10 @@ path = "src/bin/inf/main.rs"
 name = "mictl"
 path = "src/bin/mictl/main.rs"
 
+[features]
+default = []
+bench-alloc = []
+
 [dependencies]
 microinfer-generation-api = { path = "../../generation/api" }
 microinfer-generation-handler = { path = "../../generation/handler" }
@@ -28,9 +32,6 @@ microinfer-prefix-cache-spi = { path = "../../prefix_cache/core/lru-spi" }
 microinfer-runtime-api = { path = "../api" }
 microinfer-runtime-handler = { path = "../handler" }
 microinfer-runtime-spi = { path = "../core/axum-spi" }
-microinfer-thread-config-api = { path = "../../thread_config/api" }
-microinfer-thread-config-handler = { path = "../../thread_config/handler" }
-microinfer-thread-config-spi = { path = "../../thread_config/core/rayon-spi" }
 microinfer-throttle-api = { path = "../../throttle/api" }
 microinfer-throttle-handler = { path = "../../throttle/handler" }
 microinfer-throttle-spi = { path = "../../throttle/core/tokio-spi" }

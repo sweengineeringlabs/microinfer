@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+#[cfg(feature = "bench-alloc")]
 #[global_allocator]
 static GLOBAL_ALLOC: microinfer_runtime_spi::CountingAlloc = microinfer_runtime_spi::CountingAlloc;
 use clap::{Args, Parser, Subcommand};
@@ -25,8 +26,6 @@ use microinfer_runtime_spi::{
     AppConfig, AppState, LoadReport, LoadedConfig, ModelBackend, ModelSource as RuntimeModelSource,
     RuntimeServer, ServeArgs, SpiPolicyResolver, SpiWorkloadExecutor,
 };
-use microinfer_thread_config_handler::ThreadConfigHandler;
-use microinfer_thread_config_spi::{SpiThreadConfig, SpiThreadConfigSvc};
 use microinfer_throttle_api::Throttle;
 use microinfer_throttle_spi::SpiThrottle;
 use swe_cli::{VerbosityArgs, install_panic_hook};
@@ -262,10 +261,6 @@ impl InfCli {
         swe_cli::init_env_logger();
 
         let profile = AppConfig::parse_opt_profile(app_cfg.runtime().opt_profile())?;
-        let threads = std::thread::available_parallelism()
-            .map(usize::from)
-            .unwrap_or(1);
-        let _ = ThreadConfigHandler::apply::<SpiThreadConfigSvc, _>(SpiThreadConfig::from(threads));
 
         let merged_toml = LoadedConfig::load_merged_toml(&loader);
         let throttle = match app_cfg.throttle().provider() {
