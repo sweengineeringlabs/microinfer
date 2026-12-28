@@ -11,7 +11,6 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use swe_ml_embedding::{L2Normalize, Normalize};
 
 #[derive(serde::Deserialize)]
 struct EmbeddingsRequest {
@@ -728,15 +727,12 @@ impl HttpRouter {
             let start = Instant::now();
             let mut results = Vec::with_capacity(all_token_ids.len());
             for (i, ids) in all_token_ids.iter().enumerate() {
-                let mut vec = state
+                let vec = state
                     .model()
                     .embed(EmbedInferenceModelRequest::new(ids, PoolingMode::Mean))
                     .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("embedding failed")))?
                     .embedding()
                     .to_vec();
-                L2Normalize
-                    .normalize(&mut vec)
-                    .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("normalization failed")))?;
                 results.push((i, vec));
             }
             log::info!(

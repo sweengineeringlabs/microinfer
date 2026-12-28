@@ -107,7 +107,7 @@ impl<E: ModelEngine + Sync + 'static, T: TextCompleter + 'static> InferenceModel
         };
         let out_vec = self
             .engine
-            .embed(EmbedModelEngineRequest::new(req.token_ids(), pooling, false))
+            .embed(EmbedModelEngineRequest::new(req.token_ids(), pooling, true))
             .map_err(|e| ModelError::Execution(e.to_string()))?
             .embedding()
             .to_vec();
