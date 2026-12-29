@@ -1604,7 +1604,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.10#4334139265dee9660299573689c402e65c4291b7"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
  "serde",
  "thiserror 2.0.18",
@@ -1614,7 +1614,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.10#4334139265dee9660299573689c402e65c4291b7"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
  "llmlora-api",
  "llmtensor-quantization-api",
@@ -1625,7 +1625,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.10#4334139265dee9660299573689c402e65c4291b7"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
  "llmodel-model-api",
  "tracing",
@@ -1634,7 +1634,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.10#4334139265dee9660299573689c402e65c4291b7"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
  "bytemuck",
  "bytes",
@@ -1645,10 +1645,10 @@ dependencies = [
  "llmlora-api",
  "llmodel-llmodel-api",
  "llmodel-model-api",
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1)",
- "llmodel-tokenizer-bpe-spi 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1)",
- "llmodel-tokenizer-hf-spi 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1)",
- "llmodel-tokenizer-std 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1)",
+ "llmodel-tokenizer-api",
+ "llmodel-tokenizer-bpe-spi",
+ "llmodel-tokenizer-hf-spi",
+ "llmodel-tokenizer-std",
  "llmtensor-quantization-api",
  "llmtensor-quantization-math2lm-spi",
  "llmweights-main-api",
@@ -1677,15 +1677,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1#eb5842a63ea1b8a36b06ac61038b8db955c3a4a5"
-dependencies = [
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "llmodel-tokenizer-api"
-version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6#44718a33da01cb76c51ca298a442ddd02e94e28b"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1693,20 +1685,9 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-bpe-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1#eb5842a63ea1b8a36b06ac61038b8db955c3a4a5"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1)",
- "regex",
- "serde_json",
- "tracing",
-]
-
-[[package]]
-name = "llmodel-tokenizer-bpe-spi"
-version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6#44718a33da01cb76c51ca298a442ddd02e94e28b"
-dependencies = [
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
+ "llmodel-tokenizer-api",
  "regex",
  "serde_json",
  "tracing",
@@ -1715,28 +1696,18 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6#44718a33da01cb76c51ca298a442ddd02e94e28b"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
+ "llmodel-tokenizer-api",
  "tracing",
 ]
 
 [[package]]
 name = "llmodel-tokenizer-hf-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1#eb5842a63ea1b8a36b06ac61038b8db955c3a4a5"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1)",
- "tokenizers",
- "tracing",
-]
-
-[[package]]
-name = "llmodel-tokenizer-hf-spi"
-version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6#44718a33da01cb76c51ca298a442ddd02e94e28b"
-dependencies = [
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
+ "llmodel-tokenizer-api",
  "tokenizers",
  "tracing",
 ]
@@ -1744,18 +1715,9 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1#eb5842a63ea1b8a36b06ac61038b8db955c3a4a5"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.11#c33492a50372a726d0ffbbb4589e255a99941fbe"
 dependencies = [
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.1)",
- "tracing",
-]
-
-[[package]]
-name = "llmodel-tokenizer-std"
-version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6#44718a33da01cb76c51ca298a442ddd02e94e28b"
-dependencies = [
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
+ "llmodel-tokenizer-api",
  "tracing",
 ]
 
@@ -2593,11 +2555,11 @@ dependencies = [
  "llmodel-model-api",
  "llmodel-model-handler",
  "llmodel-model-llmtensor-spi",
- "llmodel-tokenizer-api 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
- "llmodel-tokenizer-bpe-spi 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
+ "llmodel-tokenizer-api",
+ "llmodel-tokenizer-bpe-spi",
  "llmodel-tokenizer-handler",
- "llmodel-tokenizer-hf-spi 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
- "llmodel-tokenizer-std 0.1.0 (git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6)",
+ "llmodel-tokenizer-hf-spi",
+ "llmodel-tokenizer-std",
  "llmtensor-quantization-api",
  "llmtensor-quantization-math2lm-spi",
  "microinfer-generation-api",
@@ -3798,7 +3760,7 @@ dependencies = [
 [[package]]
 name = "swe-ml-embedding"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.6#44718a33da01cb76c51ca298a442ddd02e94e28b"
+source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.7#1fb15d112f3147df01fc23dda2b15d3f4e2ca10a"
 dependencies = [
  "math2lm-normalization-api",
  "math2lm-std-l2-norm",
