@@ -11,10 +11,28 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use swe_ml_embedding::{
-    EmbeddingsRequest,
-    L2Normalize, Normalize,
-};
+
+#[derive(serde::Deserialize)]
+struct EmbeddingsRequest {
+    model: String,
+    input: EmbeddingInput,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum EmbeddingInput {
+    Single(String),
+    Batch(Vec<String>),
+}
+
+impl EmbeddingInput {
+    fn into_vec(self) -> Vec<String> {
+        match self {
+            Self::Single(s) => vec![s],
+            Self::Batch(v) => v,
+        }
+    }
+}
 
 use crate::error::{DaemonError, DaemonResult};
 use microinfer_model_api::{
@@ -23,7 +41,7 @@ use microinfer_model_api::{
     InferenceModel, ModelCompletionConfig, ModelIdInferenceModelRequest, PoolingMode,
 };
 use microinfer_throttle_api::Throttle;
-use synchronous_workload_pattern::WorkloadExecutor;
+use synchronous_workload_pattern::executor::WorkloadExecutor;
 use super::*;
 use super::app_state::AppState;
 
@@ -709,15 +727,12 @@ impl HttpRouter {
             let start = Instant::now();
             let mut results = Vec::with_capacity(all_token_ids.len());
             for (i, ids) in all_token_ids.iter().enumerate() {
-                let mut vec = state
+                let vec = state
                     .model()
                     .embed(EmbedInferenceModelRequest::new(ids, PoolingMode::Mean))
                     .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("embedding failed")))?
                     .embedding()
                     .to_vec();
-                L2Normalize
-                    .normalize(&mut vec)
-                    .map_err(|e| DaemonError::GenerationFailed(anyhow::Error::new(e).context("normalization failed")))?;
                 results.push((i, vec));
             }
             log::info!(

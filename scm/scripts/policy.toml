@@ -7,11 +7,38 @@ rust_version = "1.100.1"
 architecture = "SWE Architecture 4.0 (swarch)"
 
 [llama_cpp]
-ctx_size = 32768
+ctx_size = 1048576
 
 [runtime]
 max_tokens = 4096
 team_max_rounds = 10
+# Seconds before run_shell stops a command (long enough for cargo build/test).
+shell_timeout = 600
+# Seconds before a single-agent request must stop using tools and report (0 = no limit).
+turn_timeout = 1800
+
+# Audit log of prompts, replies and tool calls: one private file per session.
+[logging]
+enabled = true
+dir = "~/.local/state/microinfer/sessions"
+retention_days = 30  # 0 keeps logs forever
+
+# run_shell, git, gh and swartch see only the system's programs, the workspace and the paths below.
+[sandbox]
+enabled = true   # false runs commands with full access to your files
+network = true   # false also cuts off gh, git fetch/push and local servers; web_search still works
+# Readable but not changeable. Left out on purpose: ~/.ssh, ~/.cargo/credentials.toml.
+readable = [
+    "~/.cargo/bin", "~/.cargo/config.toml", "~/.cargo/registry", "~/.cargo/git",
+    "~/.rustup", "~/.local/bin",
+]
+writable = []    # kept after the command, for example a shared build folder
+env = []         # extra environment variables to pass on
+
+# Readable for one tool only.
+[sandbox.tools]
+git = ["~/.gitconfig", "~/.config/git"]  # to push over https, add "~/.config/gh"
+gh = ["~/.config/gh"]
 
 [swartch]
 vocabulary = "~/workspace/swarch/scm/main/config/vocabulary.toml"

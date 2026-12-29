@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use microinfer_model_api::InferenceModel;
 use microinfer_throttle_api::Throttle;
-use synchronous_workload_pattern::{BenchReport, WorkloadExecutor};
+use synchronous_workload_pattern::BenchReport;
+use synchronous_workload_pattern::executor::WorkloadExecutor;
 
 /// Shared application state for axum HTTP handlers.
 pub struct AppState<M: InferenceModel, T: Throttle, W: WorkloadExecutor> {
