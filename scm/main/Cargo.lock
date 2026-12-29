@@ -1604,7 +1604,7 @@ dependencies = [
 [[package]]
 name = "llmodel-llmodel-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "serde",
  "thiserror 2.0.18",
@@ -1614,7 +1614,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "llmlora-api",
  "llmtensor-quantization-api",
@@ -1625,7 +1625,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "llmodel-model-api",
  "tracing",
@@ -1634,7 +1634,7 @@ dependencies = [
 [[package]]
 name = "llmodel-model-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "bytemuck",
  "bytes",
@@ -1677,7 +1677,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1685,7 +1685,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-bpe-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "llmodel-tokenizer-api",
  "regex",
@@ -1696,7 +1696,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-handler"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "llmodel-tokenizer-api",
  "tracing",
@@ -1705,7 +1705,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-hf-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "llmodel-tokenizer-api",
  "tokenizers",
@@ -1715,7 +1715,7 @@ dependencies = [
 [[package]]
 name = "llmodel-tokenizer-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.16#c2a3269acfc0929f855c5e5b83a3684e9dfae1d9"
+source = "git+https://github.com/sweengineeringlabs/llmodel?tag=v0.29.18#c113ac62c0c380986dec69a575a2c7bdb7b99ff1"
 dependencies = [
  "llmodel-tokenizer-api",
  "tracing",
@@ -1724,7 +1724,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-arithmetic-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "synchronous-workload-pattern",
  "thiserror 2.0.18",
@@ -1733,7 +1733,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-arithmetic-f32-arithmetic-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "llmtensor-arithmetic-api",
  "math2lm-add-workload-spi",
@@ -1751,7 +1751,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-creation-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "bytes",
  "synchronous-workload-pattern",
@@ -1761,7 +1761,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-creation-mmap-creation-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "bytemuck",
  "llmtensor-creation-api",
@@ -1773,7 +1773,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-dequantization-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "synchronous-workload-pattern",
  "thiserror 2.0.18",
@@ -1782,20 +1782,20 @@ dependencies = [
 [[package]]
 name = "llmtensor-dequantization-block-dequantization-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "llmtensor-dequantization-api",
- "math2lm-q4-0-workload-spi",
- "math2lm-q8-0-workload-spi",
  "math2lm-quantization-api",
  "math2lm-std-q2-k",
  "math2lm-std-q3-k",
+ "math2lm-std-q4-0",
  "math2lm-std-q4-1",
  "math2lm-std-q4-k",
  "math2lm-std-q5-0",
  "math2lm-std-q5-1",
  "math2lm-std-q5-k",
  "math2lm-std-q6-k",
+ "math2lm-std-q8-0",
  "math2lm-std-q8-1",
  "math2lm-std-q8-k",
  "synchronous-workload-pattern",
@@ -1804,7 +1804,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-linear-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "synchronous-workload-pattern",
  "thiserror 2.0.18",
@@ -1813,7 +1813,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-linear-f32-linear-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "llmtensor-linear-api",
  "math2lm-matrix-api",
@@ -1824,7 +1824,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-quantization-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "bytes",
  "synchronous-workload-pattern",
@@ -1834,7 +1834,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-quantization-math2lm-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "bytemuck",
  "bytes",
@@ -1866,7 +1866,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-shape-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "bytes",
  "synchronous-workload-pattern",
@@ -1876,7 +1876,7 @@ dependencies = [
 [[package]]
 name = "llmtensor-shape-strided-shape-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.12#24c191c4568dbf78bf671c9b38301624ee7c5d9a"
+source = "git+https://github.com/sweengineeringlabs/llmtensor?tag=v0.28.14#e26efdd63f66d39533d3c8b8b10d6e0882abeba4"
 dependencies = [
  "bytemuck",
  "half",
@@ -2120,11 +2120,6 @@ dependencies = [
 [[package]]
 name = "math2lm-normalization-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.5#781afbad2fe7080f0ff8fb2133c983d9a26a3594"
-
-[[package]]
-name = "math2lm-normalization-api"
-version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9#b802c6f0d7c745dbe56d759b438875270f855410"
 
 [[package]]
@@ -2238,7 +2233,7 @@ source = "git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9#b802c6f0
 dependencies = [
  "hardware-os-spi",
  "hardware-pattern",
- "math2lm-normalization-api 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9)",
+ "math2lm-normalization-api",
  "math2lm-std-rms-norm",
  "synchronous-workload-pattern",
 ]
@@ -2328,17 +2323,9 @@ dependencies = [
 [[package]]
 name = "math2lm-std-l2-norm"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.5#781afbad2fe7080f0ff8fb2133c983d9a26a3594"
-dependencies = [
- "math2lm-normalization-api 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.5)",
-]
-
-[[package]]
-name = "math2lm-std-l2-norm"
-version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9#b802c6f0d7c745dbe56d759b438875270f855410"
 dependencies = [
- "math2lm-normalization-api 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9)",
+ "math2lm-normalization-api",
 ]
 
 [[package]]
@@ -2488,7 +2475,7 @@ name = "math2lm-std-rms-norm"
 version = "0.1.0"
 source = "git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9#b802c6f0d7c745dbe56d759b438875270f855410"
 dependencies = [
- "math2lm-normalization-api 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9)",
+ "math2lm-normalization-api",
 ]
 
 [[package]]
@@ -3773,10 +3760,10 @@ dependencies = [
 [[package]]
 name = "swe-ml-embedding"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.12#ddc3412a07e31f449c0eb864d31825869dbb356b"
+source = "git+https://github.com/sweengineeringlabs/justembed?tag=v0.2.14#58220d26ffe7879de3f44e2cd57310fc8e90a002"
 dependencies = [
- "math2lm-normalization-api 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.5)",
- "math2lm-std-l2-norm 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.5)",
+ "math2lm-normalization-api",
+ "math2lm-std-l2-norm",
  "serde",
  "thiserror 2.0.18",
 ]
@@ -4220,7 +4207,7 @@ dependencies = [
 [[package]]
 name = "transformer-activation-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "synchronous-workload-pattern",
  "thiserror 2.0.18",
@@ -4229,7 +4216,7 @@ dependencies = [
 [[package]]
 name = "transformer-activation-gelu-activation-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-activation-api",
  "math2lm-std-gelu",
@@ -4240,7 +4227,7 @@ dependencies = [
 [[package]]
 name = "transformer-activation-relu-activation-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-activation-api",
  "math2lm-std-relu",
@@ -4251,7 +4238,7 @@ dependencies = [
 [[package]]
 name = "transformer-activation-silu-activation-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-activation-api",
  "math2lm-std-silu",
@@ -4262,7 +4249,7 @@ dependencies = [
 [[package]]
 name = "transformer-activation-softmax-activation-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-activation-api",
  "math2lm-softmax-workload-spi",
@@ -4274,7 +4261,7 @@ dependencies = [
 [[package]]
 name = "transformer-attention-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "image",
  "llmtensor-arithmetic-f32-arithmetic-spi",
@@ -4293,12 +4280,12 @@ dependencies = [
 [[package]]
 name = "transformer-block-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 
 [[package]]
 name = "transformer-block-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "llmtensor-quantization-api",
  "log",
@@ -4316,12 +4303,12 @@ dependencies = [
 [[package]]
 name = "transformer-ffn-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 
 [[package]]
 name = "transformer-ffn-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "llmlora-api",
  "llmtensor-quantization-api",
@@ -4335,7 +4322,7 @@ dependencies = [
 [[package]]
 name = "transformer-ffn-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-activation-api",
  "math2lm-std-gelu",
@@ -4347,12 +4334,12 @@ dependencies = [
 [[package]]
 name = "transformer-kv-cache-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 
 [[package]]
 name = "transformer-kv-cache-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "half",
  "llmtensor-quantization-math2lm-spi",
@@ -4367,12 +4354,12 @@ dependencies = [
 [[package]]
 name = "transformer-moe-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 
 [[package]]
 name = "transformer-moe-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "bytemuck",
  "llmtensor-quantization-api",
@@ -4387,7 +4374,7 @@ dependencies = [
 [[package]]
 name = "transformer-moe-std"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-activation-api",
  "math2lm-std-softmax",
@@ -4397,7 +4384,7 @@ dependencies = [
 [[package]]
 name = "transformer-normalization-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "synchronous-workload-pattern",
  "thiserror 2.0.18",
@@ -4406,7 +4393,7 @@ dependencies = [
 [[package]]
 name = "transformer-normalization-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "transformer-ops-api",
 ]
@@ -4414,9 +4401,9 @@ dependencies = [
 [[package]]
 name = "transformer-normalization-rms-normalization-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
- "math2lm-normalization-api 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9)",
+ "math2lm-normalization-api",
  "math2lm-rms-norm-workload-spi",
  "synchronous-workload-pattern",
  "transformer-normalization-api",
@@ -4426,7 +4413,7 @@ dependencies = [
 [[package]]
 name = "transformer-ops-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "bytemuck",
  "bytes",
@@ -4438,7 +4425,7 @@ dependencies = [
 [[package]]
 name = "transformer-ops-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "bytemuck",
  "bytes",
@@ -4465,12 +4452,12 @@ dependencies = [
 [[package]]
 name = "transformer-ple-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 
 [[package]]
 name = "transformer-ple-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "half",
  "llmtensor-quantization-api",
@@ -4483,12 +4470,12 @@ dependencies = [
 [[package]]
 name = "transformer-rope-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 
 [[package]]
 name = "transformer-rope-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "log",
  "transformer-ops-api",
@@ -4499,7 +4486,7 @@ dependencies = [
 [[package]]
 name = "transformer-rope-math2lm-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-rope-api",
  "math2lm-rope-workload-spi",
@@ -4511,19 +4498,19 @@ dependencies = [
 [[package]]
 name = "transformer-ssm-api"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 
 [[package]]
 name = "transformer-ssm-llmtensor-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "bytemuck",
  "llmtensor-quantization-api",
  "log",
  "math2lm-activation-api",
- "math2lm-normalization-api 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9)",
- "math2lm-std-l2-norm 0.1.0 (git+https://github.com/sweengineeringlabs/math2lm?tag=v0.10.9)",
+ "math2lm-normalization-api",
+ "math2lm-std-l2-norm",
  "math2lm-std-silu",
  "transformer-block-api",
  "transformer-ffn-llmtensor-spi",
@@ -4537,7 +4524,7 @@ dependencies = [
 [[package]]
 name = "transformer-ssm-math2lm-spi"
 version = "0.1.0"
-source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.15#0e758bcab1f4156750003704bcb047aa3f029e95"
+source = "git+https://github.com/sweengineeringlabs/transformer?tag=v0.5.17#786ff3c19ff989e4a80f4bfa26e65f88002a1f25"
 dependencies = [
  "math2lm-deltanet-scan-workload-spi",
  "math2lm-mamba2-scan-workload-spi",
