@@ -10,8 +10,8 @@ repository.workspace = true
 [dependencies]
 microinfer-generation-api = { path = "../../../generation/api" }
 microinfer-model-api = { path = "../../api" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.15" }
-swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", tag = "v0.2.11" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.16" }
+swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", tag = "v0.2.12" }
 
 [package.metadata.arch]
 package_kind = "spi"
