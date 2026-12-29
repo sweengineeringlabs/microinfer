@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use llmodel_model_api::{
-    DecodeModelEngineRequest, EmbedModelEngineRequest, EmbedPooling, EncodeModelEngineRequest,
+    DecodeModelEngineRequest, EncodeModelEngineRequest, ForwardHiddenStatesModelEngineRequest,
     ModelEngine,
 };
+use swe_ml_embedding::{EmbeddingPooling, L2Normalize, Normalize, pool_hidden_states};
 use microinfer_generation_api::{
     CompleteStreamTextCompleterRequest, CompleteTextCompleterRequest,
     CompleteTurnMultimodalStreamTextCompleterRequest, CompleteTurnStreamTextCompleterRequest,
@@ -102,15 +103,23 @@ impl<E: ModelEngine + Sync + 'static, T: TextCompleter + 'static> InferenceModel
         req: EmbedInferenceModelRequest<'_>,
     ) -> Result<EmbedInferenceModelResponse, ModelError> {
         let pooling = match req.pooling() {
-            PoolingMode::Mean => EmbedPooling::Mean,
-            PoolingMode::Cls => EmbedPooling::Cls,
+            PoolingMode::Mean => EmbeddingPooling::Mean,
+            PoolingMode::Cls => EmbeddingPooling::Cls,
         };
-        let out_vec = self
+        let resp = self
             .engine
-            .embed(EmbedModelEngineRequest::new(req.token_ids(), pooling, true))
-            .map_err(|e| ModelError::Execution(e.to_string()))?
-            .embedding()
-            .to_vec();
+            .forward_hidden_states(ForwardHiddenStatesModelEngineRequest::new(req.token_ids()))
+            .map_err(|e| ModelError::Execution(e.to_string()))?;
+        let mut out_vec = pool_hidden_states(
+            resp.hidden_states(),
+            resp.seq_len(),
+            resp.hidden_dim(),
+            pooling,
+        )
+        .map_err(|e| ModelError::Execution(e.to_string()))?;
+        L2Normalize
+            .normalize(&mut out_vec)
+            .map_err(|e| ModelError::Execution(e.to_string()))?;
         Ok(EmbedInferenceModelResponse::new(out_vec))
     }
 
