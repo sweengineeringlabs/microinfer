@@ -5,11 +5,11 @@ use std::process;
 use anyhow::{Context, Result};
 use clap::Subcommand;
 
-use llmodel_gguf_api::{
+use gguf_api::{
     GgufTensorInfo, GgufValue, ParseHeaderGgufArchiveRequest, ReadTensorF32GgufArchiveRequest,
 };
-use llmodel_gguf_handler::GgufArchiveHandler;
-use llmodel_gguf_mmap_spi::SpiGgufArchiveSvc;
+use gguf_handler::GgufArchiveHandler;
+use gguf_mmap_spi::SpiGgufArchiveSvc;
 
 #[derive(Subcommand)]
 pub(super) enum GgufCommand {

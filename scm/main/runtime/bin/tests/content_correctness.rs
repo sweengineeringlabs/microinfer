@@ -57,8 +57,10 @@ use llmodel_model_api::{
     LoadModelModelEngineRequest, ModelEngine, ModelEngineBuilder, ModelEngineSvc, ModelSource,
     OptProfile, RegisterWorkloadModelEngineRequest,
 };
-use llmodel_model_cpu_spi::SpiModelEngineSvc;
+use llmodel_model_llmtensor_spi::SpiModelEngineSvc;
 use llmodel_model_handler::ModelEngineHandler;
+use llmtensor_quantization_api::{QuantKernelBuilder, QuantKernelSvc};
+use llmtensor_quantization_math2lm_spi::SpiQuantKernelSvc;
 use microinfer_generation_spi::SpiTextCompleter;
 use microinfer_model_api::{
     CompleteTurnStreamInferenceModelRequest, InferenceModel, ModelCompletionConfig,
@@ -66,7 +68,7 @@ use microinfer_model_api::{
 use microinfer_model_spi::SpiInferenceModel;
 use microinfer_prefix_cache_spi::SpiPrefixCache;
 use synchronous_workload_pattern::{WorkloadExecutorBuilder, WorkloadExecutorSvc};
-use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
+use synchronous_workload_std::StdWorkloadExecutorSvc;
 
 /// Prompts and the substrings we accept as proof of a correct
 /// answer. Each prompt has multiple acceptable substrings to
@@ -105,8 +107,17 @@ fn native_rust_chat_completes_correctly_on_known_prompts() {
     let model_id = std::env::var("LLMINFERENCE_CC_HF_ID")
         .expect("LLMINFERENCE_CC_HF_ID must be set to an HF model id");
 
-    let engine = Arc::new(SpiModelEngineSvc::builder().build());
-    let exec = SpiWorkloadExecutorSvc::builder(SpiWorkloadExecutorSvc).build();
+    let exec = microinfer_runtime_spi::SpiWorkloadExecutor::from(Arc::new(
+        StdWorkloadExecutorSvc::builder(
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+        )
+        .build(),
+    ));
+    let kernel = SpiQuantKernelSvc::builder(exec.clone()).build();
+    let engine = Arc::new(SpiModelEngineSvc::builder(kernel).build());
     ModelEngineHandler::register_workload(
         engine.as_ref(),
         RegisterWorkloadModelEngineRequest::new(exec),

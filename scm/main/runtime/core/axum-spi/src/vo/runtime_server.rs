@@ -6,7 +6,7 @@ use super::app_state::AppState;
 use super::handler::HttpRouter;
 use microinfer_model_api::InferenceModel;
 use microinfer_throttle_api::Throttle;
-use synchronous_workload_pattern::WorkloadExecutor;
+use synchronous_workload_pattern::executor::WorkloadExecutor;
 
 /// HTTP daemon server launcher.
 pub struct RuntimeServer;
