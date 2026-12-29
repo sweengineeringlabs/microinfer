@@ -7,7 +7,7 @@ Operational guide for running, benchmarking, and managing the three inference ba
 | Backend | Default Endpoint | Binary / Service | Auto-Start Behavior | Log Path |
 |---|---|---|---|---|
 | `native_rust` | `http://127.0.0.1:8080/v1/chat/completions` | `inf serve` (`PATH` or `~/.local/bin/inf`) | Selecting an offline local GGUF starts `inf serve --model <gguf> --port <next_free_port>` and waits for `/health`. Probes `127.0.0.1:8080..8085`, excluding `owned_by == "llamacpp"`. | `~/infer_serve_<model_id>.log` (detection reads `/tmp/infer.log`) |
-| `llama_cpp` | `http://127.0.0.1:8081/v1/chat/completions` | `llama-server` (`PATH`, `/usr/local/lib/ollama/llama-server`, or `~/.local/bin/llama-server`) | Selecting `llama_cpp` when `:8081` is offline prompts for a local GGUF from `~/models` and starts `llama-server -m <gguf> --port 8081 -c <ctx_size>` (`ctx_size = 32768` in `scm/scripts/policy.toml`, or `--ctx-size`). | `~/llama_server_<port>.log` |
+| `llama_cpp` | `http://127.0.0.1:8081/v1/chat/completions` | `llama-server` (`PATH`, `/usr/local/lib/ollama/llama-server`, or `~/.local/bin/llama-server`) | Selecting `llama_cpp` when `:8081` is offline prompts for a local GGUF from `~/models` and starts `llama-server -m <gguf> --port 8081 -c <ctx_size>` (`ctx_size = 1048576` in `scm/scripts/policy.toml`, or `--ctx-size`). | `~/llama_server_<port>.log` |
 | `ollama` | `http://127.0.0.1:11434/v1/chat/completions` | `ollama serve` (systemd service) | Lists models via `http://127.0.0.1:11434/api/tags` in a paginated, searchable dropdown. | `journalctl -u ollama` |
 
 ### Starting `inf serve` Manually
@@ -23,7 +23,7 @@ inf serve --backend native_rust --port 8080 --model ~/models/NVIDIA-Nemotron-3.5
 inf serve --backend native_rust --host 127.0.0.1 --port 8081 --max-concurrent 2
 ```
 
-> **Note (`vm540eatz`):** `/etc/systemd/system/ollama.service.d/override.conf` sets `OLLAMA_KEEP_ALIVE=60s` and `OLLAMA_CONTEXT_LENGTH=32768`. Running `inf` (~57 GB RSS), `llama-server` (~24 GB RSS), and Ollama (~24 GB model) concurrently on 94 GiB RAM causes page-cache eviction during Ollama cold reloads (~19–24s vs ~0.2s when warm). `/tmp` is `tmpfs` (in RAM) — remove stale `/tmp/*.gguf` files if swap fills up.
+> **Note (`vm540eatz`):** `/etc/systemd/system/ollama.service.d/override.conf` sets `OLLAMA_KEEP_ALIVE=60s` and `OLLAMA_CONTEXT_LENGTH=32768`. Running `inf` (~57 GB RSS), `llama-server` (~24 GB RSS, not measured again at `ctx_size = 1048576`), and Ollama (~24 GB model) concurrently on 94 GiB RAM causes page-cache eviction during Ollama cold reloads (~19–24s vs ~0.2s when warm). `/tmp` is `tmpfs` (in RAM) — remove stale `/tmp/*.gguf` files if swap fills up.
 
 ### Deploying Updated `inf` Binary
 
@@ -64,9 +64,20 @@ python3 scm/scripts/inference_engine.py
 - **Scrollback:** `PgUp`/`PgDn` (page), `↑`/`↓` (line, when `@` dropdown is closed), `Home`/`End` (top/bottom). Scrolls the active sticky-session pane (`@Architect` or `@SeniorEngineer`), or both panes when no sticky session is active. Pane headers show `↑<offset>/<max>` when scrolled up.
 
 ### Token & Context Configuration
-- **`llama_cpp` context window (`-c`):** set `[llama_cpp] ctx_size = 32768` in `scm/scripts/policy.toml` or pass `--ctx-size <N>` (applies when `inference_engine.py` auto-starts `llama-server`).
+- **`llama_cpp` context window (`-c`):** set `[llama_cpp] ctx_size = 1048576` in `scm/scripts/policy.toml` or pass `--ctx-size <N>` (applies when `inference_engine.py` auto-starts `llama-server`). A larger window needs more memory; if `llama-server` cannot start or the machine swaps, pass a smaller `--ctx-size`.
 - **Max output tokens per turn:** set `[runtime] max_tokens = 4096` in `scm/scripts/policy.toml` or pass `--max-tokens <N>`.
 - **Team max tool rounds:** set `[runtime] team_max_rounds = 10` in `scm/scripts/policy.toml`.
+- **Shell command time limit:** set `[runtime] shell_timeout = 600` (seconds) in `scm/scripts/policy.toml`. On timeout the command and its child processes are stopped.
+- **Request time limit:** set `[runtime] turn_timeout = 1800` (seconds). A single-agent request that passes it stops using tools and reports what is unresolved.
+- **Destructive commands:** deleting or force-overwriting commands (`rm`, `find -delete`, `git reset --hard`, forced pushes, ...) ask for `y` first. With `-p` and in team mode they are refused; `--allow-destructive` skips the question in single-agent mode. This is pattern matching, so it cannot see inside scripts: it is a safety net for the workspace itself.
+- **Sandbox:** `run_shell`, `git`, `gh` and `swartch` run in `bwrap` (install the `bubblewrap` package; without it commands are refused). They see the system's programs, the workspace, and the paths listed in `[sandbox]` in `scm/scripts/policy.toml`; the rest of your home folder, your environment variables, other processes and service sockets are hidden.
+  - **Kept changes:** only those in the workspace and in `writable` paths. Background processes end with the command that started them.
+  - **Workspace inside a repository:** the rest of that repository can be read but not changed. Your home folder cannot be the workspace.
+  - **Cargo:** already downloaded crates work. To let the agent download new ones, add `~/.cargo/registry` and `~/.cargo/git` to `writable`.
+  - **Pushing:** git has no login by default. To allow pushes over https, add `~/.config/gh` to `git` in `[sandbox.tools]`; programs planted in the repository's git settings can then read that login.
+  - **Network:** on by default, including servers on this machine. `network = false` turns it off for these four tools.
+- **False success claims:** if the last shell command of a turn failed but the answer says it succeeded, the client sends the answer back once for correction and prints `[correcting]`.
+- **Session logs:** single-agent and team sessions write JSON lines (prompts, replies, tool calls, exit codes, errors) to `~/.local/state/microinfer/sessions/`, readable only by you. Configure `[logging]` (`enabled`, `dir`, `retention_days`) in `scm/scripts/policy.toml`. Common secret formats are masked, but masking is best effort: treat the files as sensitive. Benchmark runs are not logged.
 - **`ollama` context window:** `OLLAMA_CONTEXT_LENGTH=32768` in `/etc/systemd/system/ollama.service.d/override.conf`.
 - **`native_rust` context window:** uses the loaded model's max sequence length (no client cap). Multi-turn tool history is rendered in XML `<tool_call><function=...>` layout with `<tool_response>` blocks matching the model's chat template and tools prompt.
 

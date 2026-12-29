@@ -3,17 +3,17 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use llmodel_model_api::{
-    ModelEngine, ModelEngineBuilder, ModelEngineSvc, RegisterWorkloadModelEngineRequest,
+    ModelEngineBuilder, ModelEngineSvc, RegisterWorkloadModelEngineRequest,
 };
-use llmodel_model_cpu_spi::SpiModelEngineSvc;
+use llmodel_model_llmtensor_spi::SpiModelEngineSvc;
 use llmodel_model_handler::ModelEngineHandler;
+use llmtensor_quantization_api::{QuantKernelBuilder, QuantKernelSvc};
+use llmtensor_quantization_math2lm_spi::SpiQuantKernelSvc;
 use microinfer_prefix_cache_spi::SpiPrefixCache;
 use swe_cli::{VerbosityArgs, apply_logging_filter, init_env_logger, install_panic_hook};
-use synchronous_workload_pattern::classifier::WorkloadClassifier;
-use synchronous_workload_pattern::{
-    WorkloadExecutor, WorkloadExecutorBuilder, WorkloadExecutorSvc,
-};
-use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
+use synchronous_workload_pattern::executor::WorkloadExecutor;
+use synchronous_workload_pattern::{WorkloadExecutorBuilder, WorkloadExecutorSvc};
+use synchronous_workload_std::StdWorkloadExecutorSvc;
 
 use super::gguf_cmd::GgufCommand;
 use super::infer_cmd::InferArgs;
@@ -106,13 +106,14 @@ enum Command {
 pub struct MictlCli;
 
 impl MictlCli {
-    fn assemble_engine<M: ModelEngineSvc>() -> impl ModelEngine {
-        M::builder().build()
-    }
-
-    fn assemble_executor<W: WorkloadExecutorSvc + WorkloadClassifier + Default>()
-    -> impl WorkloadExecutor {
-        W::builder(W::default()).build()
+    fn assemble_executor() -> impl WorkloadExecutor {
+        StdWorkloadExecutorSvc::builder(
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+        )
+        .build()
     }
 
     /// Run the `mictl` developer CLI.
@@ -155,8 +156,11 @@ impl MictlCli {
             }
             Command::Infer(args) => args.run_with(
                 || {
-                    let engine = Self::assemble_engine::<SpiModelEngineSvc>();
-                    let exec = Self::assemble_executor::<SpiWorkloadExecutorSvc>();
+                    let exec = microinfer_runtime_spi::SpiWorkloadExecutor::from(
+                        std::sync::Arc::new(Self::assemble_executor()),
+                    );
+                    let kernel = SpiQuantKernelSvc::builder(exec.clone()).build();
+                    let engine = SpiModelEngineSvc::builder(kernel).build();
                     let _ = ModelEngineHandler::register_workload(
                         &engine,
                         RegisterWorkloadModelEngineRequest::new(exec),

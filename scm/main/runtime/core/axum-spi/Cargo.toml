@@ -17,8 +17,8 @@ backend-llama-cpp = []
 microinfer-model-api = { path = "../../../model/api" }
 microinfer-runtime-api = { path = "../../api" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
-synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.25.3" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.27.1" }
+synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.28.8" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.16" }
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,7 +29,6 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 base64 = "0.22"
-swe-ml-embedding = { git = "https://github.com/sweengineeringlabs/justembed", rev = "962f0d7" }
 futures-util = "0.3"
 configbuilder = "0.9.0"
 reqwest = { version = "0.12", features = ["json"] }
@@ -39,7 +38,7 @@ toml = "0.8"
 [dev-dependencies]
 reqwest = { version = "0.12", features = ["json"] }
 ctor = "0.2"
-synchronous-workload-rayon-spi = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.25.3" }
+synchronous-workload-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.28.8" }
 
 [package.metadata.arch]
 package_kind = "spi"
