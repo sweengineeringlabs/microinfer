@@ -102,7 +102,7 @@ The permit moves into the `spawn_blocking` closure and drops when inference comp
 
 Rationale for **fail fast over queueing**: CPU inference is slow (seconds per request). Silently queueing a 50-request burst behind a 2-wide throttle means the last client waits 25× the single-request latency with no indication. Returning 503 immediately gives clients a retry signal and keeps tail latency bounded. If async admission is needed later, `acquire().await` with a bounded timeout can be added to the trait without breaking callers.
 
-Default capacity is `[throttle.semaphore].max_concurrent = 2` in `application.toml`. Higher values oversubscribe the rayon thread pool inside each request. For a 1B model on 8 cores, empirically 2–4 is the sweet spot (see `docs/5-testing/report/load_testing_2026_04_12_admission_control.md`).
+Default capacity is `[throttle.semaphore].max_concurrent = 2` in `application.toml`. Higher values oversubscribe the `WorkloadExecutor` thread pool inside each request. For a 1B model on 8 cores, empirically 2–4 is the sweet spot (see `docs/5-testing/report/load_testing_2026_04_12_admission_control.md`).
 
 ### Request handling: `spawn_blocking` for compute
 
@@ -141,7 +141,7 @@ Request/response DTOs live in `api/types.rs` and mirror OpenAI's field names so 
 1. `bin/serve.rs` calls `load_config()` which reads `llminference/main/config/application.toml` (bundled via `include_str!`) and overlays any user config from `$XDG_CONFIG_DIRS/llminference/application.toml` and `$XDG_CONFIG_HOME/llminference/application.toml` via deep-merge. The merged result deserializes into a typed `AppConfig`.
 2. `RUST_LOG` is set from `[logging].level` if not already in the environment.
 3. The optimization profile (`[runtime].opt_profile`) is applied to the `rustml-tensor` runtime config.
-4. `rayon` thread pool size is logged (from `rustml-thread-config::AutoThreadConfig`).
+4. `WorkloadExecutor` thread pool size is configured via `workload-engine`.
 5. The model is loaded via `load_gguf` (when `[model].source = "gguf"`) or `load_safetensors` (when `[model].source = "safetensors"`). `load_merged_toml` forwards both `[model]` (e.g. `n_threads`, `n_threads_batch`) and `[quantization]` so backend loaders and the runtime quantizer read their settings without re-reading files.
 6. `build_throttle(cfg)` dispatches on `[throttle].provider` to construct the admission-control backend. Today only `"semaphore"` is implemented; new providers slot in as one `match` arm plus a config sub-table.
 7. `AppState { model, throttle, request_timeout }` is wrapped in `Arc` and handed to `build_router`. `request_timeout` is derived from `[generation].request_timeout_secs` (`0` → `None` to preserve unbounded behavior).

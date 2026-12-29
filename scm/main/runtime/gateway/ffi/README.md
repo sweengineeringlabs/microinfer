@@ -116,7 +116,7 @@ handle lives for the process.
 ### Allowed but not useful
 
 Spawning N threads that each call `llminference_complete` on the same handle
-does NOT give N× throughput. The underlying matmul uses rayon's global
+does NOT give N× throughput. The underlying matmul uses `WorkloadExecutor`'s
 thread pool, so all calls contend for the same CPUs. See the load-test
 report for why concurrency ≈ 2 is the sweet spot on CPU.
 
