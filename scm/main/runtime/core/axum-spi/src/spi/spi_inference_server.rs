@@ -8,7 +8,7 @@ use microinfer_runtime_api::{
     InferenceServer, ServeError, ServeInferenceServerRequest, ServeInferenceServerResponse,
 };
 use microinfer_throttle_api::Throttle;
-use synchronous_workload_pattern::WorkloadExecutor;
+use synchronous_workload_pattern::executor::WorkloadExecutor;
 
 use crate::vo::{
     AppConfig, AppState, LoadedConfig, ModelBackend, ModelSource, RuntimeServer, ServeArgs,

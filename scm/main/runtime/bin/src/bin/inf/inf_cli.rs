@@ -4,17 +4,20 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+#[cfg(feature = "bench-alloc")]
 #[global_allocator]
 static GLOBAL_ALLOC: microinfer_runtime_spi::CountingAlloc = microinfer_runtime_spi::CountingAlloc;
 use clap::{Args, Parser, Subcommand};
-use infer_hardware_api::{Hardware, HardwareBuilder, HardwareProfile, HardwareSvc};
-use infer_hardware_spi::SpiHardwareSvc;
+use hardware_pattern::{Hardware, HardwareBuilder, HardwareProfile, HardwareSvc};
+use hardware_os_spi::SpiHardwareSvc;
 use llmodel_model_api::{
     LoadModelModelEngineRequest, ModelEngine, ModelEngineBuilder, ModelEngineSvc, ModelSource,
     OptProfile, RegisterWorkloadModelEngineRequest,
 };
-use llmodel_model_cpu_spi::SpiModelEngineSvc;
+use llmodel_model_llmtensor_spi::SpiModelEngineSvc;
 use llmodel_model_handler::ModelEngineHandler;
+use llmtensor_quantization_api::{QuantKernelBuilder, QuantKernelSvc};
+use llmtensor_quantization_math2lm_spi::SpiQuantKernelSvc;
 use microinfer_generation_spi::SpiTextCompleter;
 use microinfer_model_api::{InferenceModel, ModelIdInferenceModelRequest};
 use microinfer_model_spi::SpiInferenceModel;
@@ -23,16 +26,14 @@ use microinfer_runtime_spi::{
     AppConfig, AppState, LoadReport, LoadedConfig, ModelBackend, ModelSource as RuntimeModelSource,
     RuntimeServer, ServeArgs, SpiPolicyResolver, SpiWorkloadExecutor,
 };
-use microinfer_thread_config_handler::ThreadConfigHandler;
-use microinfer_thread_config_spi::{SpiThreadConfig, SpiThreadConfigSvc};
 use microinfer_throttle_api::Throttle;
 use microinfer_throttle_spi::SpiThrottle;
 use swe_cli::{VerbosityArgs, install_panic_hook};
+use synchronous_workload_pattern::executor::WorkloadExecutor;
 use synchronous_workload_pattern::{
-    BenchPolicy, ExecutionPolicy, WastePolicy, WorkloadExecutor, WorkloadExecutorBuilder,
-    WorkloadExecutorSvc,
+    BenchPolicy, ExecutionPolicy, WastePolicy, WorkloadExecutorBuilder, WorkloadExecutorSvc,
 };
-use synchronous_workload_rayon_spi::SpiWorkloadExecutorSvc;
+use synchronous_workload_std::StdWorkloadExecutorSvc;
 
 #[derive(Args, Debug, Default, Clone)]
 struct ServeCliArgs {
@@ -107,7 +108,7 @@ enum Command {
 pub struct InfCli;
 
 impl InfCli {
-    fn probe_hardware<H: HardwareSvc + infer_hardware_api::topology::TopologyProber + Default>()
+    fn probe_hardware<H: HardwareSvc + hardware_pattern::topology::TopologyProber + Default>()
     -> Result<HardwareProfile> {
         H::builder(H::default())
             .build()
@@ -115,20 +116,20 @@ impl InfCli {
             .context("failed to probe host hardware profile")
     }
 
-    fn assemble_engine<M: ModelEngineSvc>() -> impl ModelEngine {
-        M::builder().build()
+    fn assemble_engine<W: WorkloadExecutor + Clone + 'static>(exec: W) -> impl ModelEngine {
+        let kernel = SpiQuantKernelSvc::builder(exec).build();
+        SpiModelEngineSvc::builder(kernel).build()
     }
 
-    fn assemble_executor<
-        W: WorkloadExecutorSvc
-            + synchronous_workload_pattern::classifier::WorkloadClassifier
-            + Default,
-    >(
-        policy: ExecutionPolicy,
-    ) -> impl WorkloadExecutor {
-        W::builder(W::default())
-            .with_policy_resolver(SpiPolicyResolver::from(policy))
-            .build()
+    fn assemble_executor(policy: ExecutionPolicy) -> impl WorkloadExecutor {
+        StdWorkloadExecutorSvc::builder(
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+            StdWorkloadExecutorSvc::default(),
+        )
+        .with_policy_resolver(SpiPolicyResolver::from(policy))
+        .build()
     }
 
     fn parse_bench_policy(raw: &str) -> Result<BenchPolicy> {
@@ -170,30 +171,63 @@ impl InfCli {
         Ok(BenchPolicy::Disabled)
     }
 
-    fn init_runtime(bench_env: Option<String>, lora_specs: Option<String>) -> Result<BenchPolicy> {
-        let profile = Self::probe_hardware::<SpiHardwareSvc>()?;
+    #[cfg(feature = "lora")]
+    fn build_lora_provider(
+        profile: &HardwareProfile,
+        lora_specs: Option<String>,
+    ) -> Result<Option<llmlora_multilora_spi::MultiLoraProvider>> {
+        let Some(specs) = lora_specs else {
+            return Ok(None);
+        };
+        let tier_name = match profile.simd_tier().tier() {
+            "Avx512" => "Avx2FmaF16c",
+            other => other,
+        };
+        let lora_simd = infer_hardware_api::SimdTier::try_new(tier_name.to_string())
+            .map_err(|e| anyhow::anyhow!("invalid lora simd tier: {e}"))?;
+        let lora_profile = infer_hardware_api::HardwareProfile::try_new(
+            profile.physical_cores(),
+            profile.logical_cores(),
+            profile.numa_nodes(),
+            profile.l1d_bytes(),
+            profile.l2_bytes(),
+            profile.l3_bytes(),
+            profile.cache_line_bytes(),
+            lora_simd,
+            profile.huge_pages_supported(),
+            profile.bw_saturated_threads(),
+            profile.spin_iters(),
+            profile.barrier_cost_ns(),
+        )
+        .map_err(|e| anyhow::anyhow!("invalid lora hardware profile: {e}"))?;
+        let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&lora_profile);
+        for entry in specs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some((id, path)) = entry.split_once('=') {
+                let adapter = llmlora_lib::load_peft_adapter_dir(
+                    std::path::Path::new(path.trim()),
+                    id.trim(),
+                )
+                .with_context(|| format!("failed to load LoRA adapter '{id}' from '{path}'"))?;
+                provider.register_adapter(adapter);
+            }
+        }
+        Ok(Some(provider))
+    }
+
+    fn init_runtime(
+        bench_env: Option<String>,
+        lora_specs: Option<String>,
+    ) -> Result<(BenchPolicy, Option<()>)> {
+        let _profile = Self::probe_hardware::<SpiHardwareSvc>()?;
         let bench_policy = Self::resolve_bench_policy(bench_env.as_deref())?;
         microinfer_runtime_spi::CountingAlloc::configure_tracking(bench_policy != BenchPolicy::Disabled);
-
-        if let Some(specs) = lora_specs {
-            let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&profile);
-            for entry in specs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                if let Some((id, path)) = entry.split_once('=') {
-                    let adapter = llmlora_lib::load_peft_adapter_dir(
-                        std::path::Path::new(path.trim()),
-                        id.trim(),
-                    )
-                    .with_context(|| format!("failed to load LoRA adapter '{id}' from '{path}'"))?;
-                    provider.register_adapter(adapter);
-                }
-            }
-            ModelEngineHandler::register_lora::<SpiModelEngineSvc, _>(
-                llmodel_model_api::RegisterLoraModelEngineRequest::new(provider),
-            )
-            .map_err(|e| anyhow::anyhow!("failed to register LoRA provider: {e}"))?;
+        #[cfg(not(feature = "lora"))]
+        if lora_specs.is_some() {
+            bail!("MICROINFER_LORA requires building microinfer-bin with `--features lora`");
         }
-
-        Ok(bench_policy)
+        #[cfg(feature = "lora")]
+        let _ = Self::build_lora_provider(&_profile, lora_specs)?;
+        Ok((bench_policy, None))
     }
 
     /// Run the `inf` inference daemon CLI.
@@ -205,16 +239,16 @@ impl InfCli {
 
         let bench_env = std::env::var("MICROINFER_BENCH_WORKLOAD").ok();
         let lora_specs = std::env::var("MICROINFER_LORA").ok();
-        let bench_policy = Self::init_runtime(bench_env, lora_specs)?;
+        let (bench_policy, lora_provider) = Self::init_runtime(bench_env, lora_specs)?;
         let exec_policy = ExecutionPolicy::try_new(4, 3, 1, 4, WastePolicy::Ignore, bench_policy)
             .map_err(|e| anyhow::anyhow!("invalid execution policy: {e}"))?;
         let shared_exec = SpiWorkloadExecutor::from(Arc::new(
-            Self::assemble_executor::<SpiWorkloadExecutorSvc>(exec_policy),
+            Self::assemble_executor(exec_policy),
         ));
 
         let cli = <Cli as Parser>::parse();
         match cli.command {
-            Command::Serve(args) => Self::run_serve(cli.verbosity, args.into(), shared_exec),
+            Command::Serve(args) => Self::run_serve(cli.verbosity, args.into(), shared_exec, lora_provider),
             Command::Bench { url } => Self::run_bench(url),
         }
     }
@@ -224,6 +258,7 @@ impl InfCli {
         verbosity: VerbosityArgs,
         args: ServeArgs,
         shared_exec: W,
+        _lora_provider: Option<()>,
     ) -> Result<()> {
         let loader = LoadedConfig::build_loader()
             .map_err(|e| anyhow::anyhow!("Config load failed: {}", e))?;
@@ -236,10 +271,6 @@ impl InfCli {
         swe_cli::init_env_logger();
 
         let profile = AppConfig::parse_opt_profile(app_cfg.runtime().opt_profile())?;
-        let threads = std::thread::available_parallelism()
-            .map(usize::from)
-            .unwrap_or(1);
-        let _ = ThreadConfigHandler::apply::<SpiThreadConfigSvc, _>(SpiThreadConfig::from(threads));
 
         let merged_toml = LoadedConfig::load_merged_toml(&loader);
         let throttle = match app_cfg.throttle().provider() {
@@ -303,7 +334,7 @@ impl InfCli {
         }
     }
 
-    fn load_native_model<W: WorkloadExecutor + 'static>(
+    fn load_native_model<W: WorkloadExecutor + Clone + 'static>(
         source: RuntimeModelSource,
         id: Option<&str>,
         path: Option<&str>,
@@ -332,7 +363,7 @@ impl InfCli {
                 }
             }
         };
-        let engine = Arc::new(Self::assemble_engine::<SpiModelEngineSvc>());
+        let engine = Arc::new(Self::assemble_engine(workload.clone()));
         ModelEngineHandler::register_workload(
             engine.as_ref(),
             RegisterWorkloadModelEngineRequest::new(workload),
