@@ -18,7 +18,7 @@ microinfer-model-api = { path = "../../../model/api" }
 microinfer-runtime-api = { path = "../../api" }
 microinfer-throttle-api = { path = "../../../throttle/api" }
 synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.28.10" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.34" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.35" }
 axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
