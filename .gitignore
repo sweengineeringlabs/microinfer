@@ -3,3 +3,4 @@ target/
 models/
 *.gguf
 
+.nemo-agents/
