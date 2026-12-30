@@ -1,0 +1,8 @@
+# Base ArchAgent role for the Swarch ecosystem
+FROM /home/archcode/workspace/swarch/docs/2-planning/prompts/arch_agent_system_prompt.md
+WORKDIR /home/archcode/workspace/swarch
+MODEL nvidia/nemotron-3-ultra-550b-a55b
+TOOLS swartch, read_file, write_file, edit_file, search, cargo, git, gh, record_lesson
+ENV NEMO_CONTEXT_TOKENS=128000
+LABEL ecosystem=swarch
+LABEL tier=base
