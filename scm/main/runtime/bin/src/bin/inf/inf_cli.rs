@@ -295,6 +295,7 @@ impl InfCli {
                     app_cfg.model().source(),
                     app_cfg.model().id(),
                     app_cfg.model().path(),
+                    app_cfg.model().mmap_strategy(),
                     profile,
                     &merged_toml,
                     shared_exec.clone(),
@@ -338,6 +339,7 @@ impl InfCli {
         source: RuntimeModelSource,
         id: Option<&str>,
         path: Option<&str>,
+        mmap_strategy: llmodel_model_api::MmapStrategy,
         profile: OptProfile,
         merged_toml: &str,
         workload: W,
@@ -370,7 +372,10 @@ impl InfCli {
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
         let loaded = engine
-            .load_model(LoadModelModelEngineRequest::new(model_source, profile))
+            .load_model(
+                LoadModelModelEngineRequest::new(model_source, profile)
+                    .with_mmap_strategy(mmap_strategy),
+            )
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let summary = loaded.summary();
         let cache = SpiPrefixCache::from(1);

@@ -147,13 +147,21 @@ impl AppConfig {
                     model.path().map(str::to_string),
                 )
             };
+            let prev_strategy = match model.mmap_strategy() {
+                llmodel_model_api::MmapStrategy::PageCache => ("page_cache", None),
+                llmodel_model_api::MmapStrategy::Tmpfs { staging_dir, .. } => (
+                    "tmpfs",
+                    staging_dir.map(|p| p.to_string_lossy().into_owned()),
+                ),
+            };
             model = ModelSpec::new(
                 backend,
                 source,
                 id,
                 path,
                 model.mmproj_path().map(str::to_string),
-            );
+            )
+            .with_mmap_strategy(prev_strategy.0, prev_strategy.1);
         }
         Ok(AppConfig::new(
             server,
