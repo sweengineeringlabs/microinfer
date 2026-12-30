@@ -1,63 +1,154 @@
-# SWE Labs Inference Stack & Hardware Execution Architecture
+# `microinfer` & SWE Labs Inference Stack Architecture
 
-This document describes the end-to-end architecture of the `microinfer` inference runtime, the underlying SWE Labs crate stack, and how model weights and activations move through system memory and CPU caches during load and inference.
+## Overview
 
----
+End-to-end architecture of `microinfer` (`v0.5.35`) and the underlying SWE Labs inference stack, covering crate-level Single Responsibility Principle (SRP) boundaries, model loading, and how weights and activations move through **`System RAM -> L3 -> L2 -> L1 -> CPU Registers`** during inference.
 
-## 1. Layered Stack Architecture (SRP Boundaries)
+## Stakeholders & Concerns
 
-Each repository owns a single responsibility in the stack:
+> Per ISO/IEC/IEEE 42010:2022
 
-| Layer | Repository | Version | Responsibility |
-| :--- | :--- | :--- | :--- |
-| **Runtime & Serving** | `microinfer` | `v0.5.35` | HTTP/gRPC server (`inf serve`), request throttling (`[throttle.semaphore]`), prefix caching, generation orchestration, `inf bench` |
-| **Embeddings** | `justembed` | `v0.2.22` | Embedding lookup, pooling (`mean`, `cls`, `max`), L2 normalization, gRPC embedding service (`swe-ml-embedding`) |
-| **Model & Tokenizer** | `llmodel` | `v0.29.26` | Model loading (`SpiModelEngineSvc`), architecture graph assembly (`qwen35`, `qwen4_exp`, `nemotron_h_moe`, `llama`, `gemma3`, `gemma4`, `mixtral`, `bert`, `nomic_bert`, `gpt2`, `falcon`), `KVCache` / `DeltaNetState` lifecycle, `forward_logits` / `forward_hidden_states`, tokenization |
-| **Transformer Blocks** | `transformer` | `v0.5.23` | Neural building blocks: `MultiHeadAttention` (with `fused_qkv` + `output_gate`), `FeedForward` (`fused_gate_up`, `SwiGLU`, `GeGLU`), `Qwen35DeltaNetLayer`, `RMSNorm`, `LayerNorm`, `RoPE`, `MoE` |
-| **Tensor Operations** | `llmtensor` | `v0.28.20` | `TensorOps`, `Linear` (including 4x/8x repacking), `Dequantization` (`Q4_0..Q8_K`), `Quantization`, `Arithmetic`, `Shape`, thread-local scratch buffer reuse |
-| **SIMD Math Kernels** | `math2lm` | `v0.10.13` | AVX2 / AVX-512VL+VNNI quantized & F32 kernels (`Q4_0`, `Q4_1`, `Q4_K`, `Q5_0`, `Q5_1`, `Q6_K`, `Q8_0`, `Q8_K`, `DeltaNetScan`, `Mamba2Scan`, `RMSNorm`, `Softmax`, `SiLU`, `GeLU`, `RoPE`) |
-| **Parallelism Substrate** | `workload-engine` | `v0.28.10` | Hardware calibration, measured wake-cost serial/parallel routing, `SpinPool` (`Static`, `DynamicChunking`, `WorkerDeque`, `Adaptive`), `core_headroom`, `0.000%` idle CPU parking |
-| **Model Storage & Hub** | `gguf` / `llmweights` | `v0.2.7` / `v0.18.6` | Zero-copy `mmap` GGUF reader/writer (`gguf-mmap-spi`), Hugging Face Hub & SafeTensors loaders |
+| Stakeholder | Concerns |
+|-------------|----------|
+| Runtime / API consumers (`inf serve`, HTTP/gRPC clients) | Low-latency token generation, predictable concurrency throttling, zero OOM/swap thrashing |
+| Stack maintainers (`microinfer`, `llmodel`, `transformer`, `llmtensor`, `math2lm`, `workload-engine`) | Strict SRP boundaries, zero-copy `mmap` loading, minimal barrier overhead, SIMD/cache-tile efficiency |
+| Infrastructure / SRE operators | RAM vs. `tmpfs` vs. `swap` budgeting, CPU headroom under shared-host contention |
 
----
-
-## 2. End-to-End Inference Data Flow
+## Component Diagram
 
 ```mermaid
 flowchart TD
-    Client["Client Request (HTTP / gRPC)"] --> MI["microinfer (inf serve): Throttle + Prefix Cache + Generation Loop"]
-    MI --> LM["llmodel (SpiModelEngineSvc): Embedding + 24/N Layers + KVCache/DeltaNetState + lm_head"]
-    MI --> JE["justembed (swe-ml-embedding): Pooling + L2Normalize"]
-    LM --> TR["transformer: MultiHeadAttention (fused_qkv+gate) / Qwen35DeltaNetLayer / FeedForward (fused_gate_up)"]
-    TR --> LT["llmtensor: Linear (repacked 4x/8x / Q8_0..Q4_0) + TensorOps + Scratch Reuse"]
-    LT --> WE["workload-engine (SpinPool): Serial vs Parallel + Adaptive / WorkerDeque / DynamicChunking"]
-    WE --> M2["math2lm: AVX2 / AVX-512 SIMD Kernels across Worker Threads"]
+    Client["Client Request (HTTP / gRPC)"] --> MI["microinfer (v0.5.35): inf serve + Throttle + Prefix Cache + Generation Loop"]
+    MI --> LM["llmodel (v0.29.26): SpiModelEngineSvc + Embedding + KVCache/DeltaNetState + lm_head"]
+    MI --> JE["justembed (v0.2.22): Embedding Pooling (mean/cls/max) + L2Normalize"]
+    LM --> TR["transformer (v0.5.23): MultiHeadAttention (fused_qkv+gate) / Qwen35DeltaNetLayer / FeedForward (fused_gate_up)"]
+    TR --> LT["llmtensor (v0.28.20): Linear (4x/8x repacked / Q8_0..Q4_0) + Dequantization + Scratch Reuse"]
+    LT --> WE["workload-engine (v0.28.10): SpinPool (Static / DynamicChunking / WorkerDeque / Adaptive) + core_headroom"]
+    WE --> M2["math2lm (v0.10.13): AVX2 / AVX-512VL+VNNI SIMD Kernels"]
     M2 --> HW["System RAM (mmap + repacked weights) -> L3 -> L2 -> L1 -> CPU Registers"]
+    LM --> GW["gguf (v0.2.7) / llmweights (v0.18.6): Zero-Copy mmap Reader + HF Hub / SafeTensors"]
 ```
 
----
+## Layer Responsibilities
 
-## 3. Model Load & Hardware Memory Hierarchy
+### Runtime & Serving (`microinfer` `v0.5.35`)
 
-### A. Before Load (Disk)
-- `.gguf` weights reside on SSD/NVMe storage (e.g., `/home/archcode/models/*.gguf`).
+**Purpose:** HTTP/gRPC serving, concurrency throttling, prefix caching, and generation orchestration.
 
-### B. On `load_model` (Disk → System RAM)
-1. **Zero-copy `mmap` (`gguf-mmap-spi`):** Maps `.gguf` weight tensors into virtual memory; touched pages are faulted into **Linux page cache (`buff/cache` in System RAM)**.
-2. **Weight fusion & repacking (`GateUpFuser`, `QkvFuser`, `try_repack_8x`/`4x`):** Fused projections (`gate_proj + up_proj`, `q_proj + k_proj + v_proj + output_gate`) and cache-tiled repacked weights are materialized in **process RAM (`used`)**.
-3. **State allocation:** `KVCache` and `DeltaNetState` buffers are allocated in **process RAM (`used`)**.
+**Contains:**
+- `inf serve` HTTP/gRPC endpoints and generation loop
+- `[throttle.semaphore]` concurrency control and `inf bench` profiler
+- Prefix cache (`lru-spi`) and runtime handlers
 
-### C. During Inference (`System RAM → L3 → L2 → L1 → CPU Registers`)
-Because active model weights (`1.6 GB`–`60+ GB`) exceed CPU cache capacity (`KB`–tens of `MB`), weights **live in System RAM** and are streamed per token through the hardware cache hierarchy:
+**Dependencies:** `llmodel`, `justembed`, `llmtensor`, `gguf`, `llmweights`, `workload-engine`
 
-1. **`microinfer`** receives the prompt and drives token generation.
-2. **`llmodel`** executes `token_embedding` → layers → `RMSNorm` → `lm_head` → sampling.
-3. **`transformer`** executes fused attention/FFN/DeltaNet blocks with minimal barriers.
-4. **`llmtensor`** dispatches `Linear` and tensor operations with thread-local scratch reuse.
-5. **`workload-engine`** (`SpinPool`) routes small ops serially or fans out chunks across worker threads (`Static`, `DynamicChunking`, `WorkerDeque`, or `Adaptive`, optionally reserving `core_headroom` to avoid OS preemption stalls).
-6. **`math2lm`** workers stream weight tiles and activations from **`System RAM → L3 → L2 → L1 → AVX2/AVX-512 CPU Registers`**, compute dot products/matmuls/scans, and write outputs back through cache to **System RAM** for the next layer.
+### Embeddings (`justembed` `v0.2.22`)
 
-### D. Operational Memory Notes (`tmpfs` & `swap`)
-- **Linux disk page cache (`buff/cache`)** is reclaimable on demand if processes need RAM.
-- **`tmpfs` (`/tmp`, shown in `shared`)** has no disk backing and pins real System RAM until files are removed.
-- **Swap:** If total active RAM (`processes + tmpfs + page cache`) exhausts physical RAM, `mmap` weight eviction or swap paging (`si`/`so`) will severely degrade CPU inference throughput.
+**Purpose:** Embedding lookup, sequence pooling, and vector normalization.
+
+**Contains:**
+- Token embedding lookup, `pool_mean` / `pool_cls` / `pool_max`, and `l2_normalize` (`swe-ml-embedding`)
+- Standalone gRPC embedding daemon (`swe-embedding-systemd`)
+
+**Dependencies:** `llmodel`, `math2lm`, `transformer`, `gguf`, `workload-engine`
+
+### Model & Tokenizer (`llmodel` `v0.29.26`)
+
+**Purpose:** Model lifecycle, architecture assembly, KV/DeltaNet state, and tokenization.
+
+**Contains:**
+- `SpiModelEngineSvc`, `forward_logits`, `forward_hidden_states`, `KVCache` / `DeltaNetState`
+- Architectures: `qwen35`, `qwen4_exp`, `nemotron_h_moe`, `llama`, `gemma3`, `gemma4`, `mixtral`, `bert`, `nomic_bert`, `gpt2`, `falcon`
+- Weight fusion orchestration (`GateUpFuser`, `QkvFuser`) and tokenizers (`hf-spi`, `bpe-spi`)
+
+**Dependencies:** `transformer`, `llmtensor`, `math2lm`, `gguf`, `llmweights`, `workload-engine`
+
+### Transformer Blocks (`transformer` `v0.5.23`)
+
+**Purpose:** Reusable neural network layers and block graphs.
+
+**Contains:**
+- `MultiHeadAttention` (including `fused_qkv` + `output_gate` fusion), `FeedForward` (`fused_gate_up`, `SwiGLU`, `GeGLU`)
+- `Qwen35DeltaNetLayer` (zero-alloc decode scratch), `MoE`, `RMSNorm`, `LayerNorm`, `RoPE`
+
+**Dependencies:** `llmtensor`, `math2lm`, `workload-engine`
+
+### Tensor Operations (`llmtensor` `v0.28.20`)
+
+**Purpose:** Tensor representations, quantized/F32 linear layers, and dequantization dispatch.
+
+**Contains:**
+- `Linear` (including 4x/8x cache-tiled repacking), `Dequantization` (`Q4_0..Q8_K`), `Quantization`, `Arithmetic`, `Shape`
+
+**Dependencies:** `math2lm`, `workload-engine`
+
+### SIMD Math Kernels (`math2lm` `v0.10.13`)
+
+**Purpose:** Hardware-accelerated AVX2 / AVX-512VL+VNNI compute primitives.
+
+**Contains:**
+- Quantized matmul/GEMV (`Q4_0`, `Q4_1`, `Q4_K`, `Q5_0`, `Q5_1`, `Q6_K`, `Q8_0`, `Q8_K`), `DeltaNetScan`, `Mamba2Scan`, `RMSNorm`, `Softmax`, `SiLU`, `GeLU`, `RoPE`, `L2Norm`
+
+**Dependencies:** `workload-engine`
+
+### Parallelism Substrate (`workload-engine` `v0.28.10`)
+
+**Purpose:** Hardware calibration, serial-vs-parallel cost routing, and zero-idle-CPU thread pool.
+
+**Contains:**
+- `StdWorkloadExecutorSvc` + `SpinPool` (`Static`, `DynamicChunking`, `WorkerDeque`, `Adaptive`), `core_headroom` reservation, `0.000%` idle CPU parking
+
+**Dependencies:** Standard library (`std`)
+
+### Model Storage & Hub (`gguf` `v0.2.7` / `llmweights` `v0.18.6`)
+
+**Purpose:** Zero-copy `mmap` GGUF I/O and Hugging Face / SafeTensors weight loading.
+
+**Dependencies:** `workload-engine` (for `gguf` / `llmweights` -> `gguf`)
+
+## Data Flow
+
+### Model Load (Disk -> System RAM)
+
+```text
+┌──────────────┐    mmap     ┌─────────────────────────┐    fuse/repack    ┌────────────────────────┐
+│ .gguf (Disk) │ ──────────▶ │ Linux Page Cache (RAM)  │ ────────────────▶ │ Process RAM (used)     │
+└──────────────┘             │ buff/cache (reclaimable)│                   │ fused/repacked + KV    │
+                             └─────────────────────────┘                   └────────────────────────┘
+```
+
+### Inference Execution (`System RAM -> L3 -> L2 -> L1 -> CPU Registers`)
+
+```text
+┌────────────┐   ┌─────────┐   ┌─────────────┐   ┌───────────┐   ┌─────────────────┐   ┌─────────┐
+│ microinfer │──▶│ llmodel │──▶│ transformer │──▶│ llmtensor │──▶│ workload-engine │──▶│ math2lm │
+└────────────┘   └─────────┘   └─────────────┘   └───────────┘   └─────────────────┘   └────┬────┘
+                                                                                             │
+                                 ┌───────────────────────────────────────────────────────────┘
+                                 ▼
+                  ┌────────────────────────────┐    ┌────┐    ┌────┐    ┌────┐    ┌───────────────┐
+                  │ System RAM (mmap/repacked) │───▶│ L3 │───▶│ L2 │───▶│ L1 │───▶│ CPU Registers │
+                  └────────────────────────────┘    └────┘    └────┘    └────┘    └───────────────┘
+```
+
+Because active model weights (`1.6 GB`–`60+ GB`) exceed CPU cache capacity (`KB`–tens of `MB`), weights remain resident in **System RAM** and each token streams weight tiles through **L3 -> L2 -> L1 -> AVX2/AVX-512 CPU registers**, writing layer outputs back to System RAM for the next layer.
+
+## Design Decisions
+
+- **Reclaimable Page Cache vs. `tmpfs` vs. Swap:** Linux disk page cache (`buff/cache`) is reclaimable on demand; `tmpfs` (`/tmp`, shown in `shared`) has no disk backing and consumes real System RAM until deleted. Exhausting physical RAM triggers `mmap` eviction or swap paging (`si`/`so`), which severely degrades CPU inference speed.
+- **Configurable `SpinPool` Scheduling (`workload-engine#63`, `#64`):** `DynamicChunking` minimizes setup cost on `< 15 us` ops, `WorkerDeque` absorbs host preemption/skew, `Adaptive` switches per dispatch, and `core_headroom` reserves cores for OS/background load.
+
+## Integration Points
+
+| System | Integration | Notes |
+|--------|-------------|-------|
+| `llmodel` / `justembed` | In-process Rust workspace traits (`ModelEngine`, `QuantKernel`) | Zero-copy tensor/slice handoff |
+| `gguf` (`gguf-mmap-spi`) | Memory-mapped GGUF weight loading | Avoids duplicate file-read buffers |
+| `workload-engine` | `StdWorkloadExecutorSvc` (`WORKLOAD_STRATEGY`, `WORKLOAD_CORE_HEADROOM`) | Shared `SpinPool` across kernels and layers |
+| Linux Kernel Memory | `mmap` page cache, `tmpfs` (`/tmp`), `/swap.img` | Keep `tmpfs` clean and `Swap` at `0B` used for peak CPU throughput |
+
+## See Also
+
+- [README](../README.md)
+- [LLM Framework Design](../llm_framework_design.md)
+- [workload-engine v0.28.7–v0.28.9 Verification Report](../../../workload-engine/scm/main/workload/sync/docs/5-testing/report/perf_v0.28.7_verification_2026-12-29.md)
