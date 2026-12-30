@@ -522,20 +522,21 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
         let max_seq = self.effective_max_seq();
         let mut generated = 1usize;
 
+        let mut draft = Vec::with_capacity(draft_k);
+        let mut batch_ids = Vec::with_capacity(1 + draft_k);
         while generated < max_tokens {
             self.check_deadline()?;
             let remaining = max_tokens - generated;
             let room = max_seq.saturating_sub(cache_len + 1);
             let k_cap = draft_k.min(remaining.saturating_sub(1)).min(room);
-            let draft = if k_cap > 0 {
-                self.engine
+            draft.clear();
+            if k_cap > 0 {
+                let drafted = self
+                    .engine
                     .draft_ngram(DraftNgramModelEngineRequest::new(tokens, ngram_size, k_cap))
-                    .map_err(|e| GenerationError::Backend(Box::new(e)))?
-                    .draft_tokens()
-                    .to_vec()
-            } else {
-                Vec::new()
-            };
+                    .map_err(|e| GenerationError::Backend(Box::new(e)))?;
+                draft.extend_from_slice(drafted.draft_tokens());
+            }
 
             if draft.is_empty() {
                 let resp = self.decode_step(next_token, session)?;
@@ -551,7 +552,7 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
 
             let m = draft.len();
             let base_cache_len = cache_len;
-            let mut batch_ids = Vec::with_capacity(1 + m);
+            batch_ids.clear();
             batch_ids.push(next_token);
             batch_ids.extend_from_slice(&draft);
 
