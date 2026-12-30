@@ -31,20 +31,20 @@ microinfer-runtime-api = { path = "../api" }
 microinfer-runtime-spi = { path = "../core/axum-spi" }
 microinfer-throttle-api = { path = "../../throttle/api" }
 microinfer-throttle-spi = { path = "../../throttle/core/tokio-spi" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
-llmodel-model-llmtensor-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
-transformer-ops-api = { git = "https://github.com/sweengineeringlabs/transformer", tag = "v0.5.39" }
-llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
-llmtensor-quantization-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.29" }
-llmtensor-quantization-math2lm-spi = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.29" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
+llmodel-model-llmtensor-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
+transformer-ops-api = { git = "https://github.com/sweengineeringlabs/transformer", tag = "v0.5.40" }
+llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
+llmtensor-quantization-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.30" }
+llmtensor-quantization-math2lm-spi = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.30" }
 gguf-api = { git = "https://github.com/sweengineeringlabs/gguf", tag = "v0.2.9" }
 gguf-handler = { git = "https://github.com/sweengineeringlabs/gguf", tag = "v0.2.9" }
 gguf-mmap-spi = { git = "https://github.com/sweengineeringlabs/gguf", tag = "v0.2.9" }
-llmodel-tokenizer-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
-llmodel-tokenizer-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
-llmodel-tokenizer-hf-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
-llmodel-tokenizer-bpe-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
-llmodel-tokenizer-std = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.43" }
+llmodel-tokenizer-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
+llmodel-tokenizer-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
+llmodel-tokenizer-hf-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
+llmodel-tokenizer-bpe-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
+llmodel-tokenizer-std = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.44" }
 llmlora-lib = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.3", optional = true }
 llmlora-multilora-spi = { git = "https://github.com/sweengineeringlabs/llmlora", tag = "v0.1.3", optional = true }
 hardware-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.28.10" }
