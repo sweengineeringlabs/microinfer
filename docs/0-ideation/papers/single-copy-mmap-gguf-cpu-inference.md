@@ -1,0 +1,62 @@
+# Zero-Copy Single-Source-of-Truth GGUF Inference on CPU via Storage-Backed `mmap` and Cost-Calibrated Dispatch
+
+- **Status:** Draft (Ideation)
+- **Date:** 2026-12-30
+- **Related ADR & Issue:** `transformer/docs/3-design/adr/0001-no-runtime-weight-repacking.md`, `sweengineeringlabs/transformer#25`
+
+---
+
+## Abstract
+
+CPU LLM inference engines commonly repack row-major quantized weights (`Q4_0`, `Q5_0`, `Q5_1`, `Q8_0`, `Q4_K`, `Q6_K`) at load time into 4-column or 8-column interleaved layouts (`Interleaved4x` / `Interleaved8x`) to reduce strided cache-line accesses during multi-row SIMD GEMM/GEMV. While effective for compute-bound prefill, load-time repacking allocates a second heap copy of immutable weights alongside the `mmap`-backed GGUF file, doubling memory footprint, increasing startup latency, and causing OOM failures on 80 GB+ models on 128 GB hosts.
+
+We present empirical evidence from `microinfer` (`workload-engine` + `math2lm` + `llmtensor` + `transformer`) showing that executing zero-allocation SIMD kernels directly against `storage`-backed `mmap` GGUF pages eliminates the duplicate heap allocation (**50.5 GB -> 3.9 GB RSS**, **6.75 s -> 1.07 s load** on a 25.2 GB `30B-A3B` model), enables serving an **81 GB `120B-A12B` MoE model** on a 128 GB host without OOM, and retains **~91.6% of repacked decode throughput** (`8.89` vs `9.71 tok/s`) on `30B-A3B`.
+
+---
+
+## 1. Problem Statement
+
+Standard GGUF stores quantized weight matrices row-by-row. To compute 4 or 8 output rows simultaneously in SIMD registers, CPU runtimes (`llama.cpp`, BLAS-style packers) often repack weights at load time into interleaved blocks. However:
+
+1. **Duplicate Memory & Non-Evictable RSS:** The original GGUF file remains `mmap`-backed (file-backed page cache), while the repacked copy is allocated as anonymous heap `Vec<u8>` (non-evictable without swap).
+2. **Load-Time Latency:** Walking and transforming tens of gigabytes of weights delays server readiness by 6x+.
+3. **Architectural Coupling:** Layout preferences (`4x` vs `8x`, alignment checks) leak across tensor, layer, and runtime boundaries instead of keeping `storage` (`mmap`/`tmpfs`) as the single source of truth.
+
+---
+
+## 2. Initial Empirical Observations (`vm540eatz`, 128 GB RAM)
+
+Measured with `microinfer` (`inf serve`) on `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M.gguf` (25.2 GB) and `nemotron-3-super-120b` (81 GB):
+
+### 2.1 `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M.gguf` (Warmup + `max_tokens=64`, `temperature=0`)
+
+| Configuration | Load Time | RSS After Load | Generation Throughput |
+| :--- | :--- | :--- | :--- |
+| Load-time repacking (`repack=true`) | `6,747 ms` (`6.75 s`) | `50,552 MB` (`50.5 GB`) | `9.71 tok/s` (`64 tok` in `6,590 ms`) |
+| Single-copy `mmap` (`--no-repack`) | `1,070 ms` (`1.07 s`) | `3,892 MB` (`3.9 GB`) | `8.89 tok/s` (`58 tok` in `6,522 ms`) |
+
+- **Load speedup:** `6.3x` faster (`6.75 s -> 1.07 s`)
+- **RSS reduction:** `-46.7 GB` (`13x` smaller initial RSS)
+- **Decode delta:** `-0.82 tok/s` (`~8.4%`)
+
+### 2.2 `nemotron-3-super-120b` (81 GB GGUF)
+
+- **With repacking:** OOMs during load (`~81 GB mmap + ~81 GB repacked heap > 128 GB`).
+- **Single-copy `mmap` (`--no-repack`):** Loads in `~12 s` and completes chat requests (`HTTP 200`, `14 tok` in `63.1 s` cold first request).
+
+---
+
+## 3. Research Questions & Hypotheses
+
+1. **H1 (Memory-Bandwidth Bound Decode):** For `M = 1` decode on sparse MoE models (`30B-A3B`, `120B-A12B`), DRAM bandwidth—not L1/L2 prefetcher stream count—is the dominant bottleneck, so direct GGUF-layout SIMD kernels with cost-calibrated `workload-engine` dispatch can match or beat repacked decode without any heap weight copy.
+2. **H2 (Prefill `M > 1` Characterization):** Quantify the exact prefill crossover (`M = 16, 64, 256, 512`) between repacked vs direct GGUF-layout kernels and determine whether tiled `M`-blocking in `math2lm` closes any prefill gap without weight duplication.
+3. **H3 (OS Page-Cache vs Anonymous RSS Behavior):** Measure steady-state RSS, major/minor page faults, and multi-model co-residency under memory pressure when weights remain 100% file-backed via `storage` (`mmap` / `tmpfs`).
+4. **H4 (Direct Comparison Against `llama.cpp` / `ollama`):** Benchmark `inf` (single-copy `mmap`, no repack) vs `llama.cpp` (default vs `--no-mmap` / repack) across `30B-A3B`, `Qwen4-35B-A3B`, and `120B-A12B` on load time, RSS, prefill `tok/s`, and decode `tok/s`.
+
+---
+
+## 4. Planned Experimental Methodology
+
+- **Hardware:** `vm540eatz` (128 GB RAM, bare-metal Linux).
+- **Models:** `Nemotron-3.5-Lightning-30B-A3B` (`Q4_K_M`), `Qwen4-35B-A3B` (`Q4_K_M`), `Nemotron-3-Super-120B` (`Q4_K`/`Q5_0`).
+- **Metrics:** Cold/warm load time, `/proc/<pid>/status` `VmRSS` / `RssFile` / `RssAnon`, prefill `tok/s` (`pp128`, `pp512`), decode `tok/s` (`tg64`, `tg128`), and `perf stat` LLC-load-misses / DRAM bandwidth utilization.
