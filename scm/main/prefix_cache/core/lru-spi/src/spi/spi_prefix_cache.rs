@@ -86,13 +86,19 @@ impl<V: Send + Sync> PrefixCache<V> for SpiPrefixCache<V> {
             .entries
             .lock()
             .map_err(|_| PrefixCacheError::InvalidConfig("prefix cache mutex poisoned".into()))?;
-        if let Some(pos) = guard.iter().position(|(t, _)| t.as_slice() == tokens) {
-            guard.remove(pos);
-        }
+        let mut recycled = if let Some(pos) = guard.iter().position(|(t, _)| t.as_slice() == tokens) {
+            guard.remove(pos).map(|(v, _)| v).unwrap_or_default()
+        } else if guard.len() >= self.capacity {
+            guard.pop_front().map(|(v, _)| v).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         while guard.len() >= self.capacity {
             guard.pop_front();
         }
-        guard.push_back((tokens.to_vec(), value));
+        recycled.clear();
+        recycled.extend_from_slice(tokens);
+        guard.push_back((recycled, value));
         Ok(StorePrefixCacheResponse::new(true))
     }
 
