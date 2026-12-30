@@ -1,7 +1,7 @@
 # Base role for LLM Inference Engines
 FROM /home/archcode/workspace/microinfer/docs/2-planning/prompts/llm_inference_engine_system_prompt.md
 MODEL nvidia/nemotron-3-ultra-550b-a55b
-TOOLS swartch, read_file, write_file, edit_file, search, cargo, git, gh, record_lesson
+TOOLS swartch, read_file, write_file, edit_file, search, cargo, git, gh, record_lesson, web_search, fetch_url
 ENV RUSTFLAGS=-C target-cpu=native
 ENV NEMO_CONTEXT_TOKENS=128000
 LABEL domain=llm-inference-engine
