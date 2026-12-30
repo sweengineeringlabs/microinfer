@@ -284,6 +284,20 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
         Ok((logits_data[start..].to_vec(), resp.cache_len()))
     }
 
+    fn decode_step_into(
+        &self,
+        token: u32,
+        session: SessionHandle,
+        out_logits: &mut Vec<f32>,
+    ) -> GenerationResult<usize> {
+        self.engine
+            .forward_logits_into(
+                ForwardLogitsModelEngineRequest::new(&[token], 1, Some(session), false),
+                out_logits,
+            )
+            .map_err(|e| GenerationError::Backend(Box::new(e)))
+    }
+
     fn decode_step(
         &self,
         token: u32,
@@ -397,18 +411,18 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             }
         }
 
+        let mut step_logits: Vec<f32> = Vec::with_capacity(self.vocab_size);
         for _ in 1..max_tokens {
             self.check_deadline()?;
             let _t_step = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
 
             let _t_model = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            let resp = self.decode_step(next_token, session)?;
-            cache_len = resp.cache_len();
+            cache_len = self.decode_step_into(next_token, session, &mut step_logits)?;
             let _ = cache_len;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(resp.logits(), tokens, &mut buf_logits, &mut sort_buf);
+            next_token = self.sample_token(&step_logits, tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
@@ -480,16 +494,17 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             return self.decode_tokens(tokens);
         }
 
+        let mut step_logits: Vec<f32> = Vec::with_capacity(self.vocab_size);
         for _ in 1..max_tokens {
             self.check_deadline()?;
             let _t_step = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
 
             let _t_model = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            let resp = self.decode_step(next_token, session)?;
+            let _ = self.decode_step_into(next_token, session, &mut step_logits)?;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            next_token = self.sample_token(resp.logits(), tokens, &mut buf_logits, &mut sort_buf);
+            next_token = self.sample_token(&step_logits, tokens, &mut buf_logits, &mut sort_buf);
             let sample_ms = _t_s.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             if let Some(t) = _t_step {
@@ -917,17 +932,18 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             return Ok(decoded);
         }
 
+        let mut step_logits: Vec<f32> = Vec::with_capacity(self.vocab_size);
         for _ in 1..max_tokens {
             self.check_deadline()?;
             let _t_step = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
 
             let _t_model = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
-            let resp = self.decode_step(next_token, session)?;
+            let _ = self.decode_step_into(next_token, session, &mut step_logits)?;
             let model_ms = _t_model.map(|t| t.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
 
             let _t_s = if tracing::enabled!(tracing::Level::DEBUG) { Some(Instant::now()) } else { None };
             next_token = self.sample_with_constraint(
-                resp.logits(),
+                &step_logits,
                 &tokens,
                 &mut buf_logits,
                 &mut sort_buf,
