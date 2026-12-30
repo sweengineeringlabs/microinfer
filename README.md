@@ -1,87 +1,27 @@
-# llminference
+# microinfer
+
+Pure-Rust OpenAI-compatible HTTP/gRPC/FFI inference runtime (`inf`, `mictl`) with concurrency throttling, `SpiPrefixCache` reuse, and streaming generation over `llmodel` and `justembed`.
+
+## Overview
 
 | WHAT | WHY | WHO |
 |---|---|---|
-| • [Architecture Specification](docs/3-design/architecture_4.0.md) | • [Core Principles](docs/study_guide.md) | • [System Engineers](docs/README.md) |
+| Serving runtime, `Generator`, `SpiPrefixCache`, and `inf` / `mictl` CLIs (`scm/main`) | Low-latency CPU inference (`~20–42 tok/s`), zero-alloc decode hot paths, and bounded KV memory | Runtime / API consumers and platform operators |
+| [System Architecture](docs/3-design/architecture.md) | Strict SRP boundary across `llmodel`, `justembed`, and `gguf` via Integration Points | Systems & architecture engineers |
 
-LLM-serving Cargo workspace. Contains the inference compute library plus the
-serving frontends (daemon, cli, embedding server) and experimentation code.
+## Context Diagram
 
-This is a nested workspace, separate from the root `machinelearning/` workspace.
-See the repo root `README.md` for the overall layout and the
-cross-workspace dependency rule.
-
-## Layout
-
-```
-llminference/
-├── Cargo.toml                  workspace manifest
-├── BACKLOG.md                  remaining work on the inference stack
-└── main/
-    ├── config/
-    │   └── application.toml    canonical bundled config — single source of truth
-    └── features/
-        ├── inference/          library stack, daemon-agnostic
-        │   ├── architectures/  bert, falcon, gemma3, gemma4, gpt2, llama,
-        │   │                   mixtral, nomic_bert
-        │   ├── compute/        compute-backend trait + CpuBackend
-        │   ├── generation/     token sampling, temperature, top-k, top-p
-        │   ├── gguf/           GGUF parser and writer
-        │   ├── layers/         attention, RoPE, RMSNorm, feed-forward, MoE
-        │   ├── model/          LlmModel, ModelConfig, ModelBuilderRegistry
-        │   ├── prefill/        prefill-strategy trait
-        │   ├── llmkernel/      quantization types + SIMD kernels
-        │   ├── quantizer/      runtime quantization strategies
-        │   ├── thread-config/  rayon pool configuration
-        │   └── tokenizer/      BPE, GGUF, HuggingFace backends
-        ├── daemon/             swellmd HTTP chat-completions server
-        ├── cli/                mictl multi-command developer CLI
-        ├── infer/              inf HTTP daemon binary
-        ├── embedding/server/   swe-ml-embed embedding HTTP server
-        └── experimentation/
-            └── llmforge/       archived inference prototype (read-only)
-```
-
-## Build
-
-```bash
-cargo build --release --manifest-path Cargo.toml
-```
-
-Binaries land at `llminference/target/release/`.
-
-## Configuration
-
-Daemons (`swellmd`, `swe-ml-embed`) are entirely config-driven — no CLI
-flags. Edit `main/config/application.toml` to change defaults, or provide
-an overlay at `$XDG_CONFIG_HOME/llminference/application.toml`.
-
-Load order (deep-merge, later wins):
-
-1. Bundled default (compiled into the binary via `include_str!`)
-2. `$XDG_CONFIG_DIRS/llminference/application.toml` (each entry)
-3. `$XDG_CONFIG_HOME/llminference/application.toml`
-
-See the daemon architecture doc (`main/features/daemon/docs/3-design/architecture.md`)
-for the full lifecycle.
-
-## Dependencies on other workspaces
-
-llminference depends on the root workspace foundation crates and on the llmmodel
-workspace, via relative paths in `Cargo.toml`'s `[workspace.dependencies]`:
-
-- Foundations (root): `swe-ml-tensor`, `swe-ml-normalization`, `swe-ml-activation`,
-  `swe-ml-embedding`, `swe-ml-architectures`, `swe-ml-training`
-- Model I/O (llmmodel): `swe-llmmodel-download`, `swe-llmmodel-io`, `swe-llmmodel-weights`
-
-The arrow flows one way: **llminference → llmmodel → root**. Never the reverse within libraries.
-
-
+![microinfer Context Diagram](docs/3-design/context-diagram.svg)
 
 ## HOW
 
-- **Install Binary**: `curl -fsSL https://raw.githubusercontent.com/sweengineeringlabs/swarch/dev/scripts/install.sh | sh`
-
-- **[Quick Setup](quick_setup.md)**: Operational onboarding and setup.
-- **[Quick Start](docs/4-development/quick_start.md)**: Quick start guide and commands.
-- **[Documentation Overview](docs/README.md)**: Full architecture documentation index.
+- **Documentation:** see [Documentation Overview](docs/README.md) and [System Architecture](docs/3-design/architecture.md).
+- **Build & test:**
+  ```bash
+  cargo test --manifest-path scm/main/Cargo.toml --workspace
+  cargo build --release --manifest-path scm/main/Cargo.toml --bin inf
+  ```
+- **Run server:**
+  ```bash
+  inf serve --model /path/to/model.gguf --port 8080
+  ```
