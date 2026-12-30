@@ -140,12 +140,19 @@ Because active model weights (`1.6 GB`–`60+ GB`) exceed CPU cache capacity (`K
 
 ## Integration Points
 
-| System | Integration | Notes |
-|--------|-------------|-------|
-| `llmodel` / `justembed` | In-process Rust workspace traits (`ModelEngine`, `QuantKernel`) | Zero-copy tensor/slice handoff |
-| `gguf` (`gguf-mmap-spi`) | Memory-mapped GGUF weight loading | Avoids duplicate file-read buffers |
-| `workload-engine` | `StdWorkloadExecutorSvc` (`WORKLOAD_STRATEGY`, `WORKLOAD_CORE_HEADROOM`) | Shared `SpinPool` across kernels and layers |
-| Linux Kernel Memory | `mmap` page cache, `tmpfs` (`/tmp`), `/swap.img` | Keep `tmpfs` clean and `Swap` at `0B` used for peak CPU throughput |
+| System / Boundary | Integration | Notes |
+|-------------------|-------------|-------|
+| **HTTP/REST Clients ↔ `microinfer`** | OpenAI-compatible Axum ingress (`axum-spi`) | `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/health`; gated by `[throttle.semaphore]` |
+| **gRPC / FFI Consumers ↔ `microinfer`** | Native gateway (`runtime/gateway/ffi`) | Direct embedded/FFI and gRPC runtime entry points |
+| **`microinfer` ↔ `justembed`** | `swe-ml-embedding` | Token embedding lookup, pooling (`mean`, `cls`, `max`), and `l2_normalize` |
+| **`microinfer` ↔ `llmodel`** | `ModelEngine` (`SpiModelEngineSvc`) | `load_model`, `forward_logits`, `forward_hidden_states`, session & `KVCache` management |
+| **`llmodel` ↔ `llmweights` / Hugging Face Hub** | `hf-hub-spi` / `edge-http-spi` / `safetensors-spi` | Remote model/tokenizer resolution and local SafeTensors/GGUF loading |
+| **`llmodel` ↔ `gguf`** | `gguf-mmap-spi` | Zero-copy `mmap` weight reading without duplicate heap buffers |
+| **`llmodel` ↔ `transformer`** | `MultiHeadAttention`, `FeedForward`, `Qwen35DeltaNetLayer`, `MoE` | Graph assembly plus `GateUpFuser` / `QkvFuser` (`output_gate` fused) |
+| **`transformer` ↔ `llmtensor`** | `TensorOps`, `Linear`, `Dequantization` | Zero-alloc thread-local scratch reuse and 4x/8x weight repacking |
+| **`llmtensor` / `transformer` ↔ `math2lm`** | `QuantKernel`, `DeltaNetScan`, `Mamba2Scan`, `RMSNorm`, `Softmax`, `RoPE` | AVX2 / AVX-512VL+VNNI SIMD kernels across `Q4_0..Q8_K` and `F32` |
+| **All Compute Crates ↔ `workload-engine`** | `WorkloadExecutor` (`StdWorkloadExecutorSvc` / `SpinPool`) | Wake-cost serial/parallel routing (`Static`, `DynamicChunking`, `WorkerDeque`, `Adaptive`), `WORKLOAD_CORE_HEADROOM`, `0.000%` idle CPU |
+| **Inference Engine ↔ Linux Kernel / CPU** | `mmap` page cache, `tmpfs` (`/tmp`), `/swap.img`, `L3 -> L2 -> L1 -> Registers` | Reclaimable `buff/cache` vs. pinned `tmpfs`; keep `Swap` at `0B` used for peak CPU throughput |
 
 ## See Also
 
