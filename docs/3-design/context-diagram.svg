@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 280" role="img" aria-label="microinfer C4 Context Diagram">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .title { font: 700 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+      .title-white { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #ffffff; }
+      .sub { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+      .sub-light { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #dbeafe; }
+      .edge-label { font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    </style>
+  </defs>
+
+  <rect width="820" height="280" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+
+  <!-- Left Actor: Client -->
+  <rect x="28" y="96" width="186" height="88" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+  <text x="121" y="132" text-anchor="middle" class="title">Client</text>
+  <text x="121" y="152" text-anchor="middle" class="sub">HTTP / gRPC / FFI / CLI</text>
+  <text x="121" y="168" text-anchor="middle" class="sub">(inf, mictl, OpenAI API)</text>
+
+  <!-- Center System: microinfer -->
+  <rect x="302" y="78" width="216" height="124" rx="14" fill="#1d4ed8" stroke="#1e40af" stroke-width="2"/>
+  <text x="410" y="120" text-anchor="middle" class="title-white">microinfer</text>
+  <text x="410" y="142" text-anchor="middle" class="sub-light">Gateway, Throttle, Generator,</text>
+  <text x="410" y="158" text-anchor="middle" class="sub-light">SpiPrefixCache (LRU/FIFO)</text>
+  <text x="410" y="182" text-anchor="middle" class="sub-light">[System]</text>
+
+  <!-- Right Actors: llmodel, justembed, gguf -->
+  <rect x="614" y="22" width="178" height="68" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="1.6"/>
+  <text x="703" y="50" text-anchor="middle" class="title">llmodel</text>
+  <text x="703" y="68" text-anchor="middle" class="sub">ModelEngine &amp; Tokenizer</text>
+
+  <rect x="614" y="106" width="178" height="68" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="1.6"/>
+  <text x="703" y="134" text-anchor="middle" class="title">justembed</text>
+  <text x="703" y="152" text-anchor="middle" class="sub">pool_hidden_states &amp; L2Norm</text>
+
+  <rect x="614" y="190" width="178" height="68" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="1.6"/>
+  <text x="703" y="218" text-anchor="middle" class="title">gguf</text>
+  <text x="703" y="236" text-anchor="middle" class="sub">GGUF inspection (mictl)</text>
+
+  <!-- Arrows -->
+  <line x1="214" y1="140" x2="300" y2="140" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="257" y="128" text-anchor="middle" class="edge-label">Requests</text>
+
+  <line x1="518" y1="112" x2="612" y2="58" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="562" y="72" text-anchor="middle" class="edge-label">forward / KV</text>
+
+  <line x1="518" y1="140" x2="612" y2="140" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="565" y="130" text-anchor="middle" class="edge-label">embed</text>
+
+  <line x1="518" y1="168" x2="612" y2="222" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="562" y="212" text-anchor="middle" class="edge-label">inspect</text>
+</svg>
