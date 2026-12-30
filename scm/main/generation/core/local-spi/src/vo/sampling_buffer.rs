@@ -4,6 +4,7 @@ use rand::Rng;
 
 thread_local! {
     static TOP_K_SCRATCH: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+    static TOP_P_SCRATCH: RefCell<Vec<(f32, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Stateless sampling pipeline helpers (argmax, top-k, top-p, repetition penalty, categorical).
@@ -85,36 +86,15 @@ impl SamplingBuffer {
         }
     }
 
-    /// Apply nucleus (top-p) sampling.
+    /// Apply nucleus (top-p) sampling using a thread-local scratch buffer.
     pub fn apply_top_p(logits: &mut [f32], p: f32) {
         if p >= 1.0 {
             return;
         }
-
-        let max_val = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let sum: f32 = logits.iter().map(|&v| (v - max_val).exp()).sum();
-
-        let mut prob_idx: Vec<(f32, usize)> = logits
-            .iter()
-            .enumerate()
-            .map(|(i, &v)| ((v - max_val).exp() / sum, i))
-            .collect();
-
-        prob_idx.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-
-        let mut cumsum = 0.0f32;
-        let mut cutoff = prob_idx.len();
-        for (i, &(prob, _)) in prob_idx.iter().enumerate() {
-            cumsum += prob;
-            if cumsum >= p {
-                cutoff = i + 1;
-                break;
-            }
-        }
-
-        for &(_, idx) in &prob_idx[cutoff..] {
-            logits[idx] = f32::NEG_INFINITY;
-        }
+        TOP_P_SCRATCH.with(|cell| {
+            let mut sort_buf = cell.borrow_mut();
+            Self::apply_top_p_buffered(logits, p, &mut sort_buf);
+        });
     }
 
     /// Like `apply_top_p` but reuses a caller-provided sort buffer.
