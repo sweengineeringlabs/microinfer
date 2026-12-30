@@ -60,10 +60,6 @@ struct ServeCliArgs {
     /// Workload-engine benchmarking mode (`disabled`, `collect`, `log:<N>`).
     #[arg(long, value_name = "MODE")]
     bench_workload: Option<String>,
-
-    /// Skip load-time 4x/8x SIMD weight repacking to avoid extra heap copies on large models.
-    #[arg(long)]
-    no_repack: bool,
 }
 
 impl From<ServeCliArgs> for ServeArgs {
@@ -252,10 +248,7 @@ impl InfCli {
 
         let cli = <Cli as Parser>::parse();
         match cli.command {
-            Command::Serve(args) => {
-                transformer_ops_api::workload::set_repack_weights(!args.no_repack);
-                Self::run_serve(cli.verbosity, args.into(), shared_exec, lora_provider)
-            }
+            Command::Serve(args) => Self::run_serve(cli.verbosity, args.into(), shared_exec, lora_provider),
             Command::Bench { url } => Self::run_bench(url),
         }
     }
