@@ -244,21 +244,28 @@ impl<'a, M: ModelEngine + Sync + ?Sized, C: PrefixCache<PrefixCacheEntry> + Clon
             let mut rng = rand::thread_rng();
             SamplingBuffer::sample_categorical(buf_logits, &mut rng)
         } else {
-            let mut logits_copy = logits.to_vec();
-            if let Some(penalty) = self.repetition_penalty {
-                SamplingBuffer::apply_repetition_penalty(&mut logits_copy, past_tokens, penalty);
+            thread_local! {
+                static SAMPLE_LOGITS_SCRATCH: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
             }
-            for v in logits_copy.iter_mut() {
-                *v /= self.temperature;
-            }
-            if let Some(k) = self.top_k {
-                SamplingBuffer::apply_top_k(&mut logits_copy, k);
-            }
-            if let Some(p) = self.top_p {
-                SamplingBuffer::apply_top_p(&mut logits_copy, p);
-            }
-            let mut rng = rand::thread_rng();
-            SamplingBuffer::sample_categorical(&logits_copy, &mut rng)
+            SAMPLE_LOGITS_SCRATCH.with(|cell| {
+                let mut logits_copy = cell.borrow_mut();
+                logits_copy.clear();
+                logits_copy.extend_from_slice(logits);
+                if let Some(penalty) = self.repetition_penalty {
+                    SamplingBuffer::apply_repetition_penalty(&mut logits_copy, past_tokens, penalty);
+                }
+                for v in logits_copy.iter_mut() {
+                    *v /= self.temperature;
+                }
+                if let Some(k) = self.top_k {
+                    SamplingBuffer::apply_top_k(&mut logits_copy, k);
+                }
+                if let Some(p) = self.top_p {
+                    SamplingBuffer::apply_top_p(&mut logits_copy, p);
+                }
+                let mut rng = rand::thread_rng();
+                SamplingBuffer::sample_categorical(&logits_copy, &mut rng)
+            })
         }
     }
 
