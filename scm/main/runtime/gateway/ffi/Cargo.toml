@@ -20,11 +20,11 @@ microinfer-generation-api = { path = "../../../generation/api" }
 microinfer-generation-spi = { path = "../../../generation/core/local-spi" }
 microinfer-prefix-cache-api = { path = "../../../prefix_cache/api" }
 microinfer-prefix-cache-spi = { path = "../../../prefix_cache/core/lru-spi" }
-llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.29" }
-llmodel-model-llmtensor-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.29" }
-llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.29" }
-llmtensor-quantization-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.20" }
-llmtensor-quantization-math2lm-spi = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.20" }
+llmodel-model-api = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.30" }
+llmodel-model-llmtensor-spi = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.30" }
+llmodel-model-handler = { git = "https://github.com/sweengineeringlabs/llmodel", tag = "v0.29.30" }
+llmtensor-quantization-api = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.21" }
+llmtensor-quantization-math2lm-spi = { git = "https://github.com/sweengineeringlabs/llmtensor", tag = "v0.28.21" }
 synchronous-workload-pattern = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.28.10" }
 synchronous-workload-std = { git = "https://github.com/sweengineeringlabs/workload-engine", tag = "v0.28.10" }
 tracing = "0.1"
