@@ -14,19 +14,27 @@
 | `microinfer` maintainers | Clean serving/orchestration boundary, prefix-cache hit rate, zero duplicate model-weight buffers |
 | Infrastructure / SRE operators | RAM vs. `tmpfs` (`/tmp`) vs. swap budgeting, CPU headroom under shared-host contention |
 
+## Context Diagram
+
+```mermaid
+flowchart LR
+    Client(["HTTP / gRPC / FFI / CLI Client"]) -->|"OpenAI API, /v1/embeddings, mictl"| MI["microinfer"]
+    MI -->|"ModelEngine / Tokenizer"| LM(["llmodel"])
+    MI -->|"pool_hidden_states / L2Normalize"| JE(["justembed"])
+    MI -->|"inspect GGUF (mictl)"| GW(["gguf"])
+```
+
 ## Component Diagram
 
 ```mermaid
 flowchart TD
-    Client["Client (HTTP / gRPC / FFI)"] --> Ingress["runtime/handler + axum-spi / gateway-ffi"]
-    Ingress --> Throttle["Throttle Semaphore & Prefix Cache (lru-spi)"]
-    Throttle --> Runtime["model/core/rust-spi (Model Runtime Orchestrator)"]
-    Runtime -->|"ModelEngine"| LLModel["llmodel (Model & Tokenizer)"]
-    Runtime -->|"Embedding"| JustEmbed["justembed (Embeddings)"]
-    Runtime -->|"Direct inspect (mictl)"| GGUF["gguf (GGUF Reader/Writer)"]
-    LLModel -->|"Compute / Storage"| Stack["transformer -> llmtensor -> math2lm -> workload-engine"]
-    GGUF -->|"Zero-copy mmap"| Storage["workload-engine (storage-mmap-spi)"]
-    Storage --> Kernel["Linux Page Cache (buff/cache) / System RAM -> L3 -> L2 -> L1 -> Registers"]
+    Client(["Client (HTTP / gRPC / FFI)"]) --> Ingress["runtime/handler + axum-spi / gateway-ffi"]
+    Ingress --> Throttle["throttle/tokio-spi & prefix_cache/lru-spi"]
+    Throttle --> Gen["generation/local-spi (Generator)"]
+    Gen --> Model["model/rust-spi (SpiInferenceModel)"]
+    Model -->|"ModelEngine"| LLModel(["llmodel"])
+    Model -->|"Embedding"| JustEmbed(["justembed"])
+    Ingress -->|"mictl inspect"| GGUF(["gguf"])
 ```
 
 ## Layer Responsibilities
