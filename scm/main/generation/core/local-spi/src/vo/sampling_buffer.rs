@@ -1,4 +1,10 @@
+use std::cell::RefCell;
+
 use rand::Rng;
+
+thread_local! {
+    static TOP_K_SCRATCH: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Stateless sampling pipeline helpers (argmax, top-k, top-p, repetition penalty, categorical).
 pub struct SamplingBuffer;
@@ -38,32 +44,39 @@ impl SamplingBuffer {
             return;
         }
 
-        let threshold = if k <= 1024 {
-            let mut buf: Vec<f32> = Vec::with_capacity(2 * k);
-            for &v in logits.iter() {
-                buf.push(v);
-                if buf.len() == 2 * k {
+        let threshold = TOP_K_SCRATCH.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            buf.clear();
+            if k <= 1024 {
+                let cap = buf.capacity();
+                if cap < 2 * k {
+                    buf.reserve(2 * k - cap);
+                }
+                for &v in logits.iter() {
+                    buf.push(v);
+                    if buf.len() == 2 * k {
+                        let pivot = buf.len() - k;
+                        buf.select_nth_unstable_by(pivot, |a, b| a.total_cmp(b));
+                        buf.drain(..pivot);
+                    }
+                }
+                if buf.len() > k {
                     let pivot = buf.len() - k;
                     buf.select_nth_unstable_by(pivot, |a, b| a.total_cmp(b));
-                    buf.drain(..pivot);
+                    buf[pivot]
+                } else {
+                    buf.iter()
+                        .copied()
+                        .min_by(|a, b| a.total_cmp(b))
+                        .unwrap_or(f32::NEG_INFINITY)
                 }
-            }
-            if buf.len() > k {
-                let pivot = buf.len() - k;
-                buf.select_nth_unstable_by(pivot, |a, b| a.total_cmp(b));
-                buf[pivot]
             } else {
-                buf.iter()
-                    .copied()
-                    .min_by(|a, b| a.total_cmp(b))
-                    .unwrap_or(f32::NEG_INFINITY)
+                buf.extend_from_slice(logits);
+                let pivot = buf.len() - k;
+                buf.select_nth_unstable_by(pivot, |a: &f32, b: &f32| a.total_cmp(b));
+                buf[pivot]
             }
-        } else {
-            let mut vals: Vec<f32> = logits.to_vec();
-            let pivot = vals.len() - k;
-            vals.select_nth_unstable_by(pivot, |a: &f32, b: &f32| a.total_cmp(b));
-            vals[pivot]
-        };
+        });
 
         for v in logits.iter_mut() {
             if *v < threshold {
