@@ -65,51 +65,60 @@ flowchart TD
 
 ## Data Flow
 
-### Model Load & Inference Sequence
+### Request Admission, Prefix Reuse & Token Streaming Sequence
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Client as HTTP/gRPC Client
-    participant MI as microinfer (axum-spi / rust-spi)
-    participant LM as llmodel
-    participant GW as gguf / llmweights
-    participant WE as workload-engine (storage-mmap-spi)
-    participant OS as Linux Kernel / CPU
+    participant Client as HTTP/gRPC/FFI Client
+    participant GW as Gateway & Throttle (axum-spi / tokio-spi)
+    participant Gen as Generator (local-spi)
+    participant PC as SpiPrefixCache (lru-spi)
+    participant LM as llmodel (ModelEngine Actor)
 
-    Note over MI,OS: Model Load (Startup / First Request)
-    MI->>LM: load_model(path, config)
-    LM->>GW: open archive / resolve tensors
-    GW->>WE: map_file(path, MapAdvice)
-    WE->>OS: mmap(PROT_READ) -> virtual range
-    OS-->>MI: ready (weights backed by reclaimable page cache)
+    Note over GW,LM: Model Load (Startup)
+    GW->>LM: load_model(source, config)
+    LM-->>GW: ready (ModelEngine + vocab/context bounds)
 
-    Note over Client,OS: Token Generation Request
-    Client->>MI: POST /v1/chat/completions
-    MI->>MI: acquire [throttle.semaphore] + check prefix cache
-    loop Per Generated Token
-        MI->>LM: forward_logits(tokens, kv_state)
-        LM->>OS: fault/read weight tiles (System RAM -> L3 -> L2 -> L1 -> Registers)
-        LM-->>MI: next token logits
-        MI-->>Client: SSE token chunk
+    Note over Client,LM: Chat / Completion Request
+    Client->>GW: POST /v1/chat/completions
+    GW->>GW: acquire [throttle.semaphore]
+    GW->>Gen: generate_turn_stream(messages, max_tokens)
+    Gen->>LM: encode(conversation) -> tokens [0..prompt_len]
+    Gen->>LM: create_session(1) -> SessionHandle
+    Gen->>PC: take_longest_prefix(&tokens)
+    alt Prefix Cache Hit (0 < lcp < prompt_len)
+        PC-->>Gen: (entry_tokens, PrefixHandle)
+        Gen->>LM: restore_prefix(session, handle)
+        opt Diverged Suffix (lcp < restored_len)
+            Gen->>LM: truncate_session(session, lcp)
+        end
+    else Cache Miss
+        PC-->>Gen: None (reuse_start = 0)
     end
+    Gen->>LM: forward_logits_into(session, &tokens[reuse_start..])
+    loop Decode Step (bounded by effective_max_seq_len)
+        Gen->>Gen: sample_with_constraint(SamplingBuffer)
+        Gen-->>Client: SSE token chunk
+        Gen->>LM: forward_logits_into(session, &[next_token])
+    end
+    Gen->>LM: snapshot_prefix(session) -> PrefixHandle
+    Gen->>PC: store(tokens, entry) (FIFO pop_front if at capacity)
+    Gen->>LM: close_session(session)
 ```
 
-### Memory Hierarchy Budget
+### Context Window & Prefix Cache Budget
 
 ```mermaid
 flowchart LR
-    Disk[".gguf on Disk"] -->|"mmap (default, reclaimable)"| PageCache["Linux Page Cache (buff/cache)"]
-    PageCache -->|"lazy 4 KB page faults (zero Vec copy)"| RAM["System RAM (Process + KV Cache)"]
-    RAM -->|"per-token tile streaming"| L3["L3 Cache"] --> L2["L2 Cache"] --> L1["L1 Cache"] --> Regs["CPU Registers (AVX2 / AVX-512)"]
+    Full["effective_max_seq_len = min(context_len_override, max_seq_len)"]
+    Full --> Reused["Reused Prefix [0..reuse_start] (skips prefill, occupies KV)"]
+    Full --> NewIn["New Prompt Tail [reuse_start..prompt_len]"]
+    Full --> GenOut["Decoded Tokens [prompt_len..end]"]
 ```
 
-Active model weights (`1.6 GB`–`60+ GB`) exceed CPU cache capacity (`KB`–tens of `MB`), so weights remain in **System RAM** and stream through `L3 -> L2 -> L1 -> CPU Registers` per token.
-
-## Design Decisions
-
-- **Disk-Backed `mmap` Default vs. `tmpfs` (`/tmp`) Staging:** See [ADR-0001](adr/0001-model-mmap-backing-strategy.md). Disk-backed `mmap` uses reclaimable `buff/cache`, whereas placing models in `/tmp` (`tmpfs`) pins non-reclaimable System RAM and risks OOM/swap thrashing (`si`/`so`).
-- **Throttle & Prefix Caching:** `[throttle.semaphore]` bounds concurrent decode memory (KV cache), while `lru-spi` reuses prompt prefixes across requests.
+- **Exact Token-ID Matching:** `SpiPrefixCache` matches leading token IDs (no embeddings/RAG inside the cache) and evicts oldest entries FIFO when `guard.len() >= capacity` (reusing evicted `Vec<u32>` buffers).
+- **Disk-Backed `mmap` Default vs. `tmpfs` (`/tmp`) Staging:** See [ADR-0001](adr/0001-model-mmap-backing-strategy.md) (`storage-mmap-spi` details live in `workload-engine`).
 
 ## Integration Points
 
