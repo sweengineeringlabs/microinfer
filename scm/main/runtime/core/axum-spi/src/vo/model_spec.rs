@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+
+use llmodel_model_api::MmapStrategy;
 use serde::Deserialize;
 
 use super::{ModelBackend, ModelSource};
@@ -19,6 +22,12 @@ pub struct ModelSpec {
     /// when `backend = "llama_cpp"`.
     #[serde(default)]
     mmproj_path: Option<String>,
+    /// Memory-mapping strategy (`"page_cache"` default, or `"tmpfs"`).
+    #[serde(default)]
+    mmap_strategy: String,
+    /// Optional staging directory when `mmap_strategy = "tmpfs"`.
+    #[serde(default)]
+    tmpfs_dir: Option<String>,
 }
 
 impl ModelSpec {
@@ -42,7 +51,20 @@ impl ModelSpec {
             id,
             path,
             mmproj_path,
+            mmap_strategy: String::new(),
+            tmpfs_dir: None,
         }
+    }
+
+    /// Override the configured `mmap_strategy` (`"page_cache"` or `"tmpfs"`) and optional `tmpfs_dir`.
+    pub fn with_mmap_strategy(
+        mut self,
+        mmap_strategy: impl Into<String>,
+        tmpfs_dir: Option<String>,
+    ) -> Self {
+        self.mmap_strategy = mmap_strategy.into();
+        self.tmpfs_dir = tmpfs_dir;
+        self
     }
 
     /// Inference backend that executes the forward pass.
@@ -74,6 +96,17 @@ impl ModelSpec {
     /// Optional multimodal projector GGUF path (`mmproj`).
     pub fn mmproj_path(&self) -> Option<&str> {
         self.mmproj_path.as_deref()
+    }
+
+    /// Configured [`MmapStrategy`] (`"page_cache"` default, or `"tmpfs"`).
+    pub fn mmap_strategy(&self) -> MmapStrategy {
+        match self.mmap_strategy.trim().to_ascii_lowercase().as_str() {
+            "tmpfs" => match self.tmpfs_dir.as_deref() {
+                Some(dir) if !dir.trim().is_empty() => MmapStrategy::tmpfs_in(PathBuf::from(dir)),
+                _ => MmapStrategy::tmpfs(),
+            },
+            _ => MmapStrategy::page_cache(),
+        }
     }
 }
 

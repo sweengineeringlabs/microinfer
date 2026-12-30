@@ -90,8 +90,12 @@ impl FfiApi {
                         tracing::error!(error = %e, "llminference_init: register_workload failed");
                         LlmError::LoadFailed
                     })?;
+                    let mmap_strategy = loaded.app().model().mmap_strategy();
                     let loaded_model = engine
-                        .load_model(LoadModelModelEngineRequest::new(source, profile))
+                        .load_model(
+                            LoadModelModelEngineRequest::new(source, profile)
+                                .with_mmap_strategy(mmap_strategy),
+                        )
                         .map_err(|e| {
                             tracing::error!(error = %e, "llminference_init: load_model failed");
                             LlmError::LoadFailed
