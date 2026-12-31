@@ -21,7 +21,7 @@
 ## Pillar 2 — Rules & Methodological Standards
 
 ### Reproducibility & artifact-evaluation badges
-- **ACM Artifact Review and Badging**: badges for *Available*, *Functional*, *Reprousable* (reproduce results), and *Replicable* (independently replicate conclusions). Artifacts are reviewed by an AE committee separate from the paper review. Source: ACM Artifact Review and Badging policy (authoritative ACM publication policy).
+- **ACM Artifact Review and Badging**: badges for *Available*, *Functional*, *Reusable* (results reproduce under the same conditions), and *Replicable* (independently replicate conclusions). Artifacts are reviewed by an AE committee separate from the paper review. Source: ACM Artifact Review and Badging policy (authoritative ACM publication policy).
 - **USENIX Artifact Evaluation**: badges for *Available*, *Functional*, and *Reproducible*; artifacts evaluated alongside paper submission at conferences such as OSDI, NSDI, ATC, Security. Source: USENIX conference author resources / artifact-evaluation program.
 - **IEEE**: reproducibility and replication support across IEEE conferences/journals; artifact evaluation adopted at MICRO, ISCA, ASPLOS, etc.
 
