@@ -1,5 +1,5 @@
 # Base role for ResearchAgent (formal technical reports, literature synthesis, empirical analysis)
-FROM /home/archcode/workspace/microinfer/docs/2-planning/prompts/research_agent_system_prompt.md
+FROM /home/archcode/workspace/microinfer/scm/agents/research_agent/system_prompt.md
 MODEL nvidia/nemotron-3.5-super-vl-120b-a12b
 TOOLS read_file, write_file, edit_file, search, git, gh, record_lesson, shell, web_search, fetch_url
 ENV NEMO_CONTEXT_TOKENS=128000
