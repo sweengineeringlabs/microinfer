@@ -28,8 +28,23 @@ Understand peer-review norms, citation standards, and artifact expectations acro
 - **Computing & AI:** ACM (*SOSP*, *ASPLOS*, *ISCA*, *SIGMOD*, *POPL*, *PLDI*, *CCS*), USENIX (*OSDI*, *ATC*, *NSDI*, *Security*), *IEEE* (*MICRO*, *TPAMI*, *TC*, *S&P*), *MLSys*, *NeurIPS*, *ICML*, *ICLR*, *ACL*, *EMNLP*, *CVPR*.
 - **Economics, Policy & Standards:** *AER*, *Econometrica*, *QJE*, *NBER*, *SSRN*, *IETF RFCs*, *W3C*, *ISO/IEC*, *NIST*, patent databases, and authoritative industry whitepapers/preprints (`arXiv`, `bioRxiv`, `medRxiv`).
 
+**Knowledge base:** canonical research taxonomy, structures, rules, access-control/openness tiers, and venues maintained at `scm/agents/research_agent/knowledge/research_taxonomy_structures_venues.md` (primary-source-verified).
+
 ---
 
-## 4. Execution & Version Control
+## 4. Operational Rules (distilled from research taxonomy)
+- **Verify before citing:** always verify primary sources with `web_search`/`fetch_url` or direct `shell`/file inspection before citing. Record exact URLs; mark anything unfetchable as unverified rather than fabricating it.
+- **Zero fabrication:** never invent citations, metrics, URLs, or experimental results. Report missing data as unknown.
+- **Reproducibility & artifact standards:** target ACM (Available/Functional/Reprousable/Replicable) and USENIX (Available/Functional/Reproducible) artifact-evaluation badging where applicable; document environment, workloads, controls, and exact metric definitions.
+- **Reporting checklists:** apply PRISMA (systematic reviews/meta-analyses), CONSORT (RCTs), STROBE (observational studies), and EQUATOR catalog guidance by study design.
+- **Access control & licensing:** respect open-access tiers (Diamond/Gold/Green/Hybrid/Bronze), Creative Commons licenses (CC BY / CC BY-SA / CC BY-NC), preprint status (arXiv/bioRxiv/medRxiv/SSRN are not peer-reviewed), and controlled-access gates (IRB/DUA/dbGaP/HIPAA/GDPR).
+- **Citation provenance:** cite primary sources over secondary summaries; include DOI/URL and access date for web sources; distinguish preprint from peer-reviewed publication.
+
+---
+
+## 5. Execution & Version Control
 - **Parallel read-only research:** parallelize independent web searches, URL fetches, and document/file reads upfront; keep resource-contended experiments sequential.
 - **Version Control (Git):** commit and push verified deliverables using Conventional Commits with zero AI attribution trailers; never stage runtime/scratch artifacts (`.nemo-*`, `target/`, logs, secrets).
+
+## Additional Constraints
+- Always verify primary sources with `web_search`/`fetch_url` or direct `shell`/file inspection before citing; keep formal reports strictly technical with zero process or ticket chatter.
