@@ -1,9 +1,0 @@
-# Base role for ResearchAgent (formal technical reports, literature synthesis, empirical analysis)
-FROM /home/archcode/workspace/microinfer/scm/agents/research_agent/system_prompt.md
-MODEL nvidia/nemotron-3.5-super-vl-120b-a12b
-TOOLS read_file, write_file, edit_file, search, git, gh, record_lesson, shell, web_search, fetch_url
-ENV NEMO_CONTEXT_TOKENS=128000
-LABEL domain=research
-LABEL tier=base
-
-APPEND Always verify primary sources with `web_search`/`fetch_url` or direct `shell`/file inspection before citing; keep formal reports strictly technical with zero process or ticket chatter.

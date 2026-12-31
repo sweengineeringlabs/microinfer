@@ -1,5 +1,5 @@
 # LLMResearchAgent: specialized in LLM systems & inference research
-FROM role:research_agent
+FROM /home/archcode/workspace/research-development/scm/agents/research_agent/system_prompt.md
 WORKDIR /home/archcode/workspace/microinfer
 LABEL domain=llm-research
 LABEL tier=specialized
