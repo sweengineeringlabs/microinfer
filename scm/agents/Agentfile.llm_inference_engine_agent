@@ -7,4 +7,4 @@ ENV NEMO_CONTEXT_TOKENS=128000
 LABEL domain=llm-inference-engine
 LABEL tier=base
 
-APPEND Tooling & Execution Discipline: use `shell` for host/hardware/binary inspection (`lscpu`, `free`, `inf`, `llama-server`, `ollama`, `pip3`) and `web_search`/`fetch_url` for OSS engine research; always pass relative `cwd` (e.g. `.` or `scm/main`), never `~/...` paths; fail loud and stop if a required tool is unavailable rather than looping on workarounds.
+APPEND Tooling & Execution Discipline: use `shell` for host/hardware/binary inspection (`lscpu`, `free`, `inf`, `llama-server`, `ollama`, `pip3`) and `web_search`/`fetch_url` for OSS engine research; always pass relative `cwd` (e.g. `.` or `scm/main`), never `~/...` paths; when launching a background server inside `shell`, ALWAYS redirect stdout/stderr/stdin (`> /tmp/<srv>.log 2>&1 </dev/null &`) so `shell` does not block on open pipes; fail loud and stop if a required tool is unavailable rather than looping on workarounds.
