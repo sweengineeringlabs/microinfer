@@ -270,3 +270,84 @@ LocalAI v5.3.1 release binary starts and exposes `/api/tags`/`/v1/models`, but c
 `microinfer` (`inf serve` 0.1.0) is the only evaluated engine that successfully loads and serves all three target GGUFs on CPU on vm540eatz, with verified `alloc=0` hot-path telemetry (`/v1/bench`: `alloc_bytes= 0 alloc_calls= 0`). Every other CPU-capable engine fails on at least one model, and mistral.rs + LocalAI fail on all three — each documented verbatim above as a CPU/architecture blocker. vLLM and SGLang cannot serve on CPU on this host; TGI and TensorRT-LLM are not CPU-capable engines.
 
 All numbers (versions, paths, `READY_MS`, `RSS_MB`, `WALL_MS`, tok/s, error text) are directly observed from commands run on vm540eatz; none are fabricated or extrapolated. No background server was left running after any benchmark run.
+
+## 8. Dense Small-Model CPU Benchmarks (Llama 3.2 1B + Qwen Coder)
+
+Head-to-head dense small-model CPU benchmarks on vm540eatz (12 threads, CPU-only) to eliminate disk-space or MoE-architecture excuses across all 6 CPU-capable engines.
+
+| Setting | Value |
+|---------|-------|
+| Models | `pfq_llama32_1b/model.gguf` (1.2 GB, Llama 3.2 1B), `pfq_qwen_coder/model.gguf` (1.5 GB, Qwen Coder) |
+| Prompt | `Explain Rust ownership in two sentences.` |
+| Warmup tokens | 16 |
+| Measured max tokens | 64 |
+| Temperature | 0 |
+| Threads | 12 |
+| Host | vm540eatz — Intel Xeon Gold 6330 @ 2.00GHz, 12c/12t, AVX-512+VNNI, 94 GiB RAM, no dGPU |
+
+### 8.1 microinfer (`inf serve`) — native_rust backend
+
+| Model | READY_MS | RSS_MB | WALL_MS | completion_toks | tok/s | alloc=0? |
+|-------|----------|--------|---------|-----------------|-------|----------|
+| Llama 3.2 1B | 4460 | 2597 | 3061 | 63 | 20.58 | Yes |
+| Qwen Coder | 3813 | 3253 | 3245 | 64 | 19.72 | Yes |
+
+`/v1/bench` telemetry (both models): `alloc_bytes=0 alloc_calls=0 net_alloc_bytes=0 enabled=true` — zero per-token heap allocations on the hot path. `simd_tier=Scalar`, `core_utilization_pct` 41.85 / 50.53.
+
+### 8.2 llama.cpp (`llama-server` 1.2.0-dev)
+
+| Model | READY_MS | RSS_MB | WALL_MS | completion_toks | tok/s | Note |
+|-------|----------|--------|---------|-----------------|-------|------|
+| Llama 3.2 1B | 6442 | 5345 | 18715 | 64 | 3.42 | OK |
+| Qwen Coder | 3705 | 2406 | 3728 | 28 | 7.51 | OK |
+
+### 8.3 ik_llama.cpp (`llama-server` 5605)
+
+| Model | READY_MS | RSS_MB | WALL_MS | completion_toks | tok/s | Note |
+|-------|----------|--------|---------|-----------------|-------|------|
+| Llama 3.2 1B | 5459 | 5358 | 4433 | 61 | 13.76 | OK |
+| Qwen Coder | 3523 | 2420 | 6956 | 26 | 3.74 | OK |
+
+### 8.4 ollama 0.40.26
+
+| Model | Daemon READY_MS | Daemon RSS_MB | Runner PID RSS_MB | WALL_MS | completion_toks | tok/s | Note |
+|-------|-----------------|---------------|-------------------|---------|-----------------|-------|------|
+| Llama 3.2 1B | — | 73 | not isolated | 7819 | 64 | 8.19 | GGUF via llama.cpp backend; daemon PID is thin Go server, runner child mmap's/holds the GGUF weights |
+| Qwen Coder | — | 62 | not isolated | 8880 | 28 | 3.15 | GGUF via llama.cpp backend; daemon RSS reflects the thin server process only |
+
+Ollama daemon RSS figures (62–73 MB) reflect the thin Go server process; the GGUF weights are mmap'd by the `ollama runner` child process. Runner PID was not isolatable for separate RSS sampling on this run; runner RSS therefore not reported separately.
+
+### 8.5 mistral.rs 0.10.0
+
+| Model | Error observed (verbatim) | Outcome |
+|-------|---------------------------|---------|
+| Llama 3.2 1B | `Error: Model config has \`tie_word_embeddings=true\`, but GGUF \`output.weight\` is present; expected \`tie_word_embeddings=false\`` | FAIL — proc_dead; cannot load GGUF |
+| Qwen Coder | `Error: Model config has \`tie_word_embeddings=true\`, but GGUF \`output.weight\` is present; expected \`tie_word_embeddings=false\`` | FAIL — proc_dead; cannot load GGUF |
+
+Launched per §4.5 corrected command: `mistralrs serve --port 8083 --host 127.0.0.1 auto --model-id <merged dir> -f <gguf> --format gguf`. mistral.rs serves 0/2 dense small models.
+
+### 8.6 LocalAI v5.3.1
+
+| Model | READY_MS | RSS_MB | WALL_MS | completion_toks | tok/s | Note |
+|-------|----------|--------|---------|-----------------|-------|------|
+| Llama 3.2 1B | 3794 | 251 | 28 | NA | 0 | `/v1/chat/completions` → `{"error":{"code":500,"message":"no backends"}}` |
+| Qwen Coder | 5327 | 231 | 23 | NA | 0 | `/v1/chat/completions` → `{"error":{"code":500,"message":"no backends"}}` |
+
+LocalAI release binary starts and exposes `/api/tags`/`/v1/models`, but cannot generate from any GGUF — no llama.cpp backend wired up (`"no backends found"`). Serves 0/2 models.
+
+### 8.7 Combined dense small-model results table
+
+| Engine | Llama 3.2 1B READY/RSS/WALL/tok/s | Qwen Coder READY/RSS/WALL/tok/s | CPU-serves both? |
+|--------|-----------------------------------|---------------------------------|------------------|
+| microinfer `inf` | 4460 / 2597 / 3061 / 20.58 | 3813 / 3253 / 3245 / 19.72 | Yes (alloc=0) |
+| llama.cpp | 6442 / 5345 / 18715 / 3.42 | 3705 / 2406 / 3728 / 7.51 | Yes |
+| ik_llama.cpp | 5459 / 5358 / 4433 / 13.76 | 3523 / 2420 / 6956 / 3.74 | Yes |
+| ollama | — / 73 / 7819 / 8.19 | — / 62 / 8880 / 3.15 | Yes (daemon RSS only) |
+| mistral.rs | FAIL (tie_word_embeddings) | FAIL (tie_word_embeddings) | No |
+| LocalAI v5.3.1 | FAIL (no backends) | FAIL (no backends) | No |
+
+### 8.8 Verbatim blockers
+
+- mistral.rs (both models): `Error: Model config has \`tie_word_embeddings=true\`, but GGUF \`output.weight\` is present; expected \`tie_word_embeddings=false\`` — GGUF rejected at load.
+- LocalAI (both models): `{"error":{"code":500,"message":"no backends found"}}` — no llama.cpp backend wired in the release binary; import succeeds but generation returns 500.
+
