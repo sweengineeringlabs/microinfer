@@ -1,8 +1,10 @@
 # Base role for LLM Inference Engines
 FROM /home/archcode/workspace/microinfer/docs/2-planning/prompts/llm_inference_engine_system_prompt.md
-MODEL nvidia/nemotron-3-ultra-550b-a55b
-TOOLS swartch, read_file, write_file, edit_file, search, cargo, git, gh, record_lesson, web_search, fetch_url
+MODEL nvidia/nemotron-3.5-super-vl-120b-a12b
+TOOLS swartch, read_file, write_file, edit_file, search, cargo, git, gh, record_lesson, shell, web_search, fetch_url
 ENV RUSTFLAGS=-C target-cpu=native
 ENV NEMO_CONTEXT_TOKENS=128000
 LABEL domain=llm-inference-engine
 LABEL tier=base
+
+APPEND Tooling & Execution Discipline: use `shell` for host/hardware/binary inspection (`lscpu`, `free`, `inf`, `llama-server`, `ollama`, `pip3`) and `web_search`/`fetch_url` for OSS engine research; always pass relative `cwd` (e.g. `.` or `scm/main`), never `~/...` paths; fail loud and stop if a required tool is unavailable rather than looping on workarounds.
