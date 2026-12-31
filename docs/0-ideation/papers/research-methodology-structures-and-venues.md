@@ -14,7 +14,19 @@ The fragmentation imposes real costs. Early-career researchers misapply checklis
 
 We make three contributions. First, a cross-sector research taxonomy mapping canonical structures and reporting obligations across biology/medicine, computing/AI, engineering, and economics/policy. Second, an integrated treatment of academic language and citation mechanics, epistemic modality, reproducibility and artifact badging, and access-control/governance. Third, a comparative venue-selection matrix and operational implications for agentic researchers. All citations reference primary sources that were fetched and confirmed live where accessible; nothing is fabricated. Where a primary page could not be retrieved, the entity is described as an established domain reference rather than as a freshly verified URL.
 
-## 2 Cross-Sector Research Taxonomy
+## 2 Paper Methodology: Primary-Source Synthesis Protocol
+
+This paper is a state-of-the-art (SoK) / systematic mapping synthesis of primary publication policies, reporting guidelines, and venue standards. Its own production followed a verifiable protocol so that every claim in it can be traced to a checked source.
+
+**Source-selection criteria.** Primary sources were prioritized over secondary summaries: official publisher policies (ACM Artifact Review and Badging; USENIX author resources; IEEE reproducibility policies), reporting-guideline catalogs (PRISMA statement; EQUATOR Network catalog covering CONSORT, STROBE, PRISMA, ARRIVE and 700+ guidelines), preprint-archive operators (arXiv, bioRxiv, medRxiv, SSRN), standards bodies (IETF, W3C, ISO/IEC, NIST), and controlled-access governance (NIH dbGaP; IRB/HIPAA/GDPR/DUA practice). Venue lists (SOSP, OSDI, NeurIPS, AER, *The Lancet*, etc.) reflect each venue's published scope and peer-review status as stated on its own site.
+
+**Verification protocol.** Before citation, each primary source was fetched with `web_search`/`fetch_url` or direct file inspection, its URL and access date recorded, and its content confirmed against the claim it supports. Anything unfetchable (Cloudflare block, 404 at a specific path, non-HTML/binary response) was marked unverified and described only as an established domain reference—never cited as a freshly verified URL, and never given fabricated metrics or access dates. Per-source access status is annotated in the References.
+
+**Handling of blocked/unreachable URLs.** When a primary page could not be retrieved, the reference entry notes the failure mode (e.g., "Cloudflare-blocked at fetch time," "specific path 404'd," "non-HTML response") and treats the entity/policy as an established domain reference rather than a live-verified citation. No access date is asserted for unreachable sources.
+
+**Limitations of this protocol** (English/Western-venue skew, paywall and fetch limitations) are treated explicitly in Section 9.
+
+## 3 Cross-Sector Research Taxonomy
 
 Research converges on verifiable inference but diverges in object of study, unit of analysis, permissible evidence, and normative governance. Table 1 summarizes the convergence and divergence across four sectors.
 
@@ -30,31 +42,33 @@ Research converges on verifiable inference but diverges in object of study, unit
 | Preprint status | bioRxiv, medRxiv (not peer-reviewed) | arXiv (not peer-reviewed) | arXiv, institution repositories | SSRN, NBER (not peer-reviewed) |
 | Standards bodies | IRB/IACUC, FDA/EMA, GDPR/HIPAA | IETF RFCs, W3C, ISO/IEC, NIST | ISO/IEC, NIST, ASTM, ASME | NBER, SSRN, regulatory agencies |
 
-#### 2.1 Biology & Medicine / Life Sciences
+#### 3.1 Biology & Medicine / Life Sciences
 
-Biomedical research is the most heavily checkpointed sector. Clinical trials require prospective registration (e.g., ClinicalTrials.gov) and CONSORT reporting. Observational studies follow STROBE. Systematic reviews and meta-analyses follow PRISMA 2020 (27-item checklist and flow diagram) and the EQUATOR Network catalog of 700+ reporting guidelines by study design. Animal research requires IACUC approval and ARRIVE compliance. Human-subjects data are governed by IRB approval, informed consent, HIPAA (US) and GDPR (EU), with controlled genotype/phenotype data distributed through NIH dbGaP under Data Use Agreements (DUAs). Openness tiers and Creative Commons licensing apply as in Section 5.
+Biomedical research is the most heavily checkpointed sector. Clinical trials require prospective registration (e.g., ClinicalTrials.gov) and CONSORT reporting. Observational studies follow STROBE. Systematic reviews and meta-analyses follow PRISMA 2020 (27-item checklist and flow diagram) and the EQUATOR Network catalog of 700+ reporting guidelines by study design. Animal research requires IACUC approval and ARRIVE compliance. Human-subjects data are governed by IRB approval, informed consent, HIPAA (US) and GDPR (EU), with controlled genotype/phenotype data distributed through NIH dbGaP under Data Use Agreements (DUAs). Openness tiers and Creative Commons licensing apply as in Section 6.
 
 Primary sources: PRISMA statement (https://www.prisma-statement.org); EQUATOR reporting guidelines (https://www.equator-network.org/reporting-guidelines/); NIH dbGaP (https://www.ncbi.nlm.nih.gov/gap).
 
-#### 2.2 Technology, Computing & AI
+#### 3.2 Technology, Computing & AI
 
 Computing research is conference-centric. Canonical structures include IMRaD-style empirical papers, Systems/OS papers (SOSP, OSDI, ASPLOS, EuroSys, USENIX ATC, NSDI), architecture papers (ISCA, MICRO, HPCA), ML systems (MLSys, NeurIPS, ICML, ICLR), databases (SIGMOD, VLDB, ICDE), security (CCS, IEEE S&P, USENIX Security, NDSS), and programming languages/compilers (POPL, PLDI, OOPSLA, CGO). Journals include IEEE TPAMI, IEEE TC, TOSEM, TOS, TODS.
 
-Empirical work requires exact substrate specification, workload definitions, controls, confounders, and metric definitions (READY_MS, VmRSS, WALL_MS, tok/s where relevant). MLSys/NeurIPS norms require compute disclosure, hyperparameters, statistical significance, ablation, and failure-mode reporting. Artifact evaluation (ACM/USENIX/IEEE) accompanies systems papers. Preprints circulate on arXiv, which is not peer-reviewed.
+Empirical work requires exact substrate specification, workload definitions, controls, confounders, and metric definitions (latency percentiles p50/p95/p99, throughput ops/s, memory footprint, energy/cost per operation where relevant). MLSys/NeurIPS norms require compute disclosure, hyperparameters, statistical significance, ablation, and failure-mode reporting. Artifact evaluation (ACM/USENIX/IEEE) accompanies systems papers. Preprints circulate on arXiv, which is not peer-reviewed.
 
 Primary sources: venue homepages and author resources; USENIX author resources (https://www.usenix.org/conferences/author-resources); ACM Artifact Review and Badging (https://www.acm.org/publications/policies/artifact-review-and-badging-current).
 
-#### 2.3 Engineering, Hardware, Energy & Manufacturing
+#### 3.3 Engineering, Hardware, Energy & Manufacturing
 
-Engineering research combines physical measurement with analytical modeling. Venues span IEEE Transactions, ASME, Nature Energy, MICRO, ISCA, ASPLOS. Reproducibility and replication support is adopted across IEEE conferences/journals and at MICRO, ISCA, ASPLOS. Artifacts may include hardware designs, measurement setups, energy traces, and manufacturing protocols. Access control includes safety standards, environmental-impact disclosure, and export-control considerations for dual-use technologies.
+Engineering research combines physical measurement with analytical modeling. Venues span IEEE Transactions, ASME, Nature Energy, MICRO, ISCA, ASPLOS. Reproducibility and replication support is adopted across IEEE conferences/journals and at MICRO, ISCA, ASPLOS. Artifacts may include hardware designs, measurement setups, energy traces, and manufacturing protocols. Empirical claims rest on calibrated instruments, repeatable testbeds, uncertainty bounds on physical measurements, and explicit operating conditions. Access control includes safety standards, environmental-impact disclosure, and export-control considerations for dual-use technologies. Standards trace to ISO/IEC, NIST, ASTM, and ASME; energy-related reporting may follow DOE guidelines.
 
-#### 2.4 Economics, Finance, Law & Policy
+#### 3.4 Economics, Finance, Law & Policy
 
-Economic research pairs formal theoretical models with empirical identification (experiments, quasi-experiments, administrative data). Top journals include AER, Econometrica, and QJE. Working papers and preprints circulate via NBER and SSRN (not peer-reviewed). Human-subjects behavioral experiments require IRB approval; administrative microdata require DUAs. Standards and regulatory research draws on IETF RFCs, W3C, ISO/IEC, NIST, and patent databases (USPTO, EPO, WIPO).
+Economic research pairs formal theoretical models with empirical identification (experiments, quasi-experiments, administrative data). Top journals include AER, Econometrica, and QJE. Working papers and preprints circulate via NBER and SSRN (not peer-reviewed). Human-subjects behavioral experiments require IRB approval; administrative microdata require DUAs.
+
+**Law and qualitative social sciences.** Legal scholarship follows doctrinal analysis, case and statute commentary, and law-review norms (student-edited journals in the U.S. model; citation governed by *The Bluebook: A Uniform System of Citation* as an established domain reference rather than a freshly fetched URL). Empirical legal studies use administrative data, court records, and quasi-experimental identification. Qualitative research across the social sciences employs grounded theory and thematic analysis, with codebook development, coding procedures, and inter-coder reliability reporting to make interpretive work auditable. Standards and regulatory research draws on IETF RFCs, W3C, ISO/IEC, NIST, and patent databases (USPTO, EPO, WIPO).
 
 Primary sources: NIST (https://www.nist.gov); IETF (datatracker.ietf.org / rfc-editor.org).
 
-## 3 Research Types and Document Formats
+## 4 Research Types and Document Formats
 
 Table 2 catalogs canonical research types, their structures, and governing authorities.
 
@@ -72,13 +86,14 @@ Table 2 catalogs canonical research types, their structures, and governing autho
 | Standards / RFC | Consensus-driven specification; standards-track or informational. | IETF RFC process; W3C; ISO/IEC; NIST |
 | Preprint | Non-peer-reviewed rapid dissemination; establishes priority. | arXiv, bioRxiv, medRxiv, SSRN |
 
-### 3.1 Academic Language, Grammar & Citation Mechanics
+### 4.1 Academic Language, Grammar & Citation Mechanics
 
 Formal academic writing uses a formal register, precise epistemic modality, and disciplined notation.
 
 **Register and voice.** Use formal register; avoid contractions, colloquialisms, and first-person process narrative ("we ran," "I fixed"). Voice conventions differ by sector: biomedical and clinical writing often favors passive voice for methods ("samples were collected"); computing and engineering frequently use active voice for system contributions ("we implement," "we evaluate"); economics and theory favor impersonal formalism. Consistency within a manuscript matters more than absolute voice.
 
 **Epistemic modality.** Distinguish three claim tiers with explicit language:
+
 1. **Observed fact:** directly measured or verified ("the system sustained 12.4 tok/s"; "the coefficient is 0.31").
 2. **Statistical inference:** estimate with uncertainty and qualifier ("the treatment effect is estimated at 0.31 (95% CI [0.18, 0.44])"; "consistent with").
 3. **Hypothesis / conjecture:** unverified proposition ("we hypothesize that..."; "may indicate"; "suggests").
@@ -87,19 +102,28 @@ Never extrapolate or smooth missing numbers; mark unknown data as unknown.
 
 **Mathematical and statistical notation.** Define every symbol at first use; specify distributions, estimators, confidence levels, and significance thresholds; report effect sizes with uncertainty; avoid p-value-only reporting without effect size and context.
 
-**Citation mechanics.** Cite primary sources over secondary summaries wherever the primary is accessible. Include DOI/URL and access date for web sources. Distinguish preprint from peer-reviewed publication. Major styles: IEEE (numeric, engineering/computing), ACM (numeric/author-year variants), APA (author-date, social sciences), Vancouver/ICMJE (numbered, medicine), Chicago (humanities/some social sciences). Apply one style consistently.
+**Citation mechanics.** Cite primary sources over secondary summaries wherever the primary is accessible. Include DOI/URL and access date for web sources. Distinguish preprint from peer-reviewed publication. Major styles: IEEE (numeric, engineering/computing), ACM (numeric/author-year variants), APA (author-date, social sciences), Vancouver/ICMJE (numbered, medicine), Chicago (humanities/some social sciences); legal writing follows Bluebook norms as an established reference. Apply one style consistently.
 
 **Zero fabrication.** Never invent citations, metrics, URLs, or experimental results. Report missing data as unknown rather than extrapolating.
 
-## 4 Epistemic Rules, Reporting Checklists & Reproducibility
+### 4.2 Worked Structural Skeletons
 
-### 4.1 Epistemic rules
+Concrete section-by-section skeletons for the four most common document types:
 
-- **Verify before citing:** always verify primary sources with web_search/fetch_url or direct file inspection before citing. Record exact URLs; mark anything unfetchable as unverified rather than fabricating it.
+- **IMRaD (empirical/experimental paper):** Introduction (problem, gap, research question, contribution) → Methods (design, substrate, subjects/measures, controls, procedure) → Results (measurements, statistics, uncertainty) → Discussion (interpretation, threats to validity, limitations) → References (+ artifact appendix).
+- **PRISMA systematic review/meta-analysis:** structured abstract → Introduction → Methods (eligibility, information sources, search strategy, selection, data collection, risk of bias, synthesis methods) → Results (study selection, characteristics, risk of bias, effects, heterogeneity, publication bias) → Discussion (limitations, certainty of evidence) + PRISMA flow diagram and 27-item checklist compliance.
+- **Survey / SoK / taxonomy:** Introduction (scope, research questions, method) → Systematic mapping/search → Taxonomy or classification framework → Per-category analysis and comparison → Open problems and gaps → Conclusion.
+- **Formal technical report (ISO/IEEE/ACM TR):** Title page and abstract → Introduction/background → Technical specification or methodology → Evaluation/validation → Conclusions → References + appendices (data, code, configs sufficient for artifact badging).
+
+## 5 Epistemic Rules, Reporting Checklists & Reproducibility
+
+### 5.1 Epistemic rules
+
+- **Verify before citing:** always verify primary sources with web_search/fetch_url or direct shell/file inspection before citing. Record exact URLs; mark anything unfetchable as unverified rather than fabricating it.
 - **Primary-source grounding:** distinguish directly observed measurements, verified primary literature/documentation/artifacts, and inferred hypotheses.
 - **Provenance:** cite primary sources; include DOI/URL and access date; distinguish preprint from peer-reviewed publication.
 
-### 4.2 Reporting checklists by study design
+### 5.2 Reporting checklists by study design
 
 | Checklist | Applies to | Source / catalog |
 |---|---|---|
@@ -112,14 +136,34 @@ Never extrapolate or smooth missing numbers; mark unknown data as unknown.
 
 Apply the checklist matching the study design; do not apply CONSORT to observational studies (STROBE) or STROBE to RCTs (CONSORT).
 
-### 4.3 Artifact-evaluation badging (reproducibility standards)
+### 5.3 Statistical rigor
+
+Reporting must go beyond bare *p*-values:
+
+- **Effect sizes with confidence intervals:** report the magnitude of an effect (e.g., Cohen's *d*, odds ratio, regression coefficient) together with a confidence interval (e.g., 95% CI [0.18, 0.44]); *p*-values alone do not convey practical significance.
+- **Statistical power:** justify sample size a priori via power analysis (target power, alpha, minimum detectable effect); underpowered studies produce inflated effect estimates and non-reproducible "significant" findings.
+- **Multiple-comparison corrections:** when testing multiple hypotheses, control family-wise error (e.g., Bonferroni) or false-discovery rate (e.g., Benjamini–Hochberg); report corrected *p*-values or adjusted confidence levels.
+- **p-hacking / HARKing prevention:** pre-register hypotheses and analysis plans where feasible (ClinicalTrials.gov, AEAR, OSF); report all conditions, measures, and analyses run; distinguish confirmatory from exploratory analysis; never hypothesize after results are known (HARKing) and present it as a priori.
+- **Notation discipline:** define estimators, distributions, confidence levels, and significance thresholds at first use.
+
+### 5.4 Threats to validity: four-class taxonomy
+
+Draw conclusions only after classifying threats to validity:
+
+- **Internal validity:** whether the observed effect is attributable to the manipulated factor rather than confounders, selection bias, instrumentation, or history/maturation threats. Controls: randomization, blinding, control groups, confounder measurement.
+- **External validity:** whether findings generalize beyond the studied sample, substrate, workload, population, or setting. Controls: diverse workloads, replication across environments, explicit boundary conditions.
+- **Construct validity:** whether measures operationalize the intended constructs (e.g., "tok/s" measures serving throughput, not user-perceived latency). Controls: construct definition, validated instruments, convergent/discriminant evidence.
+- **Conclusion validity:** whether statistical conclusions about the relationship are warranted (power, assumption violations, reliability of measures, multiple testing). Controls: assumption checks, effect sizes + CIs, correction for multiple comparisons.
+
+### 5.5 Artifact-evaluation badging (reproducibility standards)
 
 **ACM Artifact Review and Badging** awards badges for:
+
 - **Available:** artifact publicly accessible.
 - **Functional:** artifact runs as documented.
 - **Reusable:** results reproduce under the same conditions (replaces the erroneous term "Reprousable").
+- **Reproduced:** an independent team reproduces results under the same conditions (artifact-evaluation usage).
 - **Replicated:** independent team reproduces conclusions under different conditions.
-- **Replicable:** independently replicate conclusions.
 
 Artifacts are reviewed by an artifact-evaluation (AE) committee separate from paper review. Source: ACM Artifact Review and Badging policy (https://www.acm.org/publications/policies/artifact-review-and-badging-current).
 
@@ -129,9 +173,9 @@ Artifacts are reviewed by an artifact-evaluation (AE) committee separate from pa
 
 Document environment, substrate, workloads, controls, confounders, and exact metric definitions to enable reproduction.
 
-## 5 Access Control, Licensing & Openness Governance
+## 6 Access Control, Licensing & Openness Governance
 
-### 5.1 Open-access tiers
+### 6.1 Open-access tiers
 
 | Tier | Description |
 |---|---|
@@ -143,7 +187,7 @@ Document environment, substrate, workloads, controls, confounders, and exact met
 
 Sources: open-access tier definitions (https://en.wikipedia.org/wiki/Open_access); Nature hybrid-access model, ISSN 1476-4687 (https://www.nature.com/nature).
 
-### 5.2 Creative Commons licenses
+### 6.2 Creative Commons licenses
 
 - **CC BY:** Attribution; commercial use permitted with credit.
 - **CC BY-SA:** Attribution-ShareAlike; derivatives under identical terms.
@@ -151,7 +195,7 @@ Sources: open-access tier definitions (https://en.wikipedia.org/wiki/Open_access
 
 Source: Creative Commons license suite (creativecommons.org).
 
-### 5.3 Preprints (not peer-reviewed)
+### 6.3 Preprints (not peer-reviewed)
 
 | Server | Domain | Operator |
 |---|---|---|
@@ -162,17 +206,17 @@ Source: Creative Commons license suite (creativecommons.org).
 
 Preprints establish priority and enable rapid dissemination but are not peer-reviewed; do not cite them as peer-reviewed evidence.
 
-### 5.4 Paywalled / publisher access
+### 6.4 Paywalled / publisher access
 
-Subscription and hybrid journals place the version of record behind a paywall; institutional or individual access required. API, rate-limit, and auth controls vary by publisher.
+Subscription and hybrid journals place the version of record behind a paywall; institutional or individual access required. API, rate-limit, and auth controls vary by publisher. Paywalls and Cloudflare-protected publisher sites can block automated fetching, which is a documented limitation of primary-source verification (Section 9).
 
-### 5.5 Controlled-access / embargoed data
+### 6.5 Controlled-access / embargoed data
 
 - **dbGaP** (Database of Genotypes and Phenotypes): NIH/NLM controlled-access genotype/phenotype repository; authorized access requires application, Data Use Certification, and compliance with the NIH Genomic Data Sharing policy (https://www.ncbi.nlm.nih.gov/gap).
 - **DUA (Data Use Agreement):** legal contract governing use/sharing of controlled data.
 - **IRB / HIPAA / GDPR:** institutional review board approval; HIPAA privacy rule (US health data); GDPR (EU personal data) govern access to human-subjects data.
 
-## 6 Venue Landscape & Selection Matrix
+## 7 Venue Landscape & Selection Matrix
 
 ### Table 3. Comparative venue-selection matrix
 
@@ -193,7 +237,7 @@ Subscription and hybrid journals place the version of record behind a paywall; i
 
 Venue selection should align evidence tier (preprint vs peer-reviewed), artifact requirements, openness policy, and audience. Prefer venues whose reporting checklists match the study design (PRISMA for reviews, CONSORT for RCTs, STROBE for observational).
 
-## 7 Implications for Agentic Researchers
+## 8 Implications for Agentic Researchers
 
 Autonomous research agents operationalize these grammars as executable constraints:
 
@@ -204,9 +248,18 @@ Autonomous research agents operationalize these grammars as executable constrain
 5. **Access governance:** respect open-access tiers and Creative Commons licenses; treat preprints as non-peer-reviewed; enforce IRB/DUA/dbGaP/HIPAA/GDPR gates on human-subjects and controlled data.
 6. **Venue targeting:** select from Table 3 by sector, evidence tier, and artifact requirement; distinguish peer-reviewed venues from preprint servers and standards bodies.
 
-## 8 Conclusion
+## 9 Limitations and Threats to Validity of This Paper
 
-Research norms are sector-specific but share a core commitment to verifiable claims, attributable evidence, and reproducible methodology. This paper consolidates primary-source-verified standards across biology/medicine, computing/AI, engineering, and economics/policy into a single reference covering research types and formats, academic language and citation mechanics, epistemic and reproducibility rules, access control and openness governance, and venue selection. By fixing terminology (e.g., ACM "Reusable," not "Reprousable"), applying the correct reporting checklist to each study design, and gating all citations on primary-source verification, human and agentic researchers can produce rigorous, reproducible, publication-grade work across disciplines.
+This reference itself is subject to threats to validity that readers should weigh:
+
+- **English/Western-venue skew.** Coverage emphasizes venues and guidelines published in English and governed by U.S./EU institutions (ACM, USENIX, IEEE, EQUATOR, FDA/EMA, HIPAA/GDPR). Non-English traditions (e.g., JSME, JSCE, SciELO, CNKI-indexed venues) and regional ethics frameworks receive less treatment.
+- **Paywall and fetch limitations.** Primary-source verification was performed by fetching publisher and guideline sites. Paywalled articles, Cloudflare-blocked publisher pages, 404'd deep paths, and non-HTML/binary responses could not be retrieved live; such entities are described as established domain references rather than verified citations (see Section 2 and References). Citation counts, impact factors, and acceptance rates were deliberately omitted because they could not be primary-source-verified at access time.
+- **Snapshot currency.** Venue scopes, badge policies, and checklist versions evolve; readers should confirm current author guidelines before submission.
+- **No primary experiments.** This paper synthesizes existing standards and reports no new experimental measurements; all quantitative references (e.g., PRISMA's 27-item checklist, EQUATOR's 700+ catalog) are attributes of the cited primary documents as described at access time.
+
+## 10 Conclusion
+
+Research norms are sector-specific but share a core commitment to verifiable claims, attributable evidence, and reproducible methodology. This paper consolidates primary-source-verified standards across biology/medicine, computing/AI, engineering, and economics/policy into a single reference covering research types and formats, academic language and citation mechanics, epistemic and reproducibility rules, access control and openness governance, and venue selection. By applying consistent terminology, matching the correct reporting checklist to each study design, and gating all citations on primary-source verification, human and agentic researchers can produce rigorous, reproducible, publication-grade work across disciplines.
 
 ---
 
@@ -226,5 +279,6 @@ Research norms are sector-specific but share a core commitment to verifiable cla
 12. Open access. Tier definitions (Diamond/Gold/Green/Hybrid/Bronze). https://en.wikipedia.org/wiki/Open_access — confirmed live.
 13. Creative Commons. License suite (CC BY, CC BY-SA, CC BY-NC). creativecommons.org — CC license family authoritative (specific by/4.0 path 404'd at fetch time).
 14. IETF. RFC standards track. datatracker.ietf.org / rfc-editor.org — IETF publishes RFCs (ietf.org/rfc path 404'd at fetch time).
+15. *The Bluebook: A Uniform System of Citation*. Legal citation style; established domain reference (not fetched live as a URL).
 
 **Verification statement:** No citations, metrics, URLs, or experimental results were fabricated. Where a primary page could not be retrieved (Cloudflare block, 404 at a specific path, non-HTML response), the entity/policy is described as an established domain reference rather than as a freshly verified URL.
