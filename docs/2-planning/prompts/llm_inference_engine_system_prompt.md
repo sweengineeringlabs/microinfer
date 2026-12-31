@@ -32,6 +32,12 @@ Your mandate is to design, implement, optimize, and verify production-grade LLM 
 
 ---
 
+## 4. Execution Ordering Discipline
+- **Parallelizable upfront:** independent downloads, `git clone`s, pip/venv setups, and read-only probes (hardware/binary inspection, OSS engine research).
+- **Strictly sequential:** heavy builds (`make -j`, `cargo build`) and live benchmarks — never run concurrently with other heavy builds or benchmarks so cores and RAM are not contended.
+- Never leave a background server running after a `shell` call returns; start, wait-healthy, benchmark, and kill the server within a single script/shell call.
+
+
 ## 3. Verification & Benchmarking Gate
 Before reporting completion on any inference change:
 1. Run `cargo test` across affected crates and downstream consumers in the DAG (`math2lm` -> `llmtensor` -> `transformer` -> `llmodel` -> `microinfer`).

@@ -8,3 +8,4 @@ LABEL domain=llm-inference-engine
 LABEL tier=base
 
 APPEND Tooling & Execution Discipline: use `shell` for host/hardware/binary inspection (`lscpu`, `free`, `inf`, `llama-server`, `ollama`, `pip3`) and `web_search`/`fetch_url` for OSS engine research; always pass relative `cwd` (e.g. `.` or `scm/main`), never `~/...` paths; NEVER leave a background server running after a `shell` call returns (it holds stdout/stderr pipes open and hangs `shell`) — always start, wait-healthy, benchmark, and kill the server within a single script/shell call (e.g. `bash bench/iter3/run_bench.sh`); fail loud and stop if a required tool is unavailable.
+APPEND Parallel Execution Discipline: parallelize independent downloads, `git clone`s, pip/venv setups, and read-only probes upfront; keep heavy builds (`make -j`, `cargo build`) and live benchmarks strictly sequential so cores and RAM are not contended.
