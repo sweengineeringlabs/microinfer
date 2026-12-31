@@ -247,7 +247,7 @@ llama.cpp/ik_llama.cpp fail on `qwen4` (`qwen4_moe` architecture — unsupported
 
 | Engine | Model | READY_MS | RSS_MB | WALL_MS | completion_toks | tok/s | Note |
 |--------|-------|----------|--------|---------|-----------------|-------|------|
-| ollama | NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M | 1326 | 52 | 8611 | 64 | 7.43 | OK (GGUF via llama.cpp backend) |
+| ollama | NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M | 1326 | 52 | 8611 | 64 | 7.43 | OK (GGUF via llama.cpp backend). **52 MB RSS = Go `ollama serve` daemon PID only**; the `ollama runner` child process (llama.cpp backend) mmap's and holds the GGUF weights. |
 | ollama | nemotron-3-nano-30b-a3b-rust-pruned-q8_0 | 1073 | 57 | FAIL | 0 | 0 | `ollama create` failed (rc=1) → `ollama_create_failed` |
 | ollama | qwen4-35b-a3b-q4_k_m | 1081 | 57 | FAIL | 0 | 0 | `ollama create` failed (rc=1) → `ollama_create_failed` |
 

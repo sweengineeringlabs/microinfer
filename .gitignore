@@ -4,3 +4,9 @@ models/
 *.gguf
 
 .nemo-agents/
+
+.nemo-cache/
+.nemo-context/
+.nemo-memory/
+.nemo-traces/
+.nemo-usage/
