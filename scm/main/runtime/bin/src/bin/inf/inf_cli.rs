@@ -173,34 +173,19 @@ impl InfCli {
 
     #[cfg(feature = "lora")]
     fn build_lora_provider(
-        profile: &HardwareProfile,
         lora_specs: Option<String>,
-    ) -> Result<Option<llmlora_multilora_spi::MultiLoraProvider>> {
+    ) -> Result<Option<llmlora_multilora_spi::MultiLoraProvider<impl synchronous_workload_pattern::executor::WorkloadExecutor>>> {
         let Some(specs) = lora_specs else {
             return Ok(None);
         };
-        let tier_name = match profile.simd_tier().tier() {
-            "Avx512" => "Avx2FmaF16c",
-            other => other,
-        };
-        let lora_simd = infer_hardware_api::SimdTier::try_new(tier_name.to_string())
-            .map_err(|e| anyhow::anyhow!("invalid lora simd tier: {e}"))?;
-        let lora_profile = infer_hardware_api::HardwareProfile::try_new(
-            profile.physical_cores(),
-            profile.logical_cores(),
-            profile.numa_nodes(),
-            profile.l1d_bytes(),
-            profile.l2_bytes(),
-            profile.l3_bytes(),
-            profile.cache_line_bytes(),
-            lora_simd,
-            profile.huge_pages_supported(),
-            profile.bw_saturated_threads(),
-            profile.spin_iters(),
-            profile.barrier_cost_ns(),
+        let executor = synchronous_workload_std::StdWorkloadExecutorSvc::builder(
+            synchronous_workload_std::StdWorkloadExecutorSvc::default(),
+            synchronous_workload_std::StdWorkloadExecutorSvc::default(),
+            synchronous_workload_std::StdWorkloadExecutorSvc::default(),
+            synchronous_workload_std::StdWorkloadExecutorSvc::default(),
         )
-        .map_err(|e| anyhow::anyhow!("invalid lora hardware profile: {e}"))?;
-        let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(&lora_profile);
+        .build();
+        let mut provider = llmlora_multilora_spi::MultiLoraProvider::new(executor);
         for entry in specs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             if let Some((id, path)) = entry.split_once('=') {
                 let adapter = llmlora_lib::load_peft_adapter_dir(
@@ -226,7 +211,7 @@ impl InfCli {
             bail!("MICROINFER_LORA requires building microinfer-bin with `--features lora`");
         }
         #[cfg(feature = "lora")]
-        let _ = Self::build_lora_provider(&_profile, lora_specs)?;
+        let _ = Self::build_lora_provider(lora_specs)?;
         Ok((bench_policy, None))
     }
 
