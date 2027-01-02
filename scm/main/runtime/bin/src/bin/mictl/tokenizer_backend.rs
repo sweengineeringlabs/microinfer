@@ -5,10 +5,9 @@ use clap::Args;
 use gguf_api::ParseHeaderGgufArchiveRequest;
 use gguf_handler::GgufArchiveHandler;
 use gguf_mmap_spi::SpiGgufArchiveSvc;
-use llmodel_tokenizer_api::TokenizerSource;
-use llmodel_tokenizer_bpe_spi::SpiTokenizerSvc as BpeTokenizerSvc;
-use llmodel_tokenizer_hf_spi::SpiTokenizerSvc as HfTokenizerSvc;
-use llmodel_tokenizer_std::StdTokenizerSvc;
+use tokenizer_api::TokenizerSource;
+use tokenizer_bpe_spi::SpiTokenizerSvc as BpeTokenizerSvc;
+use tokenizer_std::StdTokenizerSvc;
 
 use super::tokenizer_cmd::TokenizerArgs;
 use super::tokenizer_command::TokenizerCommand;
@@ -58,7 +57,7 @@ impl Backend {
         } else if let Some(path) = &self.hf {
             eprintln!("Loading HuggingFace tokenizer from {}", path.display());
             let src = TokenizerSource::HuggingFaceFile { path: path.clone() };
-            TokenizerArgs::execute::<HfTokenizerSvc>(command, src)
+            TokenizerArgs::execute::<BpeTokenizerSvc>(command, src)
         } else if let Some(paths) = &self.bpe {
             let vocab = &paths[0];
             let merges = &paths[1];

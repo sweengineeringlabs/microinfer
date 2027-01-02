@@ -2,11 +2,11 @@ use std::io::{self, BufRead, Read};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use llmodel_tokenizer_api::{
+use tokenizer_api::{
     DecodeTokenizerRequest, EncodeTokenizerRequest, LookupTokenizerRequest, Tokenizer,
     TokenizerSource, TokenizerSvc, ValidateTokenizerRequest, VocabSizeTokenizerRequest,
 };
-use llmodel_tokenizer_handler::TokenizerHandler;
+use tokenizer_handler::TokenizerHandler;
 
 use super::tokenizer_command::TokenizerCommand;
 
